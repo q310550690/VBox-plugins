@@ -321,11 +321,11 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else>
-      <div v-if="loading" class="hg-poster-grid" aria-busy="true" aria-label="正在搜索">
-        <div v-for="n in 8" :key="n" class="hg-poster-skeleton">
-          <div class="hg-poster-skeleton-cover"></div>
-          <div class="hg-poster-skeleton-line"></div>
-          <div class="hg-poster-skeleton-line is-short"></div>
+      <div v-if="loading" class="vbox-poster-grid" aria-busy="true" aria-label="正在搜索">
+        <div v-for="n in 8" :key="n" class="vbox-poster-skeleton">
+          <div class="vbox-poster-skeleton__cover"></div>
+          <div class="vbox-poster-skeleton__line"></div>
+          <div class="vbox-poster-skeleton__line vbox-poster-skeleton__line--short"></div>
         </div>
       </div>
 
@@ -342,7 +342,7 @@ onBeforeUnmount(() => {
         </ElEmpty>
       </section>
 
-      <div v-else-if="items.length" class="hg-poster-grid" aria-live="polite">
+      <div v-else-if="items.length" class="vbox-poster-grid" aria-live="polite">
         <PosterCard
           v-for="item in items"
           :key="item.id"
@@ -357,7 +357,7 @@ onBeforeUnmount(() => {
           <template #actions>
             <button
               type="button"
-              class="action-btn"
+              class="vbox-poster-card__action"
               :aria-label="`播放 ${item.title}`"
               @click.stop="openPlay(item)"
             >

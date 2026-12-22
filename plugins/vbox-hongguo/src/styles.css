@@ -104,65 +104,6 @@ code {
   font-size: var(--fs-meta);
 }
 
-/* VBox 风格海报卡片网格与骨架（与宿主 VideoGrid/SkeletonGrid 保持一致） */
-.hg-poster-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: var(--space-3);
-  width: 100%;
-}
-
-.hg-poster-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-  padding: var(--space-2);
-  border-radius: var(--radius-lg);
-  background: var(--surface-card);
-  box-shadow: var(--shadow-1);
-}
-
-.hg-poster-skeleton-cover {
-  width: 100%;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--radius-md);
-  background-color: var(--surface-3);
-  animation: hg-poster-pulse 1.4s ease-in-out infinite;
-}
-
-.hg-poster-skeleton-line {
-  width: 78%;
-  height: 13px;
-  border-radius: var(--radius-sm);
-  background-color: var(--surface-3);
-  animation: hg-poster-pulse 1.4s ease-in-out infinite;
-}
-
-.hg-poster-skeleton-line.is-short {
-  width: 46%;
-  height: 11px;
-}
-
-@keyframes hg-poster-pulse {
-  0%,
-  100% {
-    background-color: var(--surface-3);
-    opacity: 1;
-  }
-  50% {
-    background-color: var(--surface-2);
-    opacity: 0.72;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .hg-poster-skeleton-cover,
-  .hg-poster-skeleton-line {
-    animation: none;
-  }
-}
-
 /* ---------------- typography ---------------- */
 
 .page-title {
