@@ -438,12 +438,8 @@ onBeforeUnmount(() => {
         <AppIcon name="wand" :size="15" />
         <span>解析工具</span>
       </button>
-      <button type="button" class="vbox-btn" :disabled="loggingOut" @click="logout">
+      <button type="button" class="vbox-btn vbox-btn--danger" :disabled="loggingOut" @click="logout">
         退出登录
-      </button>
-      <button type="button" class="vbox-btn" :disabled="loading" @click="refreshAccount">
-        <AppIcon name="refresh" :size="15" />
-        <span>刷新</span>
       </button>
     </Teleport>
 
@@ -461,10 +457,6 @@ onBeforeUnmount(() => {
           <div class="hg-profile-info">
             <div class="hg-profile-head">
               <div class="hg-profile-identity">
-                <span class="vbox-eyebrow">
-                  <AppIcon name="user" :size="14" />
-                  个人中心
-                </span>
                 <h2 class="hg-profile-name">{{ profile?.nickname }}</h2>
                 <p class="vbox-hint">
                   <template v-if="profile?.id">
@@ -493,10 +485,8 @@ onBeforeUnmount(() => {
         <p v-if="statsError" class="vbox-hint" role="status">{{ statsError }}</p>
       </section>
 
-      <section class="vbox-panel hg-mine-lists">
-        <div class="hg-mine-lists-head">
-          <div
-            class="vbox-segmented vbox-segmented--inset vbox-segmented--wrap"
+      <div class="hg-mine-tabs-bar">
+        <div class="vbox-segmented vbox-segmented--wrap"
             role="tablist"
             aria-label="账号列表"
           >
@@ -552,9 +542,10 @@ onBeforeUnmount(() => {
               <span>云端观看</span>
               <span class="vbox-segmented__count">{{ libraryCounts.remote }}</span>
             </button>
-          </div>
         </div>
+      </div>
 
+      <section class="vbox-panel hg-mine-lists">
         <ElScrollbar ref="tabScrollRef" class="hg-mine-tab-scroll">
           <div class="hg-mine-tab-body">
             <div
