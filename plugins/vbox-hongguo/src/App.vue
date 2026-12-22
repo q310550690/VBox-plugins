@@ -135,6 +135,7 @@ onBeforeUnmount(() => {
             <AppIcon name="arrowLeft" :size="15" />
           </button>
           <h1 class="vbox-page-header__title">{{ subpageTitle }}</h1>
+          <div id="hg-subpage-actions" class="hg-subpage-actions"></div>
         </header>
         <div v-if="current.route === 'search'" class="hg-subpage-search-body">
           <SearchPage :initial-query="current.q" :request-key="current.key" />
