@@ -247,10 +247,21 @@ const likeBusy = ref(false)
 
 const currentFavorited = computed(() => !!currentCard.value && favoriteIds.value.has(currentCard.value.id))
 const currentLiked = computed(() => !!currentCard.value && likedIds.value.has(currentCard.value.id))
-const interactLikeCount = computed(() => Math.max(0, currentEpisode.value?.diggCount ?? 0))
-const interactFavoriteCount = computed(() => Math.max(0, currentDetail.value?.followedCount ?? 0))
-const interactCommentCount = computed(() => Math.max(0, currentEpisode.value?.commentCount ?? 0))
-const interactDanmakuCount = computed(() => danmakuItems.value.length)
+const interactLikeCount = computed<number | null>(() => {
+  const count = currentEpisode.value?.diggCount
+  return typeof count === 'number' && Number.isFinite(count) && count > 0 ? count : null
+})
+const interactFavoriteCount = computed<number | null>(() => {
+  const count = currentDetail.value?.followedCount
+  return typeof count === 'number' && Number.isFinite(count) && count > 0 ? count : null
+})
+const interactCommentCount = computed<number | null>(() => {
+  const count = currentEpisode.value?.commentCount
+  return typeof count === 'number' && Number.isFinite(count) && count > 0 ? count : null
+})
+const interactDanmakuCount = computed<number | null>(() =>
+  danmakuItems.value.length > 0 ? danmakuItems.value.length : null,
+)
 
 async function refreshAuth(): Promise<void> {
   const host = vbox
