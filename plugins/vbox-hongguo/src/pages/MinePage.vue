@@ -237,6 +237,9 @@ async function login(): Promise<void> {
       url: LOGIN_URL,
       readyCookie: LOGIN_READY_COOKIE,
       timeoutSecs: 180,
+      windowWidth: 1280,
+      windowHeight: 760,
+      autoClickText: '登录',
     })
     if (disposed) return
     if (result && result.success) {
@@ -744,7 +747,8 @@ onBeforeUnmount(() => {
                 <span class="vbox-eyebrow">红果短剧</span>
                 <h2 class="vbox-section-title">登录红果短剧</h2>
                 <p class="vbox-body-text">
-                  点击下方按钮打开 VBox 托管的登录窗口。登录成功后 Cookie 仅保存在宿主隔离容器中，由宿主按清单
+                  点击下方按钮打开 VBox 托管的登录窗口，支持手机号验证码登录与扫码登录。登录成功后 Cookie
+                  仅保存在宿主隔离容器中，由宿主按清单
                   <code class="mono">auth.cookieBridge</code> 规则自动桥接给 App 接口。
                 </p>
               </div>
