@@ -1561,6 +1561,13 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   overflow-wrap: anywhere;
 }
 
+.hg-mine-tabs-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+}
+
 .hg-mine-lists {
   display: flex;
   flex: 1 1 auto;
@@ -1689,20 +1696,6 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
     width: 100%;
     margin-left: 0;
     gap: var(--space-3);
-  }
-
-  .hg-mine-lists-head .vbox-segmented {
-    width: 100%;
-  }
-
-  .hg-mine-lists-head .vbox-segmented__item {
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 0 var(--space-2);
-  }
-
-  .hg-mine-lists-head .vbox-segmented--wrap .vbox-segmented__item {
-    flex: 0 0 auto;
   }
 
 }
