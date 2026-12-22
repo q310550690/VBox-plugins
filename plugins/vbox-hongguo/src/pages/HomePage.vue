@@ -72,8 +72,9 @@ const props = withDefaults(
     playStart?: string
     initialTab?: string
     requestKey?: string
+    pageActive?: boolean
   }>(),
-  { playId: '', playVid: '', playStart: '', initialTab: '', requestKey: '' },
+  { playId: '', playVid: '', playStart: '', initialTab: '', requestKey: '', pageActive: true },
 )
 
 const TABS: TabDescriptor[] = [
@@ -1077,7 +1078,7 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     miniProgress: miniProgressEnabled.value,
     introSec: introSec.value,
     outroSec: outroSec.value,
-    hidden: !feedVisible.value || commentsOpen.value,
+    hidden: !props.pageActive || !feedVisible.value || commentsOpen.value,
   }
 }
 
@@ -1284,7 +1285,7 @@ function toSdkDanmakuItem(item: DanmakuItem): VBoxDanmakuItem {
 }
 
 function danmakuVisible(): boolean {
-  return danmakuEnabled.value && !commentsOpen.value
+  return props.pageActive && danmakuEnabled.value && !commentsOpen.value
 }
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -1457,7 +1458,7 @@ watch(
   { deep: false },
 )
 
-watch([danmakuEnabled, commentsOpen], () => {
+watch([danmakuEnabled, commentsOpen, () => props.pageActive], () => {
   syncDanmakuSettings()
 })
 
@@ -1482,6 +1483,7 @@ watch(
 
 watch(
   () => [
+    props.pageActive,
     feedVisible.value,
     currentDetail.value,
     currentEpisodeIndex.value,
@@ -1533,6 +1535,11 @@ function detachHandleOnly(): void {
 
 async function stopHandleOnly(): Promise<void> {
   const handle = rawHandle
+  if (handle && pagePauseHandle === handle) {
+    pagePauseHandle = null
+    pagePausePromise = null
+    resumeOnPageReturn = false
+  }
   detachHandleOnly()
   if (handle) {
     try {
@@ -1541,6 +1548,49 @@ async function stopHandleOnly(): Promise<void> {
       // Handle already stopped.
     }
   }
+}
+
+/* 进入搜索/我的等子页面时只暂停，不销毁播放句柄；返回首页继续播放 */
+let resumeOnPageReturn = false
+let pagePauseHandle: VBoxPlaybackHandle | null = null
+let pagePausePromise: Promise<void> | null = null
+
+function pauseForPageHide(): void {
+  if (props.pageActive) return
+  const handle = rawHandle
+  if (!handle) return
+  const state = playState.value
+  if (state !== 'playing' && state !== 'opening') return
+  resumeOnPageReturn = true
+  if (pagePausePromise && pagePauseHandle === handle) return
+  pagePauseHandle = handle
+  const request = handle
+    .pause()
+    .catch(() => {})
+    .finally(() => {
+      if (pagePausePromise === request) pagePausePromise = null
+    })
+  pagePausePromise = request
+}
+
+function resumeAfterPageReturn(): void {
+  if (!props.pageActive) return
+  const shouldResume = resumeOnPageReturn
+  resumeOnPageReturn = false
+  const handle = rawHandle
+  if (!shouldResume || !handle) return
+  const pending = pagePausePromise
+  const resume = () => {
+    if (!props.pageActive || rawHandle !== handle) return
+    if (playState.value === 'ended' || playState.value === 'error' || playState.value === 'idle') {
+      return
+    }
+    // 若暂停请求刚结束，状态事件可能还没回流，直接恢复播放；否则只在确实暂停时恢复
+    if (!pending && playState.value === 'playing') return
+    void handle.play().catch(() => {})
+  }
+  if (pending) void pending.then(resume)
+  else resume()
 }
 
 async function stopPlayback(clear = true): Promise<void> {
@@ -1644,6 +1694,7 @@ watch(playState, (state) => {
   if (state !== 'opening' && state !== 'idle') {
     initialOpening.value = false
   }
+  if (!props.pageActive && state === 'playing') pauseForPageHide()
 })
 
 function prefetchEpisodeMedia(option: PlaybackOption, title: string): void {
@@ -1828,6 +1879,7 @@ async function startPlayback(
     duration.value > 0 ? Math.max(0, Math.min(100, (currentTime.value / duration.value) * 100)) : 0
   lastSaveAt = Date.now()
   attachHandleEvents(handle, option, token)
+  if (!props.pageActive) pauseForPageHide()
   startDanmakuFor(ep, option.Duration || ep.duration || 0)
   scheduleNeighborPrefetch()
 }
@@ -2157,30 +2209,71 @@ function onFeedPointerUp(): void {
 
 /* ---------------- watchers / lifecycle ---------------- */
 
+function restoreFeedFocus(): void {
+  const viewport = feedWrap()
+  if (viewport) {
+    const targetIndex = displayIndex.value
+    if (Math.abs(viewport.scrollTop - targetIndex * viewport.clientHeight) > 2) {
+      scrollToSlide(targetIndex, false)
+    }
+  }
+  const content = feedViewport.value
+  if (content) {
+    try {
+      content.focus({ preventScroll: true })
+    } catch {
+      content.focus()
+    }
+  }
+}
+
 watch(
   () => [feedVisible.value, activeTab.value, currentCard.value?.id || ''] as const,
   ([visible, , id]) => {
+    if (!props.pageActive) return
     if (!visible) {
       void stopPlayback(false)
       return
     }
     if (!id) return
     void nextTick(() => {
-      const viewport = feedWrap()
-      if (viewport) {
-        const targetIndex = displayIndex.value
-        if (Math.abs(viewport.scrollTop - targetIndex * viewport.clientHeight) > 2) {
-          scrollToSlide(targetIndex, false)
-        }
-      }
-      const content = feedViewport.value
-      if (content) {
-        try {
-          content.focus({ preventScroll: true })
-        } catch {
-          content.focus()
-        }
-      }
+      restoreFeedFocus()
+      void activateSlide(id)
+    })
+  },
+)
+
+watch(
+  () => props.pageActive,
+  (active) => {
+    if (!active) {
+      pauseForPageHide()
+      return
+    }
+    const directId = props.playId
+    const switchingDirect =
+      !!directId &&
+      (directId !== currentCard.value?.id ||
+        (!!currentDetail.value && currentDetail.value.series.id !== directId))
+    if (switchingDirect) resumeOnPageReturn = false
+    else resumeAfterPageReturn()
+    if (!feedVisible.value) return
+    const id = currentCard.value?.id || ''
+    if (!id) return
+    // 返回首页时保留仍在进行的播放现场；只在隐藏期间从未激活过当前卡片时补一次激活
+    if (
+      rawHandle ||
+      currentDetail.value ||
+      detailLoading.value ||
+      episodeLoading.value ||
+      playState.value === 'opening' ||
+      playState.value === 'error'
+    ) {
+      void nextTick(restoreFeedFocus)
+      return
+    }
+    void nextTick(() => {
+      restoreFeedFocus()
       void activateSlide(id)
     })
   },
@@ -2203,6 +2296,18 @@ watch(
   () => props.playId,
   (nextId, oldId) => {
     if (nextId && nextId !== oldId) {
+      // 从搜索/我的点回当前正在播放的同一部剧：保持现场，不重新起播
+      if (
+        nextId === currentCard.value?.id &&
+        currentDetail.value?.series.id === nextId &&
+        rawHandle
+      ) {
+        pendingDirect = null
+        return
+      }
+      resumeOnPageReturn = false
+      pagePausePromise = null
+      pagePauseHandle = null
       const card = placeholderCard(nextId)
       tabStates['16'].items = mergeUnique([card], tabStates['16'].items)
       recommendIndex.value = 0

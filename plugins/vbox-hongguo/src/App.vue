@@ -114,8 +114,8 @@ onBeforeUnmount(() => {
 
     <template v-else>
       <HomePage
-        v-if="current.route === 'home'"
-        :key="current.key"
+        v-show="isHome"
+        :page-active="isHome"
         :play-id="current.playId"
         :play-vid="current.playVid"
         :play-start="current.playStart"
@@ -123,7 +123,7 @@ onBeforeUnmount(() => {
         :request-key="current.key"
       />
 
-      <div v-else class="hg-subpage">
+      <div v-if="!isHome" class="hg-subpage">
         <header class="hg-subpage-bar">
           <button type="button" class="hg-subpage-back" aria-label="返回" @click="goBack">
             <AppIcon name="arrowLeft" :size="18" />
