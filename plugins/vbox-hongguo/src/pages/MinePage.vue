@@ -28,6 +28,7 @@ import {
   setSeriesLike,
 } from '../services/account'
 import { friendlyServiceError } from '../services/app-response'
+import { syncHostFavorites } from '../services/library'
 import { createVboxHttp, getVbox } from '../vbox-client'
 import type { HttpFn } from '../protocol/types'
 
@@ -189,6 +190,13 @@ async function refreshAccount(): Promise<void> {
     }
     if (favoritesResult.status === 'fulfilled') {
       favorites.value = favoritesResult.value
+      void syncHostFavorites(
+        favorites.value.map((item) => ({
+          id: item.id,
+          name: item.title,
+          cover: item.cover,
+        })),
+      )
     } else {
       favoritesError.value = accountError(favoritesResult.reason, '读取收藏列表失败，请稍后重试。')
     }
@@ -329,6 +337,13 @@ async function unfavorite(item: FavoriteItem): Promise<void> {
     await setFavorite(client, item.id, false, Date.now())
     if (disposed) return
     favorites.value = favorites.value.filter((entry) => entry.id !== item.id)
+    void syncHostFavorites(
+      favorites.value.map((entry) => ({
+        id: entry.id,
+        name: entry.title,
+        cover: entry.cover,
+      })),
+    )
     toast('已取消收藏', 'success')
   } catch (failure) {
     if (!disposed) toast(`取消收藏失败：${accountError(failure, '请稍后重试')}`, 'error')

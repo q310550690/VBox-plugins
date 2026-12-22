@@ -2,8 +2,8 @@
   "manifestVersion": 1,
   "id": "com.example.vbox-hongguo",
   "name": "红果短剧解析",
-  "version": "1.0.0",
-  "sdk": "^1.1.0",
+  "version": "1.1.0",
+  "sdk": "^1.2.0",
   "entry": "dist/index.html",
   "dev": {
     "url": "http://localhost:5173"
@@ -13,7 +13,7 @@
     "name": "vbox-hongguo contributors"
   },
   "license": "GPL-3.0-only",
-  "permissions": ["net", "media", "player", "download", "filters", "storage", "auth"],
+  "permissions": ["net", "media", "player", "download", "filters", "storage", "auth", "library"],
   "net": [
     "api5-normal-sinfonlinea.fqnovel.com",
     "api5-normal-sinfonlineb.fqnovel.com",

@@ -42,6 +42,7 @@ import { likeComment, loadComments, publishComment } from '../services/comments'
 import { loadDanmakuWindow, sendDanmaku } from '../services/danmaku'
 import { loadVideoDetail } from '../services/detail'
 import { uploadProgress } from '../services/history-sync'
+import { setHostFavorite } from '../services/library'
 import { getRecommendIdentity } from '../services/recommend'
 import { createVboxHttp, getVbox } from '../vbox-client'
 
@@ -170,6 +171,14 @@ async function toggleFavorite(): Promise<void> {
     await setFavorite(client, id, next, Date.now())
     if (disposed) return
     favorited.value = next
+    void setHostFavorite(
+      {
+        id,
+        name: detail.value?.series?.title || id,
+        cover: detail.value?.series?.cover,
+      },
+      next,
+    )
     toast(next ? '已收藏该剧' : '已取消收藏', 'success')
   } catch (failure) {
     if (!disposed) {
