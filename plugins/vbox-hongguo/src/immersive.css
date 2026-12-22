@@ -163,6 +163,38 @@ body {
   color: rgba(255, 255, 255, 0.86);
 }
 
+/* 分类封面墙：普通内容页布局，不使用视频信息流的深色顶部遮罩渐变 */
+.hg-home.is-cover-view .hg-topbar {
+  background: transparent;
+  opacity: 1;
+}
+
+.hg-home.is-cover-view .hg-top-icon-btn {
+  border-color: var(--border-light);
+  background: var(--surface-2);
+  color: var(--text-regular);
+  backdrop-filter: none;
+}
+
+.hg-home.is-cover-view .hg-top-icon-btn:hover {
+  border-color: var(--border);
+  background: var(--surface-3);
+  color: var(--text-strong);
+}
+
+.hg-home.is-cover-view .hg-tab {
+  color: var(--text-muted);
+  text-shadow: none;
+}
+
+.hg-home.is-cover-view .hg-tab:hover {
+  color: var(--text);
+}
+
+.hg-home.is-cover-view .hg-tab.is-active {
+  color: var(--accent);
+}
+
 /* vertical feed */
 
 .hg-feed-scroll {
@@ -698,9 +730,7 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   box-sizing: border-box;
   min-height: 100%;
   padding: 88px 20px 36px;
-  background:
-    radial-gradient(110% 80% at 50% 0%, color-mix(in srgb, var(--accent, #6ea8ff) 16%, transparent), transparent 62%),
-    var(--surface-inset, #0b0f17);
+  background: transparent;
 }
 
 .hg-cover-sentinel {
