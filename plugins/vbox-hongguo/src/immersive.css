@@ -588,9 +588,9 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 
 .hg-mini-progress {
   position: absolute;
-  right: 0;
+  right: var(--radius-lg, 12px);
   bottom: 0;
-  left: 0;
+  left: var(--radius-lg, 12px);
   z-index: 24;
   height: 3px;
   background: rgba(255, 255, 255, 0.08);

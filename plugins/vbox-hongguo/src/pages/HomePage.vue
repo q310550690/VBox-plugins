@@ -1694,6 +1694,9 @@ watch(playState, (state) => {
   if (state !== 'opening' && state !== 'idle') {
     initialOpening.value = false
   }
+  // 邻页媒体预热必须等当前视频真正起播后再做，避免和当前集的下载解密抢带宽
+  if (state === 'playing') scheduleNeighborPrefetch()
+  else cancelNeighborPrefetch()
   if (!props.pageActive && state === 'playing') pauseForPageHide()
 })
 
@@ -1881,37 +1884,44 @@ async function startPlayback(
   attachHandleEvents(handle, option, token)
   if (!props.pageActive) pauseForPageHide()
   startDanmakuFor(ep, option.Duration || ep.duration || 0)
-  scheduleNeighborPrefetch()
 }
 
 let neighborPrefetchTimer: ReturnType<typeof setTimeout> | null = null
 
+/** 当前集稳定起播后再预热下一个推荐，避免抢占当前集打开所需的下载带宽 */
+const NEIGHBOR_PREFETCH_DELAY_MS = 3500
+
+function cancelNeighborPrefetch(): void {
+  if (neighborPrefetchTimer) {
+    clearTimeout(neighborPrefetchTimer)
+    neighborPrefetchTimer = null
+  }
+}
+
 function scheduleNeighborPrefetch(): void {
-  if (neighborPrefetchTimer) clearTimeout(neighborPrefetchTimer)
+  cancelNeighborPrefetch()
   neighborPrefetchTimer = setTimeout(() => {
     neighborPrefetchTimer = null
-    if (disposed || !feedVisible.value) return
+    if (disposed || !feedVisible.value || playState.value !== 'playing') return
     const queue = displayQueue.value
-    const candidates = [displayIndex.value + 1, displayIndex.value + 2, displayIndex.value + 3]
-      .map((index) => queue[index])
-      .filter((card): card is FeedCard => !!card)
+    // 只预热下一个推荐短片，避免同时下载多集把当前集拖慢并挤占缓存
+    const card = queue[displayIndex.value + 1]
+    if (!card) return
     void (async () => {
-      for (const card of candidates) {
+      if (disposed) return
+      if (detailCache.has(card.id)) {
+        await warmNeighborEpisode(card.id, detailCache.get(card.id)!)
+        return
+      }
+      try {
+        const detail = await getDetail(card.id)
         if (disposed) return
-        if (detailCache.has(card.id)) {
-          await warmNeighborEpisode(card.id, detailCache.get(card.id)!)
-          continue
-        }
-        try {
-          const detail = await getDetail(card.id)
-          if (disposed) return
-          await warmNeighborEpisode(card.id, detail)
-        } catch {
-          // 邻页预热失败不影响当前播放
-        }
+        await warmNeighborEpisode(card.id, detail)
+      } catch {
+        // 邻页预热失败不影响当前播放
       }
     })()
-  }, 450)
+  }, NEIGHBOR_PREFETCH_DELAY_MS)
 }
 
 async function warmNeighborEpisode(_cardId: string, detail: VideoDetail): Promise<void> {
@@ -2085,6 +2095,9 @@ let dragging = false
 let dragStartY = 0
 let dragStartScroll = 0
 let dragPointerId = -1
+let dragMoved = false
+let suppressFeedClickUntil = 0
+const DRAG_CLICK_THRESHOLD_PX = 6
 
 function feedWrap(): HTMLElement | null {
   return feedScrollRef.value?.wrapRef ?? null
@@ -2169,6 +2182,7 @@ function onFeedPointerDown(event: PointerEvent): void {
   const content = feedViewport.value
   if (!viewport || !content) return
   dragging = true
+  dragMoved = false
   dragStartY = event.clientY
   dragStartScroll = viewport.scrollTop
   dragPointerId = event.pointerId
@@ -2185,12 +2199,17 @@ function onFeedPointerMove(event: PointerEvent): void {
   if (!dragging || event.pointerId !== dragPointerId) return
   const viewport = feedWrap()
   if (!viewport) return
-  viewport.scrollTop = dragStartScroll - (event.clientY - dragStartY)
+  const deltaY = event.clientY - dragStartY
+  if (Math.abs(deltaY) > DRAG_CLICK_THRESHOLD_PX) dragMoved = true
+  viewport.scrollTop = dragStartScroll - deltaY
 }
 
 function onFeedPointerUp(): void {
   if (!dragging) return
+  const wasDrag = dragMoved
   dragging = false
+  dragMoved = false
+  if (wasDrag) suppressFeedClickUntil = Date.now() + 260
   const content = feedViewport.value
   const viewport = feedWrap()
   content?.classList.remove('is-dragging')
@@ -2205,6 +2224,22 @@ function onFeedPointerUp(): void {
   wheelLockUntil = Date.now() + 360
   scrollToSlide(index, true)
   if (index >= displayQueue.value.length - 2) void loadMore(activeTab.value)
+}
+
+function isInteractiveFeedTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return !!target.closest(
+    'button, a, input, textarea, select, label, [role="button"], [role="slider"], [data-feed-click="ignore"]',
+  )
+}
+
+/** 点击视频区域切换暂停/继续；拖拽滚动后的 click 不触发。 */
+function onFeedClick(event: MouseEvent): void {
+  if (!feedVisible.value || !props.pageActive || commentsOpen.value) return
+  if (event.button !== 0) return
+  if (Date.now() < suppressFeedClickUntil) return
+  if (isInteractiveFeedTarget(event.target)) return
+  void togglePlayback()
 }
 
 /* ---------------- watchers / lifecycle ---------------- */
@@ -2375,7 +2410,7 @@ onBeforeUnmount(() => {
   if (bufferingOverlayTimer) clearTimeout(bufferingOverlayTimer)
   if (prefsSaveTimer) clearTimeout(prefsSaveTimer)
   if (feedPersistTimer) clearTimeout(feedPersistTimer)
-  if (neighborPrefetchTimer) clearTimeout(neighborPrefetchTimer)
+  cancelNeighborPrefetch()
   if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide)
   void stopHandleOnly()
   resetDanmaku()
@@ -2431,7 +2466,8 @@ onBeforeUnmount(() => {
             ref="feedViewport"
             class="hg-feed-viewport"
             tabindex="0"
-            aria-label="上下滑动切换推荐短剧"
+            aria-label="上下滑动切换推荐短剧，点击视频区域暂停或继续播放"
+            @click="onFeedClick"
             @wheel="onFeedWheel"
             @keydown="onFeedKeydown"
             @pointerdown="onFeedPointerDown"
