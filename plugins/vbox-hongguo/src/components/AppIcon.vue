@@ -31,6 +31,8 @@ import { SparklesIcon } from '@solar-icons/vue/linear/sparkles'
 import { TuningIcon } from '@solar-icons/vue/linear/tuning'
 import { StarIcon } from '@solar-icons/vue/linear/star'
 import { UserIcon } from '@solar-icons/vue/linear/user'
+import { UserCheckRoundedIcon } from '@solar-icons/vue/linear/user-check-rounded'
+import { UsersGroupRoundedIcon } from '@solar-icons/vue/linear/users-group-rounded'
 import { VideocameraIcon } from '@solar-icons/vue/linear/videocamera'
 import { VolumeCrossIcon } from '@solar-icons/vue/linear/volume-cross'
 import { VolumeLoudIcon } from '@solar-icons/vue/linear/volume-loud'
@@ -51,6 +53,8 @@ const ICONS = {
   wand: MagicWandIcon,
   history: HistoryIcon,
   user: UserIcon,
+  userCheck: UserCheckRoundedIcon,
+  users: UsersGroupRoundedIcon,
   play: PlayIcon,
   pause: PauseIcon,
   heart: HeartIcon,

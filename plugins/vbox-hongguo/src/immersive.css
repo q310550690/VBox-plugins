@@ -1339,7 +1339,7 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 }
 
 /* Search page：布局与样式由 SDK UI Kit .vbox-search-* 提供，这里只负责定高容器与内部 el-scrollbar */
-.hg-subpage-search-body {
+.hg-subpage-fixed-body {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -1347,10 +1347,16 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   padding: var(--space-4);
 }
 
-.hg-search-page {
+.hg-search-page,
+.hg-mine-page {
   flex: 1 1 auto;
   height: 100%;
   min-height: 0;
+}
+
+.hg-mine-page {
+  gap: var(--space-3);
+  overflow: hidden;
 }
 
 .hg-search-page .el-scrollbar__view {
@@ -1367,9 +1373,10 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 
 .hg-mine-account {
   display: flex;
+  flex: none;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-4);
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
 }
 
 .hg-mine-account-head {
@@ -1396,8 +1403,41 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   max-width: 68ch;
 }
 
-.hg-mine-quick-links {
-  flex: 0 1 auto;
+.hg-profile-stats {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin-left: auto;
+}
+
+.hg-profile-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.hg-profile-stat .app-icon {
+  flex: none;
+  color: var(--accent);
+  opacity: 0.9;
+}
+
+.hg-profile-stat__value {
+  color: var(--text);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.hg-profile-stat__label {
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
 }
 
 .hg-mine-skeleton {
@@ -1465,14 +1505,14 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 
 .hg-profile-main {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
+  align-items: center;
+  gap: var(--space-3);
   min-width: 0;
 }
 
 .hg-profile-avatar {
-  flex: 0 0 72px;
-  width: 72px;
+  flex: 0 0 64px;
+  width: 64px;
   min-width: 0;
 }
 
@@ -1490,7 +1530,7 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 
 .hg-profile-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3);
@@ -1523,17 +1563,39 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 
 .hg-mine-lists {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4);
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--space-3) var(--space-4) var(--space-4);
 }
 
 .hg-mine-lists-head {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.hg-mine-lists .hg-mine-tab-scroll {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+.hg-mine-tab-scroll .el-scrollbar__view {
+  min-height: 100%;
+}
+
+.hg-mine-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 100%;
 }
 
 .hg-mine-list-panel {
@@ -1560,6 +1622,30 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   padding: var(--space-5) var(--space-3);
 }
 
+.hg-history-root {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.hg-history-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.hg-mine-lists .history-pane-head {
+  margin-bottom: 0;
+}
+
+.hg-tab-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+}
+
 @media (max-width: 760px) {
   .hg-subpage-bar {
     width: calc(100% - var(--space-3) * 2);
@@ -1570,7 +1656,7 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
     padding: var(--space-3) var(--space-3) var(--space-5);
   }
 
-  .hg-subpage-search-body {
+  .hg-subpage-fixed-body {
     padding: var(--space-3);
   }
 
@@ -1595,17 +1681,14 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   }
 
   .hg-profile-avatar {
-    flex-basis: 64px;
-    width: 64px;
+    flex-basis: 56px;
+    width: 56px;
   }
 
-  .hg-mine-quick-links {
+  .hg-profile-stats {
     width: 100%;
-  }
-
-  .hg-mine-quick-links .vbox-btn {
-    flex: 1 1 auto;
-    min-height: 40px;
+    margin-left: 0;
+    gap: var(--space-3);
   }
 
   .hg-mine-lists-head .vbox-segmented {
@@ -1616,6 +1699,10 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
     flex: 1 1 0;
     min-width: 0;
     padding: 0 var(--space-2);
+  }
+
+  .hg-mine-lists-head .vbox-segmented--wrap .vbox-segmented__item {
+    flex: 0 0 auto;
   }
 
 }

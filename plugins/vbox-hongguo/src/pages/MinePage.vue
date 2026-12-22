@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // "Mine" page (M3): host-managed login window, profile/stats, favorites and
 // likes lists with pagination and unfavorite/unlike actions.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import MediaCover from '../components/MediaCover.vue'
+import MineHistoryPanels from '../components/MineHistoryPanels.vue'
 import PosterCard from '../components/PosterCard.vue'
 import { LOGIN_READY_COOKIE, LOGIN_URL } from '../api/endpoints'
 import type { FavoriteItem, LikeItem, UserProfile, UserStats } from '../api/types'
@@ -65,12 +67,27 @@ const likesMore = ref(false)
 const likesNextOffset = ref(0)
 const busyFavorite = ref('')
 const busyLike = ref('')
-const activeList = ref<'favorites' | 'likes'>('favorites')
+type MineTab = 'favorites' | 'likes' | 'local' | 'remote'
+const activeTab = ref<MineTab>('favorites')
+const libraryCounts = reactive({ local: 0, remote: 0 })
+const tabScrollRef = ref<{
+  wrapRef?: HTMLElement
+  setScrollTop?: (value: number) => void
+} | null>(null)
+
+function onLibraryCounts(counts: { local: number; remote: number }): void {
+  libraryCounts.local = counts.local
+  libraryCounts.remote = counts.remote
+}
+
+watch(activeTab, () => {
+  void nextTick(() => tabScrollRef.value?.setScrollTop?.(0))
+})
 
 const statItems = computed(() => [
-  { label: '关注', value: stats.value?.follows ?? null },
-  { label: '粉丝', value: stats.value?.fans ?? null },
-  { label: '获赞', value: stats.value?.likes ?? null },
+  { label: '关注', value: stats.value?.follows ?? null, icon: 'userCheck' },
+  { label: '粉丝', value: stats.value?.fans ?? null, icon: 'users' },
+  { label: '获赞', value: stats.value?.likes ?? null, icon: 'heart' },
 ])
 
 const showProfile = computed(
@@ -123,10 +140,6 @@ function goParse(): void {
 function goPlay(seriesId: string): void {
   if (typeof location === 'undefined') return
   location.hash = `#/home?play=${encodeURIComponent(seriesId)}`
-}
-
-function goHistory(): void {
-  if (typeof location !== 'undefined') location.hash = '#/history'
 }
 
 async function refreshStatus(): Promise<void> {
@@ -421,6 +434,10 @@ onBeforeUnmount(() => {
 <template>
   <section class="hg-mine-page vbox-stack" aria-label="我的">
     <Teleport v-if="loggedIn && !checking" to="#hg-subpage-actions">
+      <button type="button" class="vbox-btn" @click="goParse">
+        <AppIcon name="wand" :size="15" />
+        <span>解析工具</span>
+      </button>
       <button type="button" class="vbox-btn" :disabled="loggingOut" @click="logout">
         退出登录
       </button>
@@ -456,38 +473,30 @@ onBeforeUnmount(() => {
                   已通过 VBox 登录窗口登录
                 </p>
               </div>
-              <div class="vbox-row hg-mine-quick-links">
-                <button type="button" class="vbox-btn" @click="goHome">
-                  <AppIcon name="clapperboard" :size="15" />
-                  <span>去首页看短剧</span>
-                </button>
-                <button type="button" class="vbox-btn" @click="goHistory">
-                  <AppIcon name="history" :size="15" />
-                  <span>历史与下载</span>
-                </button>
-                <button type="button" class="vbox-btn" @click="goParse">
-                  <AppIcon name="wand" :size="15" />
-                  <span>解析工具</span>
-                </button>
+              <div class="hg-profile-stats" aria-label="账号统计">
+                <span
+                  v-for="item in statItems"
+                  :key="item.label"
+                  class="hg-profile-stat"
+                  :title="item.label"
+                >
+                  <AppIcon :name="item.icon" :size="14" />
+                  <strong class="hg-profile-stat__value">{{ statText(item.value) }}</strong>
+                  <span class="hg-profile-stat__label">{{ item.label }}</span>
+                </span>
               </div>
             </div>
             <p v-if="stats?.signature" class="hg-profile-sign">{{ stats.signature }}</p>
           </div>
         </div>
 
-        <div class="vbox-stat-grid" aria-label="账号统计">
-          <div v-for="item in statItems" :key="item.label" class="vbox-stat">
-            <strong class="vbox-stat__value">{{ statText(item.value) }}</strong>
-            <span class="vbox-stat__label">{{ item.label }}</span>
-          </div>
-        </div>
         <p v-if="statsError" class="vbox-hint" role="status">{{ statsError }}</p>
       </section>
 
       <section class="vbox-panel hg-mine-lists">
         <div class="hg-mine-lists-head">
           <div
-            class="vbox-segmented vbox-segmented--inset"
+            class="vbox-segmented vbox-segmented--inset vbox-segmented--wrap"
             role="tablist"
             aria-label="账号列表"
           >
@@ -496,10 +505,10 @@ onBeforeUnmount(() => {
               type="button"
               role="tab"
               class="vbox-segmented__item"
-              :class="{ 'is-active': activeList === 'favorites' }"
-              :aria-selected="activeList === 'favorites'"
+              :class="{ 'is-active': activeTab === 'favorites' }"
+              :aria-selected="activeTab === 'favorites'"
               aria-controls="hg-mine-panel-favorites"
-              @click="activeList = 'favorites'"
+              @click="activeTab = 'favorites'"
             >
               <span>我的收藏</span>
               <span class="vbox-segmented__count">{{ favorites.length }}</span>
@@ -509,19 +518,47 @@ onBeforeUnmount(() => {
               type="button"
               role="tab"
               class="vbox-segmented__item"
-              :class="{ 'is-active': activeList === 'likes' }"
-              :aria-selected="activeList === 'likes'"
+              :class="{ 'is-active': activeTab === 'likes' }"
+              :aria-selected="activeTab === 'likes'"
               aria-controls="hg-mine-panel-likes"
-              @click="activeList = 'likes'"
+              @click="activeTab = 'likes'"
             >
               <span>最近点赞</span>
               <span class="vbox-segmented__count">{{ likes.length }}</span>
             </button>
+            <button
+              id="hg-mine-tab-local"
+              type="button"
+              role="tab"
+              class="vbox-segmented__item"
+              :class="{ 'is-active': activeTab === 'local' }"
+              :aria-selected="activeTab === 'local'"
+              aria-controls="hg-mine-panel-local"
+              @click="activeTab = 'local'"
+            >
+              <span>解析历史</span>
+              <span class="vbox-segmented__count">{{ libraryCounts.local }}</span>
+            </button>
+            <button
+              id="hg-mine-tab-remote"
+              type="button"
+              role="tab"
+              class="vbox-segmented__item"
+              :class="{ 'is-active': activeTab === 'remote' }"
+              :aria-selected="activeTab === 'remote'"
+              aria-controls="hg-mine-panel-remote"
+              @click="activeTab = 'remote'"
+            >
+              <span>云端观看</span>
+              <span class="vbox-segmented__count">{{ libraryCounts.remote }}</span>
+            </button>
           </div>
         </div>
 
-        <div
-          v-if="activeList === 'favorites'"
+        <ElScrollbar ref="tabScrollRef" class="hg-mine-tab-scroll">
+          <div class="hg-mine-tab-body">
+            <div
+              v-if="activeTab === 'favorites'"
           id="hg-mine-panel-favorites"
           class="hg-mine-list-panel"
           role="tabpanel"
@@ -584,7 +621,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div
-          v-else
+          v-else-if="activeTab === 'likes'"
           id="hg-mine-panel-likes"
           class="hg-mine-list-panel"
           role="tabpanel"
@@ -669,6 +706,15 @@ onBeforeUnmount(() => {
             </div>
           </template>
         </div>
+
+            <MineHistoryPanels
+              :tab="activeTab"
+              :logged-in="loggedIn"
+              @counts="onLibraryCounts"
+              @login="login"
+            />
+          </div>
+        </ElScrollbar>
       </section>
     </template>
 
@@ -682,20 +728,6 @@ onBeforeUnmount(() => {
           <p class="vbox-body-text">
             登录后可同步账号资料、我的收藏与最近点赞；登录由 VBox 宿主窗口完成，本插件不读取或保存 Cookie 与令牌。
           </p>
-        </div>
-        <div class="vbox-row hg-mine-quick-links">
-          <button type="button" class="vbox-btn" @click="goHome">
-            <AppIcon name="clapperboard" :size="15" />
-            <span>去首页看短剧</span>
-          </button>
-          <button type="button" class="vbox-btn" @click="goHistory">
-            <AppIcon name="history" :size="15" />
-            <span>历史与下载</span>
-          </button>
-          <button type="button" class="vbox-btn" @click="goParse">
-            <AppIcon name="wand" :size="15" />
-            <span>解析工具</span>
-          </button>
         </div>
       </div>
 

@@ -4,14 +4,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElScrollbar } from 'element-plus'
 import AppIcon from './components/AppIcon.vue'
-import HistoryPage from './pages/HistoryPage.vue'
 import HomePage from './pages/HomePage.vue'
 import MinePage from './pages/MinePage.vue'
 import ParsePage from './pages/ParsePage.vue'
 import SearchPage from './pages/SearchPage.vue'
 import { getVbox } from './vbox-client'
 
-type Route = 'home' | 'search' | 'history' | 'parse' | 'mine'
+type Route = 'home' | 'search' | 'parse' | 'mine'
 
 interface LocationState {
   route: Route
@@ -50,7 +49,7 @@ function parseLocation(): LocationState {
   let route: Route = 'home'
   if (path === 'search') route = 'search'
   else if (path === 'mine') route = 'mine'
-  else if (path === 'history') route = 'history'
+  else if (path === 'history') route = 'mine'
   else if (path === 'parse') route = 'parse'
   const id = params.get('id') || ''
   const isLegacyDetail = path === 'detail' || path === 'play'
@@ -78,7 +77,6 @@ const isHome = computed(() => current.value.route === 'home')
 const subpageTitle = computed(() => {
   if (current.value.route === 'search') return '搜索短剧'
   if (current.value.route === 'mine') return '我的'
-  if (current.value.route === 'history') return '历史与下载'
   if (current.value.route === 'parse') return '解析工具'
   return ''
 })
@@ -89,8 +87,7 @@ function onHashChange(): void {
 
 function goBack(): void {
   if (typeof location === 'undefined') return
-  location.hash =
-    current.value.route === 'history' || current.value.route === 'parse' ? '#/mine' : '#/home'
+  location.hash = current.value.route === 'parse' ? '#/mine' : '#/home'
 }
 
 onMounted(() => {
@@ -137,15 +134,21 @@ onBeforeUnmount(() => {
           <h1 class="vbox-page-header__title">{{ subpageTitle }}</h1>
           <div id="hg-subpage-actions" class="hg-subpage-actions"></div>
         </header>
-        <div v-if="current.route === 'search'" class="hg-subpage-search-body">
-          <SearchPage :initial-query="current.q" :request-key="current.key" />
+        <div
+          v-if="current.route === 'search' || current.route === 'mine'"
+          class="hg-subpage-fixed-body"
+        >
+          <SearchPage
+            v-if="current.route === 'search'"
+            :initial-query="current.q"
+            :request-key="current.key"
+          />
+          <MinePage v-else />
         </div>
         <ElScrollbar v-else class="hg-subpage-body">
           <div class="hg-subpage-body-inner">
-            <MinePage v-if="current.route === 'mine'" />
-            <HistoryPage v-else-if="current.route === 'history'" />
             <ParsePage
-              v-else-if="current.route === 'parse'"
+              v-if="current.route === 'parse'"
               :initial-vid="current.vid"
               :auto-resolve="current.auto"
               :request-key="current.key"
