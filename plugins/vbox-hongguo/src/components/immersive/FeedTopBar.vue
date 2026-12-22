@@ -18,16 +18,6 @@ const emit = defineEmits<{
 
 <template>
   <header class="hg-topbar">
-    <button
-      type="button"
-      class="hg-top-icon-btn hg-search-btn vbox-icon-btn"
-      aria-label="搜索短剧"
-      title="搜索"
-      @click="emit('search')"
-    >
-      <AppIcon name="search" :size="20" />
-    </button>
-
     <nav class="hg-tabs vbox-segmented" role="tablist" aria-label="视频分类">
       <button
         v-for="tab in tabs"
@@ -43,14 +33,25 @@ const emit = defineEmits<{
       </button>
     </nav>
 
-    <button
-      type="button"
-      class="hg-top-icon-btn hg-mine-btn vbox-icon-btn"
-      aria-label="我的"
-      title="我的"
-      @click="emit('mine')"
-    >
-      <AppIcon name="user" :size="20" />
-    </button>
+    <div class="hg-top-actions vbox-toolbar" role="group" aria-label="快捷操作">
+      <button
+        type="button"
+        class="hg-top-icon-btn hg-search-btn vbox-icon-btn"
+        aria-label="搜索短剧"
+        title="搜索"
+        @click="emit('search')"
+      >
+        <AppIcon name="search" :size="20" />
+      </button>
+      <button
+        type="button"
+        class="hg-top-icon-btn hg-mine-btn vbox-icon-btn"
+        aria-label="我的"
+        title="我的"
+        @click="emit('mine')"
+      >
+        <AppIcon name="user" :size="20" />
+      </button>
+    </div>
   </header>
 </template>
