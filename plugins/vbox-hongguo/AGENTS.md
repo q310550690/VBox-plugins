@@ -1,6 +1,6 @@
 # 插件仓库 AI 规则
 
-本仓库（`VBox-plugins/plugins/vbox-hongguo`）是 VBox 应用型插件 `com.example.vbox-hongguo`（红果短剧解析）。
+本仓库（`VBox-plugins/plugins/vbox-hongguo`）是 VBox 应用型插件 `com.example.vbox-hongguo`（红果短剧）。
 VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="allow-scripts"`，不透明源）中。
 
 ## 必读
