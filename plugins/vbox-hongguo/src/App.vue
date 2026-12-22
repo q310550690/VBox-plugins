@@ -136,14 +136,12 @@ onBeforeUnmount(() => {
           </button>
           <h1 class="vbox-page-header__title">{{ subpageTitle }}</h1>
         </header>
-        <ElScrollbar class="hg-subpage-body">
+        <div v-if="current.route === 'search'" class="hg-subpage-search-body">
+          <SearchPage :initial-query="current.q" :request-key="current.key" />
+        </div>
+        <ElScrollbar v-else class="hg-subpage-body">
           <div class="hg-subpage-body-inner">
-            <SearchPage
-              v-if="current.route === 'search'"
-              :initial-query="current.q"
-              :request-key="current.key"
-            />
-            <MinePage v-else-if="current.route === 'mine'" />
+            <MinePage v-if="current.route === 'mine'" />
             <HistoryPage v-else-if="current.route === 'history'" />
             <ParsePage
               v-else-if="current.route === 'parse'"

@@ -1323,7 +1323,6 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   padding: var(--space-4) var(--space-4) var(--space-5);
 }
 
-.hg-subpage-body-inner > .hg-search-page,
 .hg-subpage-body-inner > .hg-mine-page,
 .hg-subpage-body-inner > .history-page,
 .hg-subpage-body-inner > .parse-page,
@@ -1332,9 +1331,29 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   padding-bottom: 0;
 }
 
-/* Search page：布局与样式由 SDK UI Kit .vbox-search-* 提供，这里只补页面容器最小高度 */
+/* Search page：布局与样式由 SDK UI Kit .vbox-search-* 提供，这里只负责定高容器与内部 el-scrollbar */
+.hg-subpage-search-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-4);
+}
+
 .hg-search-page {
-  min-height: calc(100dvh - var(--space-4) - var(--space-5));
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+}
+
+.hg-search-page .el-scrollbar__view {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.hg-search-page .vbox-search-result-body {
+  flex: 1 1 auto;
 }
 
 /* Mine page */
@@ -1545,6 +1564,10 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 
   .hg-subpage-body-inner {
     padding: var(--space-3) var(--space-3) var(--space-5);
+  }
+
+  .hg-subpage-search-body {
+    padding: var(--space-3);
   }
 
   .hg-mine-intro,
