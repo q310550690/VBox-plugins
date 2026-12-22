@@ -20,7 +20,7 @@ const emit = defineEmits<{
   <header class="hg-topbar">
     <button
       type="button"
-      class="hg-top-icon-btn hg-search-btn"
+      class="hg-top-icon-btn hg-search-btn vbox-icon-btn"
       aria-label="搜索短剧"
       title="搜索"
       @click="emit('search')"
@@ -28,13 +28,13 @@ const emit = defineEmits<{
       <AppIcon name="search" :size="20" />
     </button>
 
-    <nav class="hg-tabs" role="tablist" aria-label="视频分类">
+    <nav class="hg-tabs vbox-segmented" role="tablist" aria-label="视频分类">
       <button
         v-for="tab in tabs"
         :key="tab.key"
         type="button"
         role="tab"
-        class="hg-tab"
+        class="hg-tab vbox-segmented__item"
         :class="{ 'is-active': activeTab === tab.key }"
         :aria-selected="activeTab === tab.key"
         @click="emit('select', tab.key)"
@@ -45,7 +45,7 @@ const emit = defineEmits<{
 
     <button
       type="button"
-      class="hg-top-icon-btn hg-mine-btn"
+      class="hg-top-icon-btn hg-mine-btn vbox-icon-btn"
       aria-label="我的"
       title="我的"
       @click="emit('mine')"

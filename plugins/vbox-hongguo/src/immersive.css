@@ -97,7 +97,8 @@ body {
   pointer-events: auto;
 }
 
-.hg-top-icon-btn {
+/* 视频信息流覆盖层：深色半透明按钮与文字（封面墙模式直接使用 SDK UI Kit 的 .vbox-icon-btn / .vbox-segmented） */
+.hg-home:not(.is-cover-view) .hg-top-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -110,10 +111,11 @@ body {
   color: rgba(255, 255, 255, 0.68);
   cursor: pointer;
   backdrop-filter: blur(10px);
+  box-shadow: none;
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
-.hg-top-icon-btn:hover {
+.hg-home:not(.is-cover-view) .hg-top-icon-btn:hover {
   border-color: rgba(255, 255, 255, 0.24);
   background: rgba(8, 12, 18, 0.42);
   color: rgba(255, 255, 255, 0.96);
@@ -127,7 +129,7 @@ body {
   justify-self: end;
 }
 
-.hg-tabs {
+.hg-home:not(.is-cover-view) .hg-tabs {
   display: inline-flex;
   align-items: center;
   gap: 22px;
@@ -135,10 +137,11 @@ body {
   border: 0;
   border-radius: 0;
   background: transparent;
+  box-shadow: none;
   backdrop-filter: none;
 }
 
-.hg-tab {
+.hg-home:not(.is-cover-view) .hg-tab {
   position: relative;
   height: 32px;
   padding: 0;
@@ -155,11 +158,11 @@ body {
   transition: color 0.16s ease;
 }
 
-.hg-tab:hover {
+.hg-home:not(.is-cover-view) .hg-tab:hover {
   color: rgba(255, 255, 255, 0.74);
 }
 
-.hg-tab.is-active {
+.hg-home:not(.is-cover-view) .hg-tab.is-active {
   color: rgba(255, 255, 255, 0.86);
 }
 
@@ -167,32 +170,6 @@ body {
 .hg-home.is-cover-view .hg-topbar {
   background: transparent;
   opacity: 1;
-}
-
-.hg-home.is-cover-view .hg-top-icon-btn {
-  border-color: var(--border-light);
-  background: var(--surface-2);
-  color: var(--text-regular);
-  backdrop-filter: none;
-}
-
-.hg-home.is-cover-view .hg-top-icon-btn:hover {
-  border-color: var(--border);
-  background: var(--surface-3);
-  color: var(--text-strong);
-}
-
-.hg-home.is-cover-view .hg-tab {
-  color: var(--text-muted);
-  text-shadow: none;
-}
-
-.hg-home.is-cover-view .hg-tab:hover {
-  color: var(--text);
-}
-
-.hg-home.is-cover-view .hg-tab.is-active {
-  color: var(--accent);
 }
 
 /* vertical feed */
@@ -1397,16 +1374,16 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
     gap: 8px;
   }
 
-  .hg-top-icon-btn {
+  .hg-home:not(.is-cover-view) .hg-top-icon-btn {
     width: 34px;
     height: 34px;
   }
 
-  .hg-tabs {
+  .hg-home:not(.is-cover-view) .hg-tabs {
     gap: 16px;
   }
 
-  .hg-tab {
+  .hg-home:not(.is-cover-view) .hg-tab {
     height: 28px;
     padding: 0;
     font-size: 13px;
