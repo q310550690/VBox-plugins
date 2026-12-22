@@ -4,7 +4,7 @@
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElScrollbar } from 'element-plus'
 import AppIcon from '../AppIcon.vue'
-import MediaCover from '../MediaCover.vue'
+import PosterCard from '../PosterCard.vue'
 import type { FeedCard } from '../../api/types'
 
 const props = defineProps<{
@@ -25,6 +25,14 @@ const emit = defineEmits<{
 
 const sentinel = ref<HTMLElement | null>(null)
 let observer: IntersectionObserver | null = null
+
+function cardSubtitle(item: FeedCard): string {
+  return (item.tags ?? [])
+    .map((tag) => String(tag || '').trim())
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(' · ')
+}
 
 function setupObserver(): void {
   observer?.disconnect()
@@ -71,8 +79,12 @@ onBeforeUnmount(() => {
   <section class="hg-cover-view">
     <ElScrollbar class="hg-cover-scroll">
       <div class="hg-cover-content">
-        <div v-if="loading && !items.length" class="hg-cover-loading" aria-busy="true">
-          <div v-for="n in 8" :key="n" class="hg-cover-skeleton"></div>
+        <div v-if="loading && !items.length" class="hg-poster-grid hg-cover-loading" aria-busy="true">
+          <div v-for="n in 8" :key="n" class="hg-poster-skeleton">
+            <div class="hg-poster-skeleton-cover"></div>
+            <div class="hg-poster-skeleton-line"></div>
+            <div class="hg-poster-skeleton-line is-short"></div>
+          </div>
         </div>
 
         <div v-else-if="error && !items.length" class="hg-cover-state" role="alert">
@@ -87,28 +99,29 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-else>
-          <div class="hg-cover-grid">
-            <button
+          <div class="hg-poster-grid hg-cover-grid">
+            <PosterCard
               v-for="item in items"
               :key="item.id"
-              type="button"
-              class="hg-cover-card"
-              :aria-label="`播放 ${item.title}`"
-              @click="emit('play', item)"
+              :title="item.title || '短剧'"
+              :cover="item.cover"
+              :badge="item.badge || null"
+              :subtitle="cardSubtitle(item)"
+              :description="item.description || undefined"
+              :aria-label="`播放 ${item.title || '短剧'}`"
+              @open="emit('play', item)"
             >
-              <div class="hg-cover-poster">
-                <MediaCover :src="item.cover" :alt="`${item.title} 封面`" ratio="3 / 4" />
-                <span v-if="item.badge" class="hg-cover-badge">{{ item.badge }}</span>
-                <span class="hg-cover-play" aria-hidden="true">
-                  <AppIcon name="play" :size="18" />
-                </span>
-              </div>
-              <strong class="hg-cover-title">{{ item.title || '短剧' }}</strong>
-              <span class="hg-cover-meta">
-                {{ item.episodeCount > 0 ? `共 ${item.episodeCount} 集` : '短剧' }}
-                <template v-if="item.tags?.length"> · {{ item.tags[0] }}</template>
-              </span>
-            </button>
+              <template #actions>
+                <button
+                  type="button"
+                  class="action-btn"
+                  :aria-label="`播放 ${item.title || '短剧'}`"
+                  @click.stop="emit('play', item)"
+                >
+                  <AppIcon name="play" :size="15" filled />
+                </button>
+              </template>
+            </PosterCard>
           </div>
 
           <div v-if="loadingMore" class="hg-cover-more">加载更多中…</div>

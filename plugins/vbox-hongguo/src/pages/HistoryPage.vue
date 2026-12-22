@@ -12,7 +12,7 @@ import {
   ElTabs,
 } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
-import MediaCover from '../components/MediaCover.vue'
+import PosterCard from '../components/PosterCard.vue'
 import type { HistoryEntry } from '../api/types'
 import { formatHostError, formatTime } from '../format'
 import {
@@ -537,32 +537,42 @@ onBeforeUnmount(() => {
               </ElEmpty>
             </section>
 
-            <ul v-else class="history-list watch-list">
-              <li v-for="entry in remoteEntries" :key="`${entry.seriesId}|${entry.episodeId}`" class="history-item watch-item">
-                <div class="watch-cover">
-                  <MediaCover :src="entry.cover" :alt="`${entry.seriesTitle} 封面`" />
-                </div>
-                <div class="watch-main">
-                  <div class="row">
-                    <strong class="watch-title">{{ entry.seriesTitle }}</strong>
-                    <span class="badge badge-accent">{{ watchEpisodeLabel(entry) }}</span>
-                  </div>
-                  <p class="meta">
-                    观看至 {{ progressPercent(entry) }}% · {{ clockMs(entry.positionMs) }} / {{ clockMs(entry.durationMs) }} · {{ formatTime(entry.updatedAt) }}
-                  </p>
-                  <div class="progress-track" aria-hidden="true">
-                    <div class="progress-fill" :style="{ width: progressPercent(entry) + '%' }"></div>
-                  </div>
-                </div>
-                <div class="row history-actions">
-                  <ElButton type="primary" size="small" @click="continueWatching(entry)">
-                    <AppIcon name="play" :size="14" filled />
-                    <span>继续观看</span>
-                  </ElButton>
-                  <ElButton size="small" @click="goPlay(entry.seriesId)">查看</ElButton>
-                </div>
-              </li>
-            </ul>
+            <div v-else class="hg-poster-grid">
+              <PosterCard
+                v-for="entry in remoteEntries"
+                :key="`${entry.seriesId}|${entry.episodeId}`"
+                :title="entry.seriesTitle"
+                :cover="entry.cover"
+                :badge="progressPercent(entry) > 0 ? { text: `${progressPercent(entry)}%` } : null"
+                :progress="progressPercent(entry)"
+                :subtitle="watchEpisodeLabel(entry)"
+                :description="`${clockMs(entry.positionMs)} / ${clockMs(entry.durationMs)} · ${formatTime(entry.updatedAt)}`"
+                :aria-label="`继续观看 ${entry.seriesTitle} ${watchEpisodeLabel(entry)}`"
+                hint="点击继续观看"
+                @open="continueWatching(entry)"
+              >
+                <template #actions>
+                  <button
+                    type="button"
+                    class="action-btn"
+                    :aria-label="`继续观看 ${entry.seriesTitle}`"
+                    title="继续观看"
+                    @click.stop="continueWatching(entry)"
+                  >
+                    <AppIcon name="play" :size="15" filled />
+                  </button>
+                  <button
+                    type="button"
+                    class="action-btn"
+                    :aria-label="`查看 ${entry.seriesTitle} 详情`"
+                    title="查看详情"
+                    @click.stop="goPlay(entry.seriesId)"
+                  >
+                    <AppIcon name="arrowRight" :size="15" />
+                  </button>
+                </template>
+              </PosterCard>
+            </div>
           </template>
         </ElTabPane>
 

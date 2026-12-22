@@ -3,9 +3,9 @@
 // Search page (M2): official App search with signed requests, unsigned web
 // fallback, skeleton/empty/error states and incremental result pages.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElButton, ElEmpty, ElInput, ElTag } from 'element-plus'
+import { ElButton, ElEmpty, ElInput } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
-import MediaCover from '../components/MediaCover.vue'
+import PosterCard from '../components/PosterCard.vue'
 import type { SearchItem } from '../api/types'
 import { formatCount } from '../format'
 import { friendlyServiceError } from '../services/app-response'
@@ -207,6 +207,15 @@ function tagsOf(item: SearchItem): string[] {
   return tags.slice(0, 5)
 }
 
+function searchSubtitle(item: SearchItem): string {
+  const bits: string[] = []
+  if (item.episodeCount > 0) bits.push(`全 ${item.episodeCount} 集`)
+  if (item.playCount > 0) bits.push(`播放 ${formatCount(item.playCount)}`)
+  const tags = tagsOf(item).slice(0, 2)
+  if (tags.length) bits.push(tags.join(' · '))
+  return bits.join(' · ') || '短剧'
+}
+
 function setupObserver(): void {
   if (typeof IntersectionObserver === 'undefined' || !sentinel.value) return
   observer?.disconnect()
@@ -312,14 +321,11 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else>
-      <div v-if="loading" class="hg-search-list" aria-busy="true" aria-label="正在搜索">
-        <div v-for="n in 3" :key="n" class="card hg-search-card hg-search-skeleton">
-          <div class="hg-search-cover hg-skeleton-block"></div>
-          <div class="hg-search-body">
-            <div class="hg-skeleton-line is-title"></div>
-            <div class="hg-skeleton-line is-short"></div>
-            <div class="hg-skeleton-line"></div>
-          </div>
+      <div v-if="loading" class="hg-poster-grid" aria-busy="true" aria-label="正在搜索">
+        <div v-for="n in 8" :key="n" class="hg-poster-skeleton">
+          <div class="hg-poster-skeleton-cover"></div>
+          <div class="hg-poster-skeleton-line"></div>
+          <div class="hg-poster-skeleton-line is-short"></div>
         </div>
       </div>
 
@@ -336,36 +342,30 @@ onBeforeUnmount(() => {
         </ElEmpty>
       </section>
 
-      <section v-else-if="items.length" class="hg-search-list" aria-live="polite">
-        <button
+      <div v-else-if="items.length" class="hg-poster-grid" aria-live="polite">
+        <PosterCard
           v-for="item in items"
           :key="item.id"
-          type="button"
-          class="card hg-search-card"
+          :title="item.title"
+          :cover="item.cover"
+          :badge="item.badge ? { text: item.badge } : null"
+          :subtitle="searchSubtitle(item)"
+          :description="item.description || '暂无简介，点击直接播放'"
           :aria-label="`播放 ${item.title}`"
-          @click="openPlay(item)"
+          @open="openPlay(item)"
         >
-          <div class="hg-search-cover">
-            <MediaCover :src="item.cover" :alt="`${item.title} 封面`" ratio="3 / 4" />
-            <span class="hg-cover-play" aria-hidden="true"><AppIcon name="play" :size="16" filled /></span>
-          </div>
-          <div class="hg-search-body">
-            <div class="hg-search-title-row">
-              <h2>{{ item.title }}</h2>
-              <ElTag v-if="item.badge" size="small" effect="dark" round>{{ item.badge }}</ElTag>
-            </div>
-            <div v-if="tagsOf(item).length" class="hg-search-tags">
-              <span v-for="tag in tagsOf(item)" :key="tag">{{ tag }}</span>
-            </div>
-            <p class="hg-search-desc">{{ item.description || '暂无简介，点击直接播放' }}</p>
-            <div class="hg-search-foot">
-              <span v-if="item.episodeCount > 0">共 {{ item.episodeCount }} 集</span>
-              <span v-if="item.playCount > 0">· 播放 {{ formatCount(item.playCount) }}</span>
-              <span class="hg-search-play">立即播放 <AppIcon name="arrowRight" :size="14" /></span>
-            </div>
-          </div>
-        </button>
-      </section>
+          <template #actions>
+            <button
+              type="button"
+              class="action-btn"
+              :aria-label="`播放 ${item.title}`"
+              @click.stop="openPlay(item)"
+            >
+              <AppIcon name="play" :size="15" filled />
+            </button>
+          </template>
+        </PosterCard>
+      </div>
 
       <section v-else class="card state-card hg-search-intro">
         <span class="hg-no-host-mark" aria-hidden="true">

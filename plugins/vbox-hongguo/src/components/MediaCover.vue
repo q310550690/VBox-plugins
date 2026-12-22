@@ -14,8 +14,10 @@ const props = withDefaults(
     icon?: string
     /** Fill the parent box instead of enforcing the aspect ratio. */
     fill?: boolean
+    /** Show the first character of the title instead of an icon when no cover is available. */
+    fallbackText?: string
   }>(),
-  { src: '', ratio: '2 / 3', icon: 'film', fill: false },
+  { src: '', ratio: '2 / 3', icon: 'film', fill: false, fallbackText: '' },
 )
 
 const CACHE_LIMIT = 160
@@ -118,7 +120,8 @@ onBeforeUnmount(() => {
       @error="onError"
     />
     <div v-else class="media-cover-fallback" role="img" :aria-label="alt">
-      <AppIcon :name="icon" :size="30" />
+      <span v-if="fallbackText" class="media-cover-initial" aria-hidden="true">{{ fallbackText }}</span>
+      <AppIcon v-else :name="icon" :size="30" />
     </div>
     <span v-if="resolvedUrl && !loaded" class="media-cover-shimmer" aria-hidden="true"></span>
   </div>
@@ -158,6 +161,14 @@ onBeforeUnmount(() => {
 
 .media-cover-img.is-loaded {
   opacity: 1;
+}
+
+.media-cover-initial {
+  color: var(--text-faint);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
 }
 
 .media-cover-fallback {

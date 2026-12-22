@@ -11,10 +11,10 @@ import {
   ElSkeletonItem,
   ElTabPane,
   ElTabs,
-  ElTag,
 } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import MediaCover from '../components/MediaCover.vue'
+import PosterCard from '../components/PosterCard.vue'
 import { LOGIN_READY_COOKIE, LOGIN_URL } from '../api/endpoints'
 import type { FavoriteItem, LikeItem, UserProfile, UserStats } from '../api/types'
 import { formatCount, formatHostError, formatTime } from '../format'
@@ -102,6 +102,13 @@ function toast(message: string, type: VBoxToastType = 'info'): void {
 
 function statText(value: number | null): string {
   return typeof value === 'number' && Number.isFinite(value) ? formatCount(value) : '—'
+}
+
+function listMeta(item: FavoriteItem | LikeItem, timeLabel: string): string {
+  const bits: string[] = []
+  if (item.episodeCount > 0) bits.push(`全 ${item.episodeCount} 集`)
+  bits.push(timeLabel)
+  return bits.join(' · ')
 }
 
 function accountError(failure: unknown, fallback: string): string {
@@ -588,35 +595,40 @@ onBeforeUnmount(() => {
                       <ElButton @click="goHome">去首页看看</ElButton>
                     </ElEmpty>
                   </div>
-                  <div v-else class="mine-grid">
-                    <article v-for="item in favorites" :key="item.id" class="mine-card">
-                      <div class="mine-cover">
-                        <MediaCover :src="item.cover" :alt="`${item.title} 封面`" />
-                      </div>
-                      <div class="mine-body">
-                        <div class="mine-title-row">
-                          <h3 class="mine-title">{{ item.title }}</h3>
-                          <ElTag v-if="item.badge" size="small" effect="dark" round class="feed-badge">
-                            {{ item.badge }}
-                          </ElTag>
-                        </div>
-                        <p class="mine-desc">{{ item.description || '暂无简介，进入详情查看剧集信息。' }}</p>
-                        <p class="meta">收藏于 {{ formatTime(item.collectedAt) }}</p>
-                        <div class="mine-actions">
-                          <ElButton type="primary" size="small" @click="goPlay(item.id)">
-                            <AppIcon name="arrowRight" :size="14" />
-                            <span>查看详情</span>
-                          </ElButton>
-                          <ElButton
-                            size="small"
-                            :loading="busyFavorite === item.id"
-                            @click="unfavorite(item)"
-                          >
-                            取消收藏
-                          </ElButton>
-                        </div>
-                      </div>
-                    </article>
+                  <div v-else class="hg-poster-grid">
+                    <PosterCard
+                      v-for="item in favorites"
+                      :key="item.id"
+                      :title="item.title"
+                      :cover="item.cover"
+                      :badge="item.badge ? { text: item.badge } : null"
+                      :subtitle="listMeta(item, `收藏于 ${formatTime(item.collectedAt)}`)"
+                      :description="item.description || undefined"
+                      :aria-label="`查看 ${item.title} 详情`"
+                      @open="goPlay(item.id)"
+                    >
+                      <template #actions>
+                        <button
+                          type="button"
+                          class="action-btn"
+                          :aria-label="`查看 ${item.title} 详情`"
+                          title="查看详情"
+                          @click.stop="goPlay(item.id)"
+                        >
+                          <AppIcon name="arrowRight" :size="15" />
+                        </button>
+                        <button
+                          type="button"
+                          class="action-btn"
+                          :disabled="busyFavorite === item.id"
+                          :aria-label="`取消收藏 ${item.title}`"
+                          title="取消收藏"
+                          @click.stop="unfavorite(item)"
+                        >
+                          <AppIcon name="close" :size="15" />
+                        </button>
+                      </template>
+                    </PosterCard>
                   </div>
                 </ElTabPane>
 
@@ -635,35 +647,40 @@ onBeforeUnmount(() => {
                     </ElEmpty>
                   </div>
                   <template v-else>
-                    <div class="mine-grid">
-                      <article v-for="item in likes" :key="item.id" class="mine-card">
-                        <div class="mine-cover">
-                          <MediaCover :src="item.cover" :alt="`${item.title} 封面`" />
-                        </div>
-                        <div class="mine-body">
-                          <div class="mine-title-row">
-                            <h3 class="mine-title">{{ item.title }}</h3>
-                            <ElTag v-if="item.badge" size="small" effect="dark" round class="feed-badge">
-                              {{ item.badge }}
-                            </ElTag>
-                          </div>
-                          <p class="mine-desc">{{ item.description || '暂无简介，进入详情查看剧集信息。' }}</p>
-                          <p class="meta">点赞于 {{ formatTime(item.likedAt) }}</p>
-                          <div class="mine-actions">
-                            <ElButton type="primary" size="small" @click="goPlay(item.id)">
-                              <AppIcon name="arrowRight" :size="14" />
-                              <span>查看详情</span>
-                            </ElButton>
-                            <ElButton
-                              size="small"
-                              :loading="busyLike === item.id"
-                              @click="unlike(item)"
-                            >
-                              取消点赞
-                            </ElButton>
-                          </div>
-                        </div>
-                      </article>
+                    <div class="hg-poster-grid">
+                      <PosterCard
+                        v-for="item in likes"
+                        :key="item.id"
+                        :title="item.title"
+                        :cover="item.cover"
+                        :badge="item.badge ? { text: item.badge } : null"
+                        :subtitle="listMeta(item, `点赞于 ${formatTime(item.likedAt)}`)"
+                        :description="item.description || undefined"
+                        :aria-label="`查看 ${item.title} 详情`"
+                        @open="goPlay(item.id)"
+                      >
+                        <template #actions>
+                          <button
+                            type="button"
+                            class="action-btn"
+                            :aria-label="`查看 ${item.title} 详情`"
+                            title="查看详情"
+                            @click.stop="goPlay(item.id)"
+                          >
+                            <AppIcon name="arrowRight" :size="15" />
+                          </button>
+                          <button
+                            type="button"
+                            class="action-btn"
+                            :disabled="busyLike === item.id"
+                            :aria-label="`取消点赞 ${item.title}`"
+                            title="取消点赞"
+                            @click.stop="unlike(item)"
+                          >
+                            <AppIcon name="close" :size="15" />
+                          </button>
+                        </template>
+                      </PosterCard>
                     </div>
                     <div v-if="likesMore" class="mine-more">
                       <span v-if="likesLoading" class="meta">正在加载更多点赞…</span>
