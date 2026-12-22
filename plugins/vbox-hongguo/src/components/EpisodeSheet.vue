@@ -3,6 +3,7 @@
 // Episode picker for the immersive player. Layout follows the existing VBox
 // episode grid (highlighted active chip, auto scroll into view).
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { ElScrollbar } from 'element-plus'
 import AppIcon from './AppIcon.vue'
 import type { Episode } from '../api/types'
 
@@ -80,21 +81,23 @@ onBeforeUnmount(() => {
         </button>
       </header>
       <p v-if="seriesTitle" class="hg-sheet-sub">{{ seriesTitle }}</p>
-      <div v-if="episodes.length" ref="gridRef" class="hg-episode-grid" role="list">
-        <button
-          v-for="(episode, index) in episodes"
-          :key="episode.vid || index"
-          type="button"
-          class="hg-ep-chip"
-          :class="{ 'is-active': index === activeIndex }"
-          :aria-pressed="index === activeIndex"
-          :title="episode.title || `第${episodeNumber(episode, index)}集`"
-          @click="emit('select', index)"
-        >
-          <span>{{ episodeNumber(episode, index) }}</span>
-          <small>{{ episode.title && !/^第\s*\d+\s*集$/.test(episode.title) ? episode.title : '集' }}</small>
-        </button>
-      </div>
+      <ElScrollbar v-if="episodes.length" class="hg-episode-scroll">
+        <div ref="gridRef" class="hg-episode-grid" role="list">
+          <button
+            v-for="(episode, index) in episodes"
+            :key="episode.vid || index"
+            type="button"
+            class="hg-ep-chip"
+            :class="{ 'is-active': index === activeIndex }"
+            :aria-pressed="index === activeIndex"
+            :title="episode.title || `第${episodeNumber(episode, index)}集`"
+            @click="emit('select', index)"
+          >
+            <span>{{ episodeNumber(episode, index) }}</span>
+            <small>{{ episode.title && !/^第\s*\d+\s*集$/.test(episode.title) ? episode.title : '集' }}</small>
+          </button>
+        </div>
+      </ElScrollbar>
       <div v-else class="hg-panel-empty">该短剧暂无分集信息</div>
     </section>
   </template>

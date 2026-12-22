@@ -122,19 +122,50 @@ function firstTrimmed(nodes: Json[], keys: string[]): string {
   return ''
 }
 
+function avatarCandidate(value: unknown, depth = 0): string {
+  if (depth > 4) return ''
+  if (typeof value === 'string') return safeImageUrl(value)
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = avatarCandidate(item, depth + 1)
+      if (hit) return hit
+    }
+    return ''
+  }
+  const obj = asObject(value)
+  if (!obj) return ''
+  for (const key of ['url_list', 'urls', 'url', 'url_list_web', 'uri']) {
+    if (!hasOwn(obj, key)) continue
+    if (key === 'uri') continue
+    const hit = avatarCandidate(obj[key], depth + 1)
+    if (hit) return hit
+  }
+  return ''
+}
+
 function pickAvatar(nodes: Json[], keys: string[]): string {
   for (const node of nodes) {
     for (const key of keys) {
-      const value = node[key]
-      if (typeof value === 'string') {
-        const safe = safeImageUrl(value)
+      if (!hasOwn(node, key)) continue
+      const safe = avatarCandidate(node[key])
+      if (safe) return safe
+    }
+  }
+  for (const node of nodes) {
+    for (const [key, value] of Object.entries(node)) {
+      if (!/avatar/i.test(key)) continue
+      const safe = avatarCandidate(value)
+      if (safe) return safe
+    }
+  }
+  for (const node of nodes) {
+    for (const value of Object.values(node)) {
+      const nested = asObject(value)
+      if (!nested) continue
+      for (const [key, child] of Object.entries(nested)) {
+        if (!/avatar/i.test(key)) continue
+        const safe = avatarCandidate(child)
         if (safe) return safe
-      } else if (value && typeof value === 'object') {
-        const urls = asArray((value as Json).url_list)
-        for (const item of urls) {
-          const safe = safeImageUrl(item)
-          if (safe) return safe
-        }
       }
     }
   }
@@ -535,6 +566,9 @@ const PROFILE_AVATAR_KEYS = [
   'avatar_large',
   'avatar_medium',
   'avatar_thumb',
+  'avatar_uri',
+  'expand_user_avatar',
+  'user_avatar',
   'avatar',
 ]
 
