@@ -3,7 +3,7 @@
 // preserving the upstream passback/search_id cursor for pagination.
 import { APP_HOST_A, PATHS, SEARCH_PAGE_SIZE, searchRequest } from '../api/endpoints'
 import { parseSearchPage } from '../api/normalize'
-import type { SearchCursor, SearchPage } from '../api/types'
+import type { SearchCursor, SearchItem, SearchPage } from '../api/types'
 import { RECOMMEND_UNSIGNED_UA, signAppRequest } from '../protocol/recommend-sign'
 import type { HttpFn } from '../protocol/types'
 import { decodeAppRoot, serviceError, type ServiceError } from './app-response'
@@ -16,6 +16,10 @@ export interface SearchState extends SearchCursor {
   query: string
   unsigned: boolean
   pageCount: number
+  /** 已抓取但超出当前展示页的缓冲结果，下一页优先返回。 */
+  pending: SearchItem[]
+  /** 上游游标是否还能继续请求（不受本地展示页切分影响）。 */
+  apiHasMore: boolean
 }
 
 export interface SearchLoadResult {
@@ -31,6 +35,8 @@ export function createSearchState(query = ''): SearchState {
     searchId: '',
     unsigned: false,
     pageCount: 0,
+    pending: [],
+    apiHasMore: true,
   }
 }
 
@@ -43,6 +49,17 @@ function normalizeQuery(query: string): string {
     })
   }
   return keyword
+}
+
+function normalizePending(raw: SearchItem[] | undefined): SearchItem[] {
+  const out: SearchItem[] = []
+  const seen = new Set<string>()
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (!item?.id || seen.has(item.id)) continue
+    seen.add(item.id)
+    out.push(item)
+  }
+  return out
 }
 
 function queryParams(keyword: string, state: SearchState): Record<string, string> {
@@ -105,7 +122,13 @@ function terminalHostFailure(error: unknown): boolean {
   return code === 'E_PERMISSION_DENIED' || code === 'E_NOT_ALLOWED'
 }
 
-/** Load a search results page. Pass no state for the first page. */
+/**
+ * Load one display page of search results (up to SEARCH_PAGE_SIZE = 30 items).
+ * The upstream feed may return fewer items per request (notably on the first
+ * page), so page continuously consumes cursor pages until 30 unique items are
+ * collected or the upstream is exhausted. Overflow items are kept in state and
+ * served first on the next call.
+ */
 export async function loadSearchPage(
   http: HttpFn,
   query: string,
@@ -114,40 +137,101 @@ export async function loadSearchPage(
 ): Promise<SearchLoadResult> {
   const keyword = normalizeQuery(query)
   const initial: SearchState = state
-    ? { ...state, query: keyword }
+    ? {
+        ...createSearchState(keyword),
+        ...state,
+        query: keyword,
+        pending: normalizePending(state.pending),
+        apiHasMore: state.apiHasMore !== false,
+      }
     : createSearchState(keyword)
-  if (initial.pageCount >= MAX_SEARCH_PAGES) {
+  const initialPending = normalizePending(initial.pending)
+  if (initial.pageCount >= MAX_SEARCH_PAGES && initialPending.length === 0) {
     throw serviceError('已展示全部搜索结果，请更换关键词后重试。', { code: 'SEARCH_PAGE_LIMIT' })
   }
 
-  let page: SearchPage | null = null
-  let usedUnsigned = initial.unsigned
-  if (!initial.unsigned) {
-    try {
-      page = await requestSigned(http, keyword, initial, now)
-    } catch (error) {
-      if (terminalHostFailure(error)) throw error
-      page = null
+  const pageItems: SearchItem[] = []
+  const seen = new Set<string>()
+  const pendingQueue = initialPending.slice()
+  while (pendingQueue.length && pageItems.length < SEARCH_PAGE_SIZE) {
+    const item = pendingQueue.shift()!
+    if (seen.has(item.id)) continue
+    seen.add(item.id)
+    pageItems.push(item)
+  }
+
+  let offset = Math.max(0, Math.floor(Number(initial.offset) || 0))
+  let passback = initial.passback
+  let searchId = initial.searchId
+  let unsigned = initial.unsigned
+  let pageCount = initial.pageCount
+  let apiHasMore = initial.apiHasMore
+
+  while (pageItems.length < SEARCH_PAGE_SIZE && apiHasMore && pageCount < MAX_SEARCH_PAGES) {
+    const beforeOffset = offset
+    const cursor: SearchState = {
+      query: keyword,
+      offset,
+      passback,
+      searchId,
+      unsigned,
+      pageCount,
+      pending: [],
+      apiHasMore,
     }
+
+    let page: SearchPage | null = null
+    if (!unsigned) {
+      try {
+        page = await requestSigned(http, keyword, cursor, now)
+      } catch (error) {
+        if (terminalHostFailure(error)) throw error
+        page = null
+      }
+    }
+    if (!page) {
+      // Signed registration / request failed or was refused: use the unsigned web search endpoint.
+      unsigned = true
+      page = await requestUnsigned(http, keyword, cursor)
+    }
+
+    pageCount += 1
+    const nextOffset = Math.max(0, Math.floor(Number(page.nextOffset) || 0))
+    passback = page.passback || passback
+    searchId = page.searchId || searchId
+    for (const item of page.items) {
+      if (!item.id || seen.has(item.id)) continue
+      seen.add(item.id)
+      pageItems.push(item)
+    }
+    const advanced = nextOffset > beforeOffset
+    if (advanced) offset = nextOffset
+    apiHasMore = page.hasMore && page.items.length > 0 && advanced
   }
 
-  if (!page) {
-    // Signed registration / request failed or was refused: use the unsigned web search endpoint.
-    usedUnsigned = true
-    page = await requestUnsigned(http, keyword, initial)
-  }
-
-  const nextOffset = Math.max(0, Math.floor(Number(page.nextOffset) || 0))
-  if (page.items.length === 0) page.hasMore = false
-  if (nextOffset <= Math.max(0, Math.floor(Number(initial.offset) || 0))) page.hasMore = false
+  const items = pageItems.slice(0, SEARCH_PAGE_SIZE)
+  const pending = pendingQueue.length
+    ? pageItems.slice(SEARCH_PAGE_SIZE).concat(pendingQueue)
+    : pageItems.slice(SEARCH_PAGE_SIZE)
+  const hasMore = pending.length > 0 || (apiHasMore && pageCount < MAX_SEARCH_PAGES)
   const nextState: SearchState = {
     query: keyword,
-    offset: nextOffset,
-    passback: page.passback || initial.passback,
-    searchId: page.searchId || initial.searchId,
-    unsigned: usedUnsigned,
-    pageCount: initial.pageCount + 1,
+    offset,
+    passback,
+    searchId,
+    unsigned,
+    pageCount,
+    pending,
+    apiHasMore,
   }
-  if (nextState.pageCount >= MAX_SEARCH_PAGES) page.hasMore = false
-  return { page, state: nextState }
+  return {
+    page: {
+      items,
+      nextOffset: offset,
+      passback,
+      searchId,
+      hasMore,
+    },
+    state: nextState,
+  }
 }

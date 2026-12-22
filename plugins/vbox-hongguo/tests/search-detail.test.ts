@@ -134,7 +134,7 @@ async function main(): Promise<void> {
     assert.equal(queryOf(rec.url).tab_type, '16')
   })
 
-  await test('loadSearchPage requests signed App search and preserves continuation cursor', async () => {
+  await test('loadSearchPage requests signed App search and stops on repeated cursor', async () => {
     resetRecommendIdentity()
     const calls: Recorded[] = []
     const http: HttpFn = async (method, url, headers = {}, body) => {
@@ -151,18 +151,19 @@ async function main(): Promise<void> {
     assert.equal(first.page.items[0].id, '7719437243676363801')
     assert.equal(first.page.items[0].title, '重生后我成了首富')
     assert.equal(first.page.items[0].vid, '7698308076092279832')
-    assert.equal(first.page.hasMore, true)
+    // The fixture repeats next_offset=10, so accumulation stops instead of looping.
+    assert.equal(first.page.hasMore, false)
     assert.equal(first.page.nextOffset, 10)
     assert.equal(first.page.passback, 'pb-001')
     assert.equal(first.page.searchId, 'sid-001')
     assert.equal(first.state.unsigned, false)
-    assert.equal(first.state.pageCount, 1)
+    assert.equal(first.state.pageCount, 2)
     assert.equal(first.state.offset, 10)
     assert.equal(first.state.passback, 'pb-001')
     assert.equal(first.state.searchId, 'sid-001')
 
     const searchCalls = calls.filter((c) => c.url.includes('/reading/bookapi/search/tab/v'))
-    assert.equal(searchCalls.length, 1)
+    assert.equal(searchCalls.length, 2)
     assert.equal(new URL(searchCalls[0].url).host, 'api5-normal-sinfonlinea.fqnovel.com')
     assert.ok(searchCalls[0].headers['X-Medusa'])
     assert.equal(searchCalls[0].headers['X-Gorgon'] !== undefined, true)
@@ -174,16 +175,17 @@ async function main(): Promise<void> {
     assert.equal(q1.count, '30')
     assert.equal(q1.use_correct, 'true')
     assert.equal(q1.search_id, undefined)
-
-    const second = await loadSearchPage(http, '重生', first.state, 1_766_000_100_000)
-    const secondCall = calls.filter((c) => c.url.includes('/reading/bookapi/search/tab/v'))[1]
-    const q2 = queryOf(secondCall.url)
+    const q2 = queryOf(searchCalls[1].url)
     assert.equal(q2.offset, '10')
+    assert.equal(q2.count, '30')
     assert.equal(q2.passback, 'pb-001')
     assert.equal(q2.search_id, 'sid-001')
-    // Same next_offset (10) as the current offset: stop paging instead of looping.
+
+    const second = await loadSearchPage(http, '重生', first.state, 1_766_000_100_000)
+    assert.equal(second.page.items.length, 0)
     assert.equal(second.page.hasMore, false)
     assert.equal(second.state.pageCount, 2)
+    assert.equal(calls.filter((c) => c.url.includes('/reading/bookapi/search/tab/v')).length, 2)
   })
 
   await test('loadSearchPage falls back to unsigned web search on refusal or register failure', async () => {
@@ -228,6 +230,104 @@ async function main(): Promise<void> {
     assert.equal(loaded2.state.unsigned, true)
     assert.equal(loaded2.page.items.length, 2)
     assert.ok(calls2.some((c) => c.url.includes('reading.snssdk.com')))
+  })
+
+  await test('loadSearchPage batches 30 unique items per page and carries overflow', async () => {
+    resetRecommendIdentity()
+    const calls: Recorded[] = []
+    const makeBody = (start: number, count: number, nextOffset: number, hasMore: boolean) => {
+      const data = Array.from({ length: count }, (_, index) => {
+        const n = start + index
+        const id = (9000000000000000000n + BigInt(n)).toString()
+        return {
+          book_id: id,
+          search_high_light: { title: { text: `短剧${n}` } },
+          video_detail: { series_title: `短剧${n}`, episode_cnt: 10 },
+          video_data: { episode_cnt: 10, title: `短剧${n}`, vid: id, cover: '' },
+        }
+      })
+      return JSON.stringify({
+        code: 0,
+        search_tabs: [
+          {
+            tab_name: 'feed',
+            data,
+            next_offset: nextOffset,
+            passback: `pb-${nextOffset}`,
+            search_id: 'sid-batch',
+            has_more: hasMore,
+          },
+        ],
+      })
+    }
+    const http: HttpFn = async (method, url, headers = {}, body) => {
+      calls.push({
+        method,
+        url,
+        headers: { ...headers },
+        body: body ? Buffer.from(body).toString('utf8') : '',
+      })
+      if (url.includes('/service/2/device_register/')) {
+        return result(
+          200,
+          JSON.stringify({
+            device_id_str: identity.deviceID,
+            install_id_str: identity.installID,
+            klink_egdi: identity.egdi,
+          }),
+        )
+      }
+      if (url.includes('/service/2/app_alert_check/')) return result(200, '{}')
+      if (url.includes('/reading/bookapi/search/tab/v')) {
+        const offset = Number(queryOf(url).offset || '0')
+        if (offset === 0) return result(200, makeBody(0, 6, 6, true))
+        if (offset === 6) return result(200, makeBody(6, 29, 36, true))
+        if (offset === 36) return result(200, makeBody(35, 30, 66, true))
+        if (offset === 66) return result(200, makeBody(65, 5, 71, false))
+      }
+      return result(404, '{}')
+    }
+
+    const first = await loadSearchPage(http, '批量', undefined, 1_766_000_000_000)
+    assert.equal(first.page.items.length, 30)
+    assert.equal(first.page.items[0].title, '短剧0')
+    assert.equal(first.page.items[29].title, '短剧29')
+    assert.equal(first.page.hasMore, true)
+    assert.equal(first.page.nextOffset, 36)
+    assert.equal(first.state.pageCount, 2)
+    assert.equal(first.state.offset, 36)
+    assert.equal(first.state.pending.length, 5)
+    assert.equal(first.state.pending[0].title, '短剧30')
+    assert.equal(first.state.pending[4].title, '短剧34')
+    const offsets1 = calls
+      .filter((c) => c.url.includes('/reading/bookapi/search/tab/v'))
+      .map((c) => queryOf(c.url).offset)
+    assert.deepEqual(offsets1, ['0', '6'])
+
+    calls.length = 0
+    const second = await loadSearchPage(http, '批量', first.state, 1_766_000_100_000)
+    assert.equal(second.page.items.length, 30)
+    assert.equal(second.page.items[0].title, '短剧30')
+    assert.equal(second.page.items[4].title, '短剧34')
+    assert.equal(second.page.items[5].title, '短剧35')
+    assert.equal(second.page.items[29].title, '短剧59')
+    assert.equal(second.page.hasMore, true)
+    assert.equal(second.page.nextOffset, 66)
+    assert.equal(second.state.pageCount, 3)
+    assert.equal(second.state.pending.length, 5)
+    assert.equal(second.state.pending[0].title, '短剧60')
+    const offsets2 = calls
+      .filter((c) => c.url.includes('/reading/bookapi/search/tab/v'))
+      .map((c) => queryOf(c.url).offset)
+    assert.deepEqual(offsets2, ['36'])
+
+    const third = await loadSearchPage(http, '批量', second.state, 1_766_000_200_000)
+    assert.equal(third.page.items.length, 10)
+    assert.equal(third.page.items[0].title, '短剧60')
+    assert.equal(third.page.items[9].title, '短剧69')
+    assert.equal(third.page.hasMore, false)
+    assert.equal(third.state.pending.length, 0)
+    assert.equal(third.state.apiHasMore, false)
   })
 
   await test('loadSearchPage validates queries and enforces page cap', async () => {
