@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-plugin-${{ github.ref_name }}
+  group: release-plugin
   cancel-in-progress: false
 
 jobs:
@@ -63,20 +63,27 @@ jobs:
           fi
 
           DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET_NAME}"
-          git fetch origin main
-          git checkout -B main origin/main
-          node scripts/update-index.mjs \
-            --plugin "plugins/${PLUGIN}" \
-            --download "$DOWNLOAD_URL" \
-            --sha256 "$SHA" \
-            --size "$SIZE"
-
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add catalog/index.json
-          if git diff --cached --quiet; then
-            echo "catalog unchanged"
-            exit 0
-          fi
-          git commit -m "chore(catalog): publish ${PLUGIN} v${VERSION}"
-          git push origin HEAD:main
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -B main origin/main
+            node scripts/update-index.mjs \
+              --plugin "plugins/${PLUGIN}" \
+              --download "$DOWNLOAD_URL" \
+              --sha256 "$SHA" \
+              --size "$SIZE"
+            git add catalog/index.json
+            if git diff --cached --quiet; then
+              echo "catalog unchanged"
+              exit 0
+            fi
+            git commit -m "chore(catalog): publish ${PLUGIN} v${VERSION}"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "catalog push failed (attempt ${attempt}), retrying..."
+            sleep 3
+          done
+          echo "failed to publish catalog/index.json" >&2
+          exit 1
