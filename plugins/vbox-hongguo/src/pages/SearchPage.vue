@@ -3,6 +3,7 @@
 // Search page (M2): official App search with signed requests, unsigned web
 // fallback, skeleton/empty/error states and incremental result pages.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import PosterCard from '../components/PosterCard.vue'
 import type { SearchItem } from '../api/types'
@@ -67,14 +68,31 @@ const moreError = ref('')
 const formError = ref('')
 const searchHistory = ref<string[]>([])
 
-const sentinel = ref<HTMLElement | null>(null)
-let observer: IntersectionObserver | null = null
+const resultScrollRef = ref<{
+  wrapRef?: HTMLElement
+  setScrollTop?: (value: number) => void
+} | null>(null)
 let disposed = false
 let requestToken = 0
 let lastAutoKey = ''
 
+function scrollResultTop(): void {
+  void nextTick(() => resultScrollRef.value?.setScrollTop?.(0))
+}
+
+function onResultScroll(): void {
+  if (loading.value || loadingMore.value || !loaded.value || !hasMore.value || error.value) return
+  if (moreError.value) return
+  const wrap = resultScrollRef.value?.wrapRef
+  if (!wrap) return
+  if (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 120) {
+    void loadMore()
+  }
+}
+
 function resetResults(): void {
   requestToken += 1
+  scrollResultTop()
   items.value = []
   state.value = null
   hasMore.value = false
@@ -156,6 +174,7 @@ async function runSearch(keyword: string): Promise<void> {
   if (!text) return
   rememberSearch(text)
   const token = ++requestToken
+  scrollResultTop()
   activeQuery.value = text
   query.value = text
   items.value = []
@@ -298,18 +317,6 @@ function searchSubtitle(item: SearchItem): string {
   return bits.join(' · ') || '短剧'
 }
 
-function setupObserver(): void {
-  if (typeof IntersectionObserver === 'undefined' || !sentinel.value) return
-  observer?.disconnect()
-  observer = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) void loadMore()
-    },
-    { rootMargin: '320px 0px' },
-  )
-  observer.observe(sentinel.value)
-}
-
 function applyInitialQuery(): void {
   const next = props.initialQuery.trim()
   const key = `${props.requestKey}|${next}`
@@ -335,7 +342,6 @@ onMounted(() => {
   void loadSearchHistory()
   void nextTick(() => {
     if (disposed) return
-    setupObserver()
     applyInitialQuery()
   })
 })
@@ -343,8 +349,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true
   requestToken += 1
-  observer?.disconnect()
-  observer = null
 })
 </script>
 
@@ -484,12 +488,11 @@ onBeforeUnmount(() => {
             {{ loading ? '正在搜索…' : `${items.length} 条` }}
           </span>
         </div>
-        <span v-if="items.length" class="vbox-hint">
-          {{ hasMore ? '继续下滑加载更多' : '已展示全部结果' }}
-        </span>
       </div>
 
-      <div v-if="!ready" class="vbox-empty vbox-empty--plain" role="alert">
+      <ElScrollbar ref="resultScrollRef" class="vbox-search-result-scroll" @scroll="onResultScroll">
+        <div class="vbox-search-result-body">
+          <div v-if="!ready" class="vbox-empty vbox-empty--plain" role="alert">
         <span class="vbox-empty__icon" aria-hidden="true">
           <AppIcon name="alert" :size="24" />
         </span>
@@ -586,29 +589,23 @@ onBeforeUnmount(() => {
               重试加载
             </button>
           </div>
-          <button
-            v-else-if="hasMore"
-            type="button"
-            class="vbox-btn vbox-search-more-btn"
-            :disabled="loadingMore"
-            @click="loadMore()"
-          >
-            <AppIcon v-if="loadingMore" name="loader" :size="14" class="hg-spin" />
-            <span>{{ loadingMore ? '加载中…' : '加载更多' }}</span>
-          </button>
+          <p v-else-if="loadingMore" class="vbox-hint">正在加载下一页…</p>
+          <p v-else-if="hasMore" class="vbox-hint">继续下滑加载更多</p>
+          <p v-else class="vbox-hint">已经到底了</p>
         </div>
-        <div ref="sentinel" class="feed-sentinel" aria-hidden="true"></div>
       </template>
 
-      <div v-else class="vbox-empty vbox-empty--plain">
-        <span class="vbox-empty__icon" aria-hidden="true">
-          <AppIcon name="search" :size="24" />
-        </span>
-        <h2 class="vbox-empty__title">输入关键词开始搜索</h2>
-        <p class="vbox-empty__desc">
-          输入片名 / 演员 / 关键词，按 Enter 直接搜索，点击结果即可进入全屏播放。
-        </p>
-      </div>
+          <div v-else class="vbox-empty vbox-empty--plain">
+            <span class="vbox-empty__icon" aria-hidden="true">
+              <AppIcon name="search" :size="24" />
+            </span>
+            <h2 class="vbox-empty__title">输入关键词开始搜索</h2>
+            <p class="vbox-empty__desc">
+              输入片名 / 演员 / 关键词，按 Enter 直接搜索，点击结果即可进入全屏播放。
+            </p>
+          </div>
+        </div>
+      </ElScrollbar>
     </section>
   </section>
 </template>
