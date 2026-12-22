@@ -190,7 +190,7 @@ async function main(): Promise<void> {
     const q = queryOf(req.url)
     assert.equal(q.query, '重生')
     assert.equal(q.offset, '10')
-    assert.equal(q.count, '10')
+    assert.equal(q.count, '30')
     assert.equal(q.passback, 'pb')
     assert.equal(q.search_id, 'sid')
     assert.ok(searchSuggestRequest('a').url.includes(PATHS.searchSuggest))
