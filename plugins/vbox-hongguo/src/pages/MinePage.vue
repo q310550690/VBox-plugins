@@ -76,6 +76,8 @@ const tabScrollRef = ref<{
 } | null>(null)
 const accountMenuOpen = ref(false)
 const accountMenuRef = ref<HTMLElement | null>(null)
+// Teleport 目标在 App.vue 的子页头里；等本页挂载并插入文档后再传送，避免目标尚未入文档。
+const headerReady = ref(false)
 
 function onLibraryCounts(counts: { local: number; remote: number }): void {
   libraryCounts.local = counts.local
@@ -299,6 +301,8 @@ async function logout(): Promise<void> {
     stats.value = null
     favorites.value = []
     likes.value = []
+    libraryCounts.local = 0
+    libraryCounts.remote = 0
     loaded.value = false
     error.value = ''
     statsError.value = ''
@@ -435,6 +439,7 @@ function onDocumentKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
+  headerReady.value = true
   void init()
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
   document.addEventListener('keydown', onDocumentKeydown)
@@ -452,7 +457,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="hg-mine-page vbox-stack" aria-label="我的">
-    <Teleport v-if="loggedIn && !checking" to="#hg-subpage-actions">
+    <Teleport v-if="headerReady && loggedIn && !checking" to="#hg-subpage-actions">
       <div ref="accountMenuRef" class="hg-mine-head-menu">
         <div class="hg-mine-head-tools vbox-toolbar" role="group" aria-label="账号与工具">
           <button
@@ -492,28 +497,24 @@ onBeforeUnmount(() => {
             role="dialog"
             aria-label="账号信息"
           >
-            <div class="hg-account-popover-head">
-              <div class="hg-account-popover-identity">
-                <h2 class="hg-profile-name">{{ profile?.nickname || '账号' }}</h2>
-                <p class="vbox-hint">
-                  <template v-if="profile?.id">
-                    用户 ID <code class="mono">{{ profile.id }}</code> ·
-                  </template>
-                  已通过 VBox 登录窗口登录
-                </p>
-              </div>
-              <div class="hg-profile-stats" aria-label="账号统计">
-                <span
-                  v-for="item in statItems"
-                  :key="item.label"
-                  class="hg-profile-stat"
-                  :title="item.label"
-                >
-                  <AppIcon :name="item.icon" :size="14" />
-                  <strong class="hg-profile-stat__value">{{ statText(item.value) }}</strong>
-                  <span class="hg-profile-stat__label">{{ item.label }}</span>
-                </span>
-              </div>
+            <div class="hg-account-popover-identity">
+              <h2 class="hg-profile-name">{{ profile?.nickname || '账号' }}</h2>
+              <p v-if="profile?.id" class="vbox-hint">
+                用户 ID <code class="mono">{{ profile.id }}</code>
+              </p>
+            </div>
+
+            <div class="hg-profile-stats hg-account-popover-stats" aria-label="账号统计">
+              <span
+                v-for="item in statItems"
+                :key="item.label"
+                class="hg-profile-stat"
+                :title="item.label"
+              >
+                <AppIcon :name="item.icon" :size="14" />
+                <strong class="hg-profile-stat__value">{{ statText(item.value) }}</strong>
+                <span class="hg-profile-stat__label">{{ item.label }}</span>
+              </span>
             </div>
 
             <p v-if="stats?.signature" class="hg-profile-sign">{{ stats.signature }}</p>
@@ -523,7 +524,7 @@ onBeforeUnmount(() => {
             <div class="hg-account-popover-actions">
               <button
                 type="button"
-                class="vbox-btn vbox-btn--danger vbox-btn--sm"
+                class="vbox-btn vbox-btn--danger"
                 :disabled="loggingOut"
                 @click="logout"
               >
@@ -535,9 +536,8 @@ onBeforeUnmount(() => {
       </div>
     </Teleport>
 
-    <Teleport to="#hg-subpage-tabs">
+    <Teleport v-if="headerReady" to="#hg-subpage-tabs">
       <div
-        v-if="showProfile"
         class="hg-mine-tabs vbox-segmented vbox-segmented--wrap"
         role="tablist"
         aria-label="账号列表"
@@ -595,7 +595,6 @@ onBeforeUnmount(() => {
           <span class="vbox-segmented__count">{{ libraryCounts.remote }}</span>
         </button>
       </div>
-      <h1 v-else class="vbox-page-header__title">我的</h1>
     </Teleport>
 
     <template v-if="showProfile">
@@ -763,149 +762,94 @@ onBeforeUnmount(() => {
       </section>
     </template>
 
-    <section v-else class="vbox-panel hg-mine-account">
-      <div class="hg-mine-account-head">
-        <div class="hg-mine-intro-copy">
-          <span class="vbox-eyebrow">
-            <AppIcon name="user" :size="14" />
-            个人中心
-          </span>
-          <p class="vbox-body-text">
-            登录后可同步账号资料、我的收藏与最近点赞；登录由 VBox 宿主窗口完成，本插件不读取或保存 Cookie 与令牌。
-          </p>
-        </div>
-      </div>
-
-      <div v-if="!caps.auth" class="vbox-notice vbox-notice--warning" role="status">
-        <span class="vbox-notice__icon" aria-hidden="true">
-          <AppIcon name="alert" :size="16" />
+    <section v-else class="vbox-panel hg-mine-gate">
+      <div v-if="!caps.auth" class="vbox-empty vbox-empty--plain" role="status">
+        <span class="vbox-empty__icon" aria-hidden="true">
+          <AppIcon name="alert" :size="24" />
         </span>
-        <span>
-          <strong class="vbox-notice__title">当前 VBox 未提供登录能力</strong>
-          <span class="vbox-notice__desc">
-            需要支持 auth.login 的 VBox 版本才能打开宿主隔离的登录窗口；仍可继续使用首页、搜索、解析与历史功能。
-          </span>
-        </span>
+        <h2 class="vbox-empty__title">当前 VBox 未提供登录能力</h2>
+        <p class="vbox-empty__desc">
+          需要支持 auth.login 的 VBox 版本才能登录红果短剧；仍可继续使用首页、搜索、解析与历史功能。
+        </p>
       </div>
 
       <div
         v-else-if="!caps.net || !caps.crypto"
-        class="vbox-notice vbox-notice--warning"
+        class="vbox-empty vbox-empty--plain"
         role="status"
       >
-        <span class="vbox-notice__icon" aria-hidden="true">
-          <AppIcon name="alert" :size="16" />
+        <span class="vbox-empty__icon" aria-hidden="true">
+          <AppIcon name="alert" :size="24" />
         </span>
-        <span>
-          <strong class="vbox-notice__title">缺少网络或加密原语能力</strong>
-          <span class="vbox-notice__desc">
-            读取账号资料、收藏与点赞需要 net 与 vbox.crypto（签名请求）能力，请检查插件权限或升级 VBox。
-          </span>
-        </span>
+        <h2 class="vbox-empty__title">缺少网络或加密原语能力</h2>
+        <p class="vbox-empty__desc">
+          读取账号资料、收藏与点赞需要 net 与 vbox.crypto（签名请求）能力，请检查插件权限或升级 VBox。
+        </p>
       </div>
 
-      <template v-else>
-        <div v-if="checking" class="hg-mine-skeleton" aria-busy="true" aria-label="正在检查登录状态">
-          <div class="vbox-skeleton vbox-skeleton--avatar"></div>
-          <div class="vbox-skeleton-group">
-            <div class="vbox-skeleton vbox-skeleton--title"></div>
-            <div class="vbox-skeleton vbox-skeleton--line"></div>
-            <div class="vbox-skeleton vbox-skeleton--line vbox-skeleton--short"></div>
+      <div
+        v-else-if="checking || (loggedIn && (loading || !loaded))"
+        class="hg-mine-gate-loading"
+        role="status"
+        aria-live="polite"
+      >
+        <AppIcon name="loader" :size="20" class="hg-spin" />
+        <span>{{ checking ? '正在检查登录状态…' : '正在读取账号数据…' }}</span>
+      </div>
+
+      <template v-else-if="!loggedIn">
+        <div class="vbox-empty vbox-empty--plain hg-mine-login-gate">
+          <span class="vbox-empty__icon" aria-hidden="true">
+            <AppIcon name="user" :size="24" />
+          </span>
+          <h2 class="vbox-empty__title">登录红果短剧</h2>
+          <p class="vbox-empty__desc">登录后可同步收藏、点赞、解析历史与云端观看。</p>
+          <div class="vbox-empty__actions">
+            <button
+              type="button"
+              class="vbox-btn vbox-btn--primary vbox-btn--lg"
+              :disabled="loginBusy"
+              @click="login"
+            >
+              <AppIcon
+                :name="loginBusy ? 'loader' : 'user'"
+                :size="16"
+                :class="{ 'hg-spin': loginBusy }"
+              />
+              <span>{{ loginBusy ? '等待登录窗口…' : '去登录' }}</span>
+            </button>
           </div>
         </div>
-
-        <template v-else-if="!loggedIn">
-          <div class="hg-login-body">
-            <span class="vbox-empty__icon hg-login-mark" aria-hidden="true">
-              <AppIcon name="user" :size="24" />
-            </span>
-            <div class="hg-login-copy">
-              <div class="hg-login-head">
-                <span class="vbox-eyebrow">红果短剧</span>
-                <h2 class="vbox-section-title">登录红果短剧</h2>
-                <p class="vbox-body-text">
-                  点击下方按钮打开 VBox 托管的登录窗口，支持手机号验证码登录与扫码登录。登录成功后 Cookie
-                  仅保存在宿主隔离容器中，由宿主按清单
-                  <code class="mono">auth.cookieBridge</code> 规则自动桥接给 App 接口。
-                </p>
-              </div>
-              <ul class="hg-login-feature-list">
-                <li>
-                  <AppIcon name="check" :size="15" />
-                  <span>同步账号昵称、头像与关注 / 粉丝 / 获赞统计</span>
-                </li>
-                <li>
-                  <AppIcon name="check" :size="15" />
-                  <span>查看并管理我的收藏与最近点赞</span>
-                </li>
-                <li>
-                  <AppIcon name="check" :size="15" />
-                  <span>退出登录时清空本插件在 VBox 中的 Cookie 容器</span>
-                </li>
-              </ul>
-              <div class="hg-login-actions">
-                <button
-                  type="button"
-                  class="vbox-btn vbox-btn--primary vbox-btn--lg"
-                  :disabled="loginBusy"
-                  @click="login"
-                >
-                  <AppIcon
-                    :name="loginBusy ? 'loader' : 'user'"
-                    :size="16"
-                    :class="{ 'hg-spin': loginBusy }"
-                  />
-                  <span>{{ loginBusy ? '等待登录窗口…' : '登录红果短剧' }}</span>
-                </button>
-                <button type="button" class="vbox-btn vbox-btn--lg" @click="goParse">
-                  <AppIcon name="wand" :size="16" />
-                  <span>按视频 ID 解析</span>
-                </button>
-              </div>
-            </div>
-          </div>
-          <div v-if="statusError" class="vbox-notice vbox-notice--danger" role="alert">
-            <span class="vbox-notice__icon" aria-hidden="true">
-              <AppIcon name="alert" :size="16" />
-            </span>
-            <span>{{ statusError }}</span>
-          </div>
-        </template>
-
-        <template v-else>
-          <div v-if="loading" class="hg-mine-skeleton" aria-busy="true" aria-label="正在读取账号数据">
-            <div class="vbox-skeleton vbox-skeleton--avatar"></div>
-            <div class="vbox-skeleton-group">
-              <div class="vbox-skeleton vbox-skeleton--title"></div>
-              <div class="vbox-skeleton vbox-skeleton--line"></div>
-              <div class="vbox-skeleton vbox-skeleton--line vbox-skeleton--short"></div>
-            </div>
-          </div>
-
-          <div v-else-if="loaded && error && !profile" class="vbox-empty vbox-empty--plain" role="alert">
-            <span class="vbox-empty__icon" aria-hidden="true">
-              <AppIcon name="alert" :size="24" />
-            </span>
-            <h2 class="vbox-empty__title">读取账号信息失败</h2>
-            <p class="vbox-empty__desc">{{ error }}</p>
-            <div class="vbox-empty__actions">
-              <button type="button" class="vbox-btn vbox-btn--primary" @click="refreshAccount">
-                <AppIcon name="refresh" :size="16" />
-                <span>重试</span>
-              </button>
-              <button
-                v-if="authExpired"
-                type="button"
-                class="vbox-btn"
-                :disabled="loginBusy"
-                @click="login"
-              >
-                重新登录
-              </button>
-            </div>
-          </div>
-        </template>
+        <div v-if="statusError" class="vbox-notice vbox-notice--danger hg-mine-gate-notice" role="alert">
+          <span class="vbox-notice__icon" aria-hidden="true">
+            <AppIcon name="alert" :size="16" />
+          </span>
+          <span>{{ statusError }}</span>
+        </div>
       </template>
+
+      <div v-else class="vbox-empty vbox-empty--plain" role="alert">
+        <span class="vbox-empty__icon" aria-hidden="true">
+          <AppIcon name="alert" :size="24" />
+        </span>
+        <h2 class="vbox-empty__title">读取账号信息失败</h2>
+        <p class="vbox-empty__desc">{{ error }}</p>
+        <div class="vbox-empty__actions">
+          <button type="button" class="vbox-btn vbox-btn--primary" @click="refreshAccount">
+            <AppIcon name="refresh" :size="16" />
+            <span>重试</span>
+          </button>
+          <button
+            v-if="authExpired"
+            type="button"
+            class="vbox-btn"
+            :disabled="loginBusy"
+            @click="login"
+          >
+            重新登录
+          </button>
+        </div>
+      </div>
     </section>
   </section>
 </template>

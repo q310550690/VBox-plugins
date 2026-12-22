@@ -126,17 +126,31 @@ onBeforeUnmount(() => {
           class="hg-subpage-bar vbox-page-header"
           :class="{ 'hg-subpage-bar--mine': current.route === 'mine' }"
         >
-          <button
-            type="button"
-            class="hg-subpage-back vbox-icon-btn vbox-icon-btn--soft"
-            aria-label="返回"
-            title="返回"
-            @click="goBack"
-          >
-            <AppIcon name="arrowLeft" :size="15" />
-          </button>
-          <div v-if="current.route === 'mine'" id="hg-subpage-tabs" class="hg-subpage-tabs"></div>
-          <h1 v-else class="vbox-page-header__title">{{ subpageTitle }}</h1>
+          <div v-if="current.route === 'mine'" class="hg-subpage-bar-left vbox-toolbar">
+            <button
+              type="button"
+              class="hg-subpage-back vbox-icon-btn"
+              aria-label="返回"
+              title="返回"
+              @click="goBack"
+            >
+              <AppIcon name="arrowLeft" :size="15" />
+            </button>
+            <span class="hg-mine-head-sep" aria-hidden="true"></span>
+            <div id="hg-subpage-tabs" class="hg-subpage-tabs"></div>
+          </div>
+          <template v-else>
+            <button
+              type="button"
+              class="hg-subpage-back vbox-icon-btn vbox-icon-btn--soft"
+              aria-label="返回"
+              title="返回"
+              @click="goBack"
+            >
+              <AppIcon name="arrowLeft" :size="15" />
+            </button>
+            <h1 class="vbox-page-header__title">{{ subpageTitle }}</h1>
+          </template>
           <div id="hg-subpage-actions" class="hg-subpage-actions"></div>
         </header>
         <div
