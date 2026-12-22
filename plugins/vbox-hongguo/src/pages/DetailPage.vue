@@ -28,6 +28,7 @@ import {
   friendlyError,
   qualityLabel,
 } from '../format'
+import { formatDanmakuText } from '../danmaku-emoji'
 import type { HttpFn, PlaybackOption } from '../protocol/types'
 import { createResolver, type Resolver } from '../protocol/resolver'
 import {
@@ -1389,7 +1390,7 @@ onBeforeUnmount(() => {
                   class="danmaku-item"
                   :style="{ top: item.top + '%', left: item.left + '%' }"
                 >
-                  {{ item.text }}
+                  {{ formatDanmakuText(item.text) }}
                 </span>
               </div>
             </div>

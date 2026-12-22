@@ -12,6 +12,7 @@ import {
   type HistoryItem,
 } from '../src/history'
 import { clampTimeout, createVboxHttp, mapHostFailure, sanitizeHeaders } from '../src/vbox-client'
+import { formatDanmakuText } from '../src/danmaku-emoji'
 import type { PlaybackOption } from '../src/protocol/types'
 import { installNodeHostCrypto } from './node-host-crypto'
 
@@ -183,6 +184,14 @@ async function main(): Promise<void> {
     await assert.rejects(() => createVboxHttp(fakeTimeout)('GET', 'https://a.example/', {}), (error: unknown) => {
       return (error as { code?: string }).code === 'UPSTREAM_TIMEOUT'
     })
+  })
+
+  await test('formatDanmakuText converts bracket emoji codes and keeps unknown markers', () => {
+    assert.equal(formatDanmakuText('哈哈[笑哭][赞]'), '哈哈😂👍')
+    assert.equal(formatDanmakuText('[捂脸][doge]'), '🤦[doge]')
+    assert.equal(formatDanmakuText('笑哭[笑哭]'), '笑哭😂')
+    assert.equal(formatDanmakuText('[未知表情]'), '[未知表情]')
+    assert.equal(formatDanmakuText(''), '')
   })
 }
 

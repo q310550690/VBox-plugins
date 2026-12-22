@@ -784,6 +784,9 @@ const danmakuOpacity = ref(0.9)
 const danmakuSpeed = ref(150)
 const danmakuFontSize = ref(16)
 const danmakuArea = ref<'quarter' | 'half' | 'threeQuarter' | 'full'>('quarter')
+const danmakuFontFamily = ref<VBoxDanmakuFontFamily>('default')
+const danmakuFontWeight = ref(600)
+const danmakuColor = ref('#ffffff')
 const miniProgressEnabled = ref(true)
 
 const PREFS_STORAGE_KEY = 'hongguo.prefs.v1'
@@ -1013,6 +1016,9 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     danmakuSpeed: danmakuSpeed.value,
     danmakuFontSize: danmakuFontSize.value,
     danmakuArea: danmakuArea.value,
+    danmakuFontFamily: danmakuFontFamily.value,
+    danmakuFontWeight: danmakuFontWeight.value,
+    danmakuColor: danmakuColor.value,
     miniProgress: miniProgressEnabled.value,
     introSec: introSec.value,
     outroSec: outroSec.value,
@@ -1118,6 +1124,27 @@ function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
         danmakuArea.value = action.area
       }
       break
+    case 'set-danmaku-font-family':
+      if (
+        action.fontFamily === 'default' ||
+        action.fontFamily === 'sans' ||
+        action.fontFamily === 'serif' ||
+        action.fontFamily === 'kai' ||
+        action.fontFamily === 'round'
+      ) {
+        danmakuFontFamily.value = action.fontFamily
+      }
+      break
+    case 'set-danmaku-font-weight':
+      if (typeof action.fontWeight === 'number' && Number.isFinite(action.fontWeight)) {
+        danmakuFontWeight.value = clampNumber(Math.round(action.fontWeight / 100) * 100, 100, 900)
+      }
+      break
+    case 'set-danmaku-color':
+      if (typeof action.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(action.color.trim())) {
+        danmakuColor.value = action.color.trim().toLowerCase()
+      }
+      break
     case 'toggle-mini-progress':
       toggleMiniProgress()
       break
@@ -1218,6 +1245,9 @@ function syncDanmakuSettings(): void {
       speed: clampNumber(danmakuSpeed.value, 60, 320),
       fontSize: clampNumber(danmakuFontSize.value, 12, 30),
       area: danmakuArea.value,
+      fontFamily: danmakuFontFamily.value,
+      fontWeight: clampNumber(danmakuFontWeight.value, 100, 900),
+      color: danmakuColor.value,
     })
     .catch(() => {})
 }
@@ -1252,6 +1282,21 @@ async function loadPreferences(): Promise<void> {
     } else if (raw.danmakuArea === 'most') {
       danmakuArea.value = 'quarter'
     }
+    if (
+      raw.danmakuFontFamily === 'default' ||
+      raw.danmakuFontFamily === 'sans' ||
+      raw.danmakuFontFamily === 'serif' ||
+      raw.danmakuFontFamily === 'kai' ||
+      raw.danmakuFontFamily === 'round'
+    ) {
+      danmakuFontFamily.value = raw.danmakuFontFamily
+    }
+    if (typeof raw.danmakuFontWeight === 'number' && Number.isFinite(raw.danmakuFontWeight)) {
+      danmakuFontWeight.value = clampNumber(Math.round(raw.danmakuFontWeight / 100) * 100, 100, 900)
+    }
+    if (typeof raw.danmakuColor === 'string' && /^#[0-9a-f]{3,8}$/i.test(raw.danmakuColor.trim())) {
+      danmakuColor.value = raw.danmakuColor.trim().toLowerCase()
+    }
     if (typeof raw.miniProgressEnabled === 'boolean') {
       miniProgressEnabled.value = raw.miniProgressEnabled
     }
@@ -1279,6 +1324,9 @@ async function savePreferences(): Promise<void> {
       danmakuSpeed: danmakuSpeed.value,
       danmakuFontSize: danmakuFontSize.value,
       danmakuArea: danmakuArea.value,
+      danmakuFontFamily: danmakuFontFamily.value,
+      danmakuFontWeight: danmakuFontWeight.value,
+      danmakuColor: danmakuColor.value,
       miniProgressEnabled: miniProgressEnabled.value,
     })
   } catch {
@@ -1319,6 +1367,9 @@ function mountDanmakuOverlay(): void {
       fontSize: clampNumber(danmakuFontSize.value, 12, 30),
       opacity: clampNumber(danmakuOpacity.value, 0.1, 1),
       area: danmakuArea.value,
+      fontFamily: danmakuFontFamily.value,
+      fontWeight: clampNumber(danmakuFontWeight.value, 100, 900),
+      color: danmakuColor.value,
     })
     .then((handle) => {
       if (disposed || token !== danmakuMountToken) {
@@ -1356,7 +1407,17 @@ watch([danmakuEnabled, commentsOpen], () => {
 })
 
 watch(
-  [danmakuEnabled, danmakuOpacity, danmakuSpeed, danmakuFontSize, danmakuArea, miniProgressEnabled],
+  [
+    danmakuEnabled,
+    danmakuOpacity,
+    danmakuSpeed,
+    danmakuFontSize,
+    danmakuArea,
+    danmakuFontFamily,
+    danmakuFontWeight,
+    danmakuColor,
+    miniProgressEnabled,
+  ],
   () => {
     syncDanmakuSettings()
     syncPlayerControls()
