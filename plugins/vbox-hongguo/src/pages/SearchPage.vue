@@ -68,6 +68,16 @@ const moreError = ref('')
 const formError = ref('')
 const searchHistory = ref<string[]>([])
 
+const canRefresh = computed(() => ready.value && !loading.value && !!activeQuery.value.trim())
+const resultStatusText = computed(() => {
+  if (!ready.value) return '缺少网络或加密能力'
+  if (loading.value) return '正在搜索…'
+  if (error.value) return '搜索失败'
+  if (!activeQuery.value) return '红果短剧'
+  if (loadingMore.value) return `已加载 ${items.value.length} 条 · 正在加载更多`
+  return `已加载 ${items.value.length} 条 · ${hasMore.value ? '还有更多' : '已全部加载'}`
+})
+
 const resultScrollRef = ref<{
   wrapRef?: HTMLElement
   setScrollTop?: (value: number) => void
@@ -267,6 +277,14 @@ function submitSearch(): void {
 function pickKeyword(keyword: string): void {
   query.value = keyword
   submitSearch()
+}
+
+function refreshSearch(): void {
+  if (!ready.value || loading.value) return
+  const keyword = activeQuery.value.trim()
+  if (!keyword) return
+  formError.value = ''
+  void runSearch(keyword)
 }
 
 function onClear(): void {
@@ -487,6 +505,19 @@ onBeforeUnmount(() => {
           <span class="vbox-search-result-meta">
             {{ loading ? '正在搜索…' : `${items.length} 条` }}
           </span>
+        </div>
+        <div class="vbox-search-result-tools">
+          <span class="vbox-search-result-status">{{ resultStatusText }}</span>
+          <button
+            type="button"
+            class="vbox-icon-btn vbox-icon-btn--soft"
+            :disabled="!canRefresh"
+            aria-label="刷新搜索结果"
+            title="刷新搜索结果"
+            @click="refreshSearch"
+          >
+            <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': loading }" />
+          </button>
         </div>
       </div>
 
