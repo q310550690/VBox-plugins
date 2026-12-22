@@ -73,6 +73,17 @@ const statItems = computed(() => [
   { label: '获赞', value: stats.value?.likes ?? null },
 ])
 
+const showProfile = computed(
+  () =>
+    caps.auth &&
+    caps.net &&
+    caps.crypto &&
+    loggedIn.value &&
+    loaded.value &&
+    !loading.value &&
+    !!profile.value,
+)
+
 let disposed = false
 let accountToken = 0
 
@@ -406,145 +417,391 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="hg-mine-page vbox-stack" aria-label="我的">
-    <section class="vbox-panel hg-mine-intro">
-      <div class="hg-mine-intro-copy">
-        <span class="vbox-eyebrow">
-          <AppIcon name="user" :size="14" />
-          个人中心
-        </span>
-        <p class="vbox-body-text">
-          登录后可同步账号资料、我的收藏与最近点赞；登录由 VBox 宿主窗口完成，本插件不读取或保存 Cookie 与令牌。
-        </p>
-      </div>
-      <div class="vbox-row hg-mine-quick-links">
-        <button type="button" class="vbox-btn" @click="goHome">
-          <AppIcon name="clapperboard" :size="15" />
-          <span>去首页看短剧</span>
-        </button>
-        <button type="button" class="vbox-btn" @click="goHistory">
-          <AppIcon name="history" :size="15" />
-          <span>历史与下载</span>
-        </button>
-        <button type="button" class="vbox-btn" @click="goParse">
-          <AppIcon name="wand" :size="15" />
-          <span>解析工具</span>
-        </button>
-      </div>
-    </section>
+    <Teleport v-if="loggedIn && !checking" to="#hg-subpage-actions">
+      <button type="button" class="vbox-btn" :disabled="loggingOut" @click="logout">
+        退出登录
+      </button>
+      <button type="button" class="vbox-btn" :disabled="loading" @click="refreshAccount">
+        <AppIcon name="refresh" :size="15" />
+        <span>刷新</span>
+      </button>
+    </Teleport>
 
-    <div v-if="!caps.auth" class="vbox-notice vbox-notice--warning" role="status">
-      <span class="vbox-notice__icon" aria-hidden="true">
-        <AppIcon name="alert" :size="16" />
-      </span>
-      <span>
-        <strong class="vbox-notice__title">当前 VBox 未提供登录能力</strong>
-        <span class="vbox-notice__desc">
-          需要支持 auth.login 的 VBox 版本才能打开宿主隔离的登录窗口；仍可继续使用首页、搜索、解析与历史功能。
-        </span>
-      </span>
-    </div>
-
-    <div v-else-if="!caps.net || !caps.crypto" class="vbox-notice vbox-notice--warning" role="status">
-      <span class="vbox-notice__icon" aria-hidden="true">
-        <AppIcon name="alert" :size="16" />
-      </span>
-      <span>
-        <strong class="vbox-notice__title">缺少网络或加密原语能力</strong>
-        <span class="vbox-notice__desc">
-          读取账号资料、收藏与点赞需要 net 与 vbox.crypto（签名请求）能力，请检查插件权限或升级 VBox。
-        </span>
-      </span>
-    </div>
-
-    <template v-else>
-      <section
-        v-if="checking"
-        class="vbox-panel hg-mine-skeleton"
-        aria-busy="true"
-        aria-label="正在检查登录状态"
-      >
-        <div class="vbox-skeleton vbox-skeleton--avatar"></div>
-        <div class="vbox-skeleton-group">
-          <div class="vbox-skeleton vbox-skeleton--title"></div>
-          <div class="vbox-skeleton vbox-skeleton--line"></div>
-          <div class="vbox-skeleton vbox-skeleton--line vbox-skeleton--short"></div>
+    <template v-if="showProfile">
+      <section class="vbox-panel hg-mine-account">
+        <div class="hg-profile-main">
+          <div class="hg-profile-avatar">
+            <MediaCover
+              :src="profile?.avatarUrl"
+              :alt="`${profile?.nickname || '用户'} 头像`"
+              ratio="1 / 1"
+              icon="user"
+            />
+          </div>
+          <div class="hg-profile-info">
+            <div class="hg-profile-head">
+              <div class="hg-profile-identity">
+                <span class="vbox-eyebrow">
+                  <AppIcon name="user" :size="14" />
+                  个人中心
+                </span>
+                <h2 class="hg-profile-name">{{ profile?.nickname }}</h2>
+                <p class="vbox-hint">
+                  <template v-if="profile?.id">
+                    用户 ID <code class="mono">{{ profile.id }}</code> ·
+                  </template>
+                  已通过 VBox 登录窗口登录
+                </p>
+              </div>
+              <div class="vbox-row hg-mine-quick-links">
+                <button type="button" class="vbox-btn" @click="goHome">
+                  <AppIcon name="clapperboard" :size="15" />
+                  <span>去首页看短剧</span>
+                </button>
+                <button type="button" class="vbox-btn" @click="goHistory">
+                  <AppIcon name="history" :size="15" />
+                  <span>历史与下载</span>
+                </button>
+                <button type="button" class="vbox-btn" @click="goParse">
+                  <AppIcon name="wand" :size="15" />
+                  <span>解析工具</span>
+                </button>
+              </div>
+            </div>
+            <p v-if="stats?.signature" class="hg-profile-sign">{{ stats.signature }}</p>
+          </div>
         </div>
+
+        <div class="vbox-stat-grid" aria-label="账号统计">
+          <div v-for="item in statItems" :key="item.label" class="vbox-stat">
+            <strong class="vbox-stat__value">{{ statText(item.value) }}</strong>
+            <span class="vbox-stat__label">{{ item.label }}</span>
+          </div>
+        </div>
+        <p v-if="statsError" class="vbox-hint" role="status">{{ statsError }}</p>
       </section>
 
-      <template v-else-if="!loggedIn">
-        <section class="vbox-panel hg-login-card">
-          <span class="vbox-empty__icon hg-login-mark" aria-hidden="true">
-            <AppIcon name="user" :size="24" />
-          </span>
-          <div class="hg-login-copy">
-            <div class="hg-login-head">
-              <span class="vbox-eyebrow">红果短剧</span>
-              <h2 class="vbox-section-title">登录红果短剧</h2>
-              <p class="vbox-body-text">
-                点击下方按钮打开 VBox 托管的登录窗口。登录成功后 Cookie 仅保存在宿主隔离容器中，由宿主按清单
-                <code class="mono">auth.cookieBridge</code> 规则自动桥接给 App 接口。
-              </p>
-            </div>
-            <ul class="hg-login-feature-list">
-              <li>
-                <AppIcon name="check" :size="15" />
-                <span>同步账号昵称、头像与关注 / 粉丝 / 获赞统计</span>
-              </li>
-              <li>
-                <AppIcon name="check" :size="15" />
-                <span>查看并管理我的收藏与最近点赞</span>
-              </li>
-              <li>
-                <AppIcon name="check" :size="15" />
-                <span>退出登录时清空本插件在 VBox 中的 Cookie 容器</span>
-              </li>
-            </ul>
-            <div class="hg-login-actions">
-              <button
-                type="button"
-                class="vbox-btn vbox-btn--primary vbox-btn--lg"
-                :disabled="loginBusy"
-                @click="login"
-              >
-                <AppIcon
-                  :name="loginBusy ? 'loader' : 'user'"
-                  :size="16"
-                  :class="{ 'hg-spin': loginBusy }"
-                />
-                <span>{{ loginBusy ? '等待登录窗口…' : '登录红果短剧' }}</span>
-              </button>
-              <button type="button" class="vbox-btn vbox-btn--lg" @click="goParse">
-                <AppIcon name="wand" :size="16" />
-                <span>按视频 ID 解析</span>
-              </button>
+      <section class="vbox-panel hg-mine-lists">
+        <div class="hg-mine-lists-head">
+          <div
+            class="vbox-segmented vbox-segmented--inset"
+            role="tablist"
+            aria-label="账号列表"
+          >
+            <button
+              id="hg-mine-tab-favorites"
+              type="button"
+              role="tab"
+              class="vbox-segmented__item"
+              :class="{ 'is-active': activeList === 'favorites' }"
+              :aria-selected="activeList === 'favorites'"
+              aria-controls="hg-mine-panel-favorites"
+              @click="activeList = 'favorites'"
+            >
+              <span>我的收藏</span>
+              <span class="vbox-segmented__count">{{ favorites.length }}</span>
+            </button>
+            <button
+              id="hg-mine-tab-likes"
+              type="button"
+              role="tab"
+              class="vbox-segmented__item"
+              :class="{ 'is-active': activeList === 'likes' }"
+              :aria-selected="activeList === 'likes'"
+              aria-controls="hg-mine-panel-likes"
+              @click="activeList = 'likes'"
+            >
+              <span>最近点赞</span>
+              <span class="vbox-segmented__count">{{ likes.length }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-if="activeList === 'favorites'"
+          id="hg-mine-panel-favorites"
+          class="hg-mine-list-panel"
+          role="tabpanel"
+          aria-labelledby="hg-mine-tab-favorites"
+        >
+          <div v-if="favoritesError" class="vbox-notice vbox-notice--danger" role="alert">
+            <span class="vbox-notice__icon" aria-hidden="true">
+              <AppIcon name="alert" :size="16" />
+            </span>
+            <span class="hg-mine-error-copy">{{ favoritesError }}</span>
+            <button type="button" class="vbox-btn vbox-btn--sm" @click="refreshAccount">
+              重试
+            </button>
+          </div>
+          <div v-else-if="!favorites.length" class="vbox-empty vbox-empty--plain">
+            <span class="vbox-empty__icon" aria-hidden="true">
+              <AppIcon name="star" :size="22" />
+            </span>
+            <h2 class="vbox-empty__title">还没有收藏的短剧</h2>
+            <p class="vbox-empty__desc">在播放页点击收藏后，会同步显示在这里。</p>
+            <div class="vbox-empty__actions">
+              <button type="button" class="vbox-btn" @click="goHome">去首页看看</button>
             </div>
           </div>
-        </section>
-        <div v-if="statusError" class="vbox-notice vbox-notice--danger" role="alert">
-          <span class="vbox-notice__icon" aria-hidden="true">
-            <AppIcon name="alert" :size="16" />
-          </span>
-          <span>{{ statusError }}</span>
+          <div v-else class="vbox-poster-grid">
+            <PosterCard
+              v-for="item in favorites"
+              :key="item.id"
+              :title="item.title"
+              :cover="item.cover"
+              :badge="item.badge ? { text: item.badge } : null"
+              :subtitle="listMeta(item, `收藏于 ${formatTime(item.collectedAt)}`)"
+              :description="item.description || undefined"
+              :aria-label="`查看 ${item.title} 详情`"
+              @open="goPlay(item.id)"
+            >
+              <template #actions>
+                <button
+                  type="button"
+                  class="vbox-poster-card__action"
+                  :aria-label="`查看 ${item.title} 详情`"
+                  title="查看详情"
+                  @click.stop="goPlay(item.id)"
+                >
+                  <AppIcon name="arrowRight" :size="15" />
+                </button>
+                <button
+                  type="button"
+                  class="vbox-poster-card__action"
+                  :disabled="busyFavorite === item.id"
+                  :aria-label="`取消收藏 ${item.title}`"
+                  title="取消收藏"
+                  @click.stop="unfavorite(item)"
+                >
+                  <AppIcon name="close" :size="15" />
+                </button>
+              </template>
+            </PosterCard>
+          </div>
         </div>
-      </template>
+
+        <div
+          v-else
+          id="hg-mine-panel-likes"
+          class="hg-mine-list-panel"
+          role="tabpanel"
+          aria-labelledby="hg-mine-tab-likes"
+        >
+          <div v-if="likesError" class="vbox-notice vbox-notice--danger" role="alert">
+            <span class="vbox-notice__icon" aria-hidden="true">
+              <AppIcon name="alert" :size="16" />
+            </span>
+            <span class="hg-mine-error-copy">{{ likesError }}</span>
+            <button
+              v-if="likes.length"
+              type="button"
+              class="vbox-btn vbox-btn--sm"
+              @click="loadMoreLikes"
+            >
+              重试加载更多
+            </button>
+            <button v-else type="button" class="vbox-btn vbox-btn--sm" @click="refreshAccount">
+              重试
+            </button>
+          </div>
+
+          <div v-if="!likes.length && !likesError" class="vbox-empty vbox-empty--plain">
+            <span class="vbox-empty__icon" aria-hidden="true">
+              <AppIcon name="heart" :size="22" />
+            </span>
+            <h2 class="vbox-empty__title">还没有点赞的短剧</h2>
+            <p class="vbox-empty__desc">在播放页点赞后，会同步显示在这里。</p>
+            <div class="vbox-empty__actions">
+              <button type="button" class="vbox-btn" @click="goHome">去首页看看</button>
+            </div>
+          </div>
+
+          <template v-else-if="likes.length">
+            <div class="vbox-poster-grid">
+              <PosterCard
+                v-for="item in likes"
+                :key="item.id"
+                :title="item.title"
+                :cover="item.cover"
+                :badge="item.badge ? { text: item.badge } : null"
+                :subtitle="listMeta(item, `点赞于 ${formatTime(item.likedAt)}`)"
+                :description="item.description || undefined"
+                :aria-label="`查看 ${item.title} 详情`"
+                @open="goPlay(item.id)"
+              >
+                <template #actions>
+                  <button
+                    type="button"
+                    class="vbox-poster-card__action"
+                    :aria-label="`查看 ${item.title} 详情`"
+                    title="查看详情"
+                    @click.stop="goPlay(item.id)"
+                  >
+                    <AppIcon name="arrowRight" :size="15" />
+                  </button>
+                  <button
+                    type="button"
+                    class="vbox-poster-card__action"
+                    :disabled="busyLike === item.id"
+                    :aria-label="`取消点赞 ${item.title}`"
+                    title="取消点赞"
+                    @click.stop="unlike(item)"
+                  >
+                    <AppIcon name="close" :size="15" />
+                  </button>
+                </template>
+              </PosterCard>
+            </div>
+            <div v-if="likesMore" class="hg-mine-more">
+              <span v-if="likesLoading" class="vbox-hint">正在加载更多点赞…</span>
+              <button
+                v-else-if="!likesError"
+                type="button"
+                class="vbox-btn vbox-btn--sm"
+                @click="loadMoreLikes"
+              >
+                加载更多点赞
+              </button>
+              <div ref="likesSentinel" class="feed-sentinel" aria-hidden="true"></div>
+            </div>
+          </template>
+        </div>
+      </section>
+    </template>
+
+    <section v-else class="vbox-panel hg-mine-account">
+      <div class="hg-mine-account-head">
+        <div class="hg-mine-intro-copy">
+          <span class="vbox-eyebrow">
+            <AppIcon name="user" :size="14" />
+            个人中心
+          </span>
+          <p class="vbox-body-text">
+            登录后可同步账号资料、我的收藏与最近点赞；登录由 VBox 宿主窗口完成，本插件不读取或保存 Cookie 与令牌。
+          </p>
+        </div>
+        <div class="vbox-row hg-mine-quick-links">
+          <button type="button" class="vbox-btn" @click="goHome">
+            <AppIcon name="clapperboard" :size="15" />
+            <span>去首页看短剧</span>
+          </button>
+          <button type="button" class="vbox-btn" @click="goHistory">
+            <AppIcon name="history" :size="15" />
+            <span>历史与下载</span>
+          </button>
+          <button type="button" class="vbox-btn" @click="goParse">
+            <AppIcon name="wand" :size="15" />
+            <span>解析工具</span>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="!caps.auth" class="vbox-notice vbox-notice--warning" role="status">
+        <span class="vbox-notice__icon" aria-hidden="true">
+          <AppIcon name="alert" :size="16" />
+        </span>
+        <span>
+          <strong class="vbox-notice__title">当前 VBox 未提供登录能力</strong>
+          <span class="vbox-notice__desc">
+            需要支持 auth.login 的 VBox 版本才能打开宿主隔离的登录窗口；仍可继续使用首页、搜索、解析与历史功能。
+          </span>
+        </span>
+      </div>
+
+      <div
+        v-else-if="!caps.net || !caps.crypto"
+        class="vbox-notice vbox-notice--warning"
+        role="status"
+      >
+        <span class="vbox-notice__icon" aria-hidden="true">
+          <AppIcon name="alert" :size="16" />
+        </span>
+        <span>
+          <strong class="vbox-notice__title">缺少网络或加密原语能力</strong>
+          <span class="vbox-notice__desc">
+            读取账号资料、收藏与点赞需要 net 与 vbox.crypto（签名请求）能力，请检查插件权限或升级 VBox。
+          </span>
+        </span>
+      </div>
 
       <template v-else>
-        <section
-          v-if="loading"
-          class="vbox-panel hg-mine-skeleton"
-          aria-busy="true"
-          aria-label="正在读取账号数据"
-        >
+        <div v-if="checking" class="hg-mine-skeleton" aria-busy="true" aria-label="正在检查登录状态">
           <div class="vbox-skeleton vbox-skeleton--avatar"></div>
           <div class="vbox-skeleton-group">
             <div class="vbox-skeleton vbox-skeleton--title"></div>
             <div class="vbox-skeleton vbox-skeleton--line"></div>
             <div class="vbox-skeleton vbox-skeleton--line vbox-skeleton--short"></div>
           </div>
-        </section>
+        </div>
 
-        <template v-else-if="loaded">
-          <section v-if="error && !profile" class="vbox-empty" role="alert">
+        <template v-else-if="!loggedIn">
+          <div class="hg-login-body">
+            <span class="vbox-empty__icon hg-login-mark" aria-hidden="true">
+              <AppIcon name="user" :size="24" />
+            </span>
+            <div class="hg-login-copy">
+              <div class="hg-login-head">
+                <span class="vbox-eyebrow">红果短剧</span>
+                <h2 class="vbox-section-title">登录红果短剧</h2>
+                <p class="vbox-body-text">
+                  点击下方按钮打开 VBox 托管的登录窗口。登录成功后 Cookie 仅保存在宿主隔离容器中，由宿主按清单
+                  <code class="mono">auth.cookieBridge</code> 规则自动桥接给 App 接口。
+                </p>
+              </div>
+              <ul class="hg-login-feature-list">
+                <li>
+                  <AppIcon name="check" :size="15" />
+                  <span>同步账号昵称、头像与关注 / 粉丝 / 获赞统计</span>
+                </li>
+                <li>
+                  <AppIcon name="check" :size="15" />
+                  <span>查看并管理我的收藏与最近点赞</span>
+                </li>
+                <li>
+                  <AppIcon name="check" :size="15" />
+                  <span>退出登录时清空本插件在 VBox 中的 Cookie 容器</span>
+                </li>
+              </ul>
+              <div class="hg-login-actions">
+                <button
+                  type="button"
+                  class="vbox-btn vbox-btn--primary vbox-btn--lg"
+                  :disabled="loginBusy"
+                  @click="login"
+                >
+                  <AppIcon
+                    :name="loginBusy ? 'loader' : 'user'"
+                    :size="16"
+                    :class="{ 'hg-spin': loginBusy }"
+                  />
+                  <span>{{ loginBusy ? '等待登录窗口…' : '登录红果短剧' }}</span>
+                </button>
+                <button type="button" class="vbox-btn vbox-btn--lg" @click="goParse">
+                  <AppIcon name="wand" :size="16" />
+                  <span>按视频 ID 解析</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div v-if="statusError" class="vbox-notice vbox-notice--danger" role="alert">
+            <span class="vbox-notice__icon" aria-hidden="true">
+              <AppIcon name="alert" :size="16" />
+            </span>
+            <span>{{ statusError }}</span>
+          </div>
+        </template>
+
+        <template v-else>
+          <div v-if="loading" class="hg-mine-skeleton" aria-busy="true" aria-label="正在读取账号数据">
+            <div class="vbox-skeleton vbox-skeleton--avatar"></div>
+            <div class="vbox-skeleton-group">
+              <div class="vbox-skeleton vbox-skeleton--title"></div>
+              <div class="vbox-skeleton vbox-skeleton--line"></div>
+              <div class="vbox-skeleton vbox-skeleton--line vbox-skeleton--short"></div>
+            </div>
+          </div>
+
+          <div v-else-if="loaded && error && !profile" class="vbox-empty vbox-empty--plain" role="alert">
             <span class="vbox-empty__icon" aria-hidden="true">
               <AppIcon name="alert" :size="24" />
             </span>
@@ -564,250 +821,10 @@ onBeforeUnmount(() => {
               >
                 重新登录
               </button>
-              <button type="button" class="vbox-btn" :disabled="loggingOut" @click="logout">
-                退出登录
-              </button>
             </div>
-          </section>
-
-          <template v-else-if="profile">
-            <section class="vbox-panel hg-profile-panel">
-              <div class="hg-profile-main">
-                <div class="hg-profile-avatar">
-                  <MediaCover
-                    :src="profile.avatarUrl"
-                    :alt="`${profile.nickname} 头像`"
-                    ratio="1 / 1"
-                    icon="user"
-                  />
-                </div>
-                <div class="hg-profile-info">
-                  <div class="hg-profile-head">
-                    <div class="hg-profile-identity">
-                      <span class="vbox-eyebrow">
-                        <AppIcon name="user" :size="14" />
-                        账号资料
-                      </span>
-                      <h2 class="hg-profile-name">{{ profile.nickname }}</h2>
-                      <p class="vbox-hint">
-                        <template v-if="profile.id">
-                          用户 ID <code class="mono">{{ profile.id }}</code> ·
-                        </template>
-                        已通过 VBox 登录窗口登录
-                      </p>
-                    </div>
-                    <div class="vbox-row hg-profile-actions">
-                      <button type="button" class="vbox-btn" :disabled="loggingOut" @click="logout">
-                        退出登录
-                      </button>
-                      <button type="button" class="vbox-btn" @click="refreshAccount">
-                        <AppIcon name="refresh" :size="15" />
-                        <span>刷新</span>
-                      </button>
-                    </div>
-                  </div>
-                  <p v-if="stats?.signature" class="hg-profile-sign">{{ stats.signature }}</p>
-                </div>
-              </div>
-
-              <div class="vbox-stat-grid" aria-label="账号统计">
-                <div v-for="item in statItems" :key="item.label" class="vbox-stat">
-                  <strong class="vbox-stat__value">{{ statText(item.value) }}</strong>
-                  <span class="vbox-stat__label">{{ item.label }}</span>
-                </div>
-              </div>
-              <p v-if="statsError" class="vbox-hint" role="status">{{ statsError }}</p>
-            </section>
-
-            <section class="vbox-panel hg-mine-lists">
-              <div class="hg-mine-lists-head">
-                <div
-                  class="vbox-segmented vbox-segmented--inset"
-                  role="tablist"
-                  aria-label="账号列表"
-                >
-                  <button
-                    id="hg-mine-tab-favorites"
-                    type="button"
-                    role="tab"
-                    class="vbox-segmented__item"
-                    :class="{ 'is-active': activeList === 'favorites' }"
-                    :aria-selected="activeList === 'favorites'"
-                    aria-controls="hg-mine-panel-favorites"
-                    @click="activeList = 'favorites'"
-                  >
-                    <span>我的收藏</span>
-                    <span class="vbox-segmented__count">{{ favorites.length }}</span>
-                  </button>
-                  <button
-                    id="hg-mine-tab-likes"
-                    type="button"
-                    role="tab"
-                    class="vbox-segmented__item"
-                    :class="{ 'is-active': activeList === 'likes' }"
-                    :aria-selected="activeList === 'likes'"
-                    aria-controls="hg-mine-panel-likes"
-                    @click="activeList = 'likes'"
-                  >
-                    <span>最近点赞</span>
-                    <span class="vbox-segmented__count">{{ likes.length }}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div
-                v-if="activeList === 'favorites'"
-                id="hg-mine-panel-favorites"
-                class="hg-mine-list-panel"
-                role="tabpanel"
-                aria-labelledby="hg-mine-tab-favorites"
-              >
-                <div v-if="favoritesError" class="vbox-notice vbox-notice--danger" role="alert">
-                  <span class="vbox-notice__icon" aria-hidden="true">
-                    <AppIcon name="alert" :size="16" />
-                  </span>
-                  <span class="hg-mine-error-copy">{{ favoritesError }}</span>
-                  <button type="button" class="vbox-btn vbox-btn--sm" @click="refreshAccount">
-                    重试
-                  </button>
-                </div>
-                <div v-else-if="!favorites.length" class="vbox-empty vbox-empty--plain">
-                  <span class="vbox-empty__icon" aria-hidden="true">
-                    <AppIcon name="star" :size="22" />
-                  </span>
-                  <h2 class="vbox-empty__title">还没有收藏的短剧</h2>
-                  <p class="vbox-empty__desc">在播放页点击收藏后，会同步显示在这里。</p>
-                  <div class="vbox-empty__actions">
-                    <button type="button" class="vbox-btn" @click="goHome">去首页看看</button>
-                  </div>
-                </div>
-                <div v-else class="vbox-poster-grid">
-                  <PosterCard
-                    v-for="item in favorites"
-                    :key="item.id"
-                    :title="item.title"
-                    :cover="item.cover"
-                    :badge="item.badge ? { text: item.badge } : null"
-                    :subtitle="listMeta(item, `收藏于 ${formatTime(item.collectedAt)}`)"
-                    :description="item.description || undefined"
-                    :aria-label="`查看 ${item.title} 详情`"
-                    @open="goPlay(item.id)"
-                  >
-                    <template #actions>
-                      <button
-                        type="button"
-                        class="vbox-poster-card__action"
-                        :aria-label="`查看 ${item.title} 详情`"
-                        title="查看详情"
-                        @click.stop="goPlay(item.id)"
-                      >
-                        <AppIcon name="arrowRight" :size="15" />
-                      </button>
-                      <button
-                        type="button"
-                        class="vbox-poster-card__action"
-                        :disabled="busyFavorite === item.id"
-                        :aria-label="`取消收藏 ${item.title}`"
-                        title="取消收藏"
-                        @click.stop="unfavorite(item)"
-                      >
-                        <AppIcon name="close" :size="15" />
-                      </button>
-                    </template>
-                  </PosterCard>
-                </div>
-              </div>
-
-              <div
-                v-else
-                id="hg-mine-panel-likes"
-                class="hg-mine-list-panel"
-                role="tabpanel"
-                aria-labelledby="hg-mine-tab-likes"
-              >
-                <div v-if="likesError" class="vbox-notice vbox-notice--danger" role="alert">
-                  <span class="vbox-notice__icon" aria-hidden="true">
-                    <AppIcon name="alert" :size="16" />
-                  </span>
-                  <span class="hg-mine-error-copy">{{ likesError }}</span>
-                  <button
-                    v-if="likes.length"
-                    type="button"
-                    class="vbox-btn vbox-btn--sm"
-                    @click="loadMoreLikes"
-                  >
-                    重试加载更多
-                  </button>
-                  <button v-else type="button" class="vbox-btn vbox-btn--sm" @click="refreshAccount">
-                    重试
-                  </button>
-                </div>
-
-                <div v-if="!likes.length && !likesError" class="vbox-empty vbox-empty--plain">
-                  <span class="vbox-empty__icon" aria-hidden="true">
-                    <AppIcon name="heart" :size="22" />
-                  </span>
-                  <h2 class="vbox-empty__title">还没有点赞的短剧</h2>
-                  <p class="vbox-empty__desc">在播放页点赞后，会同步显示在这里。</p>
-                  <div class="vbox-empty__actions">
-                    <button type="button" class="vbox-btn" @click="goHome">去首页看看</button>
-                  </div>
-                </div>
-
-                <template v-else-if="likes.length">
-                  <div class="vbox-poster-grid">
-                    <PosterCard
-                      v-for="item in likes"
-                      :key="item.id"
-                      :title="item.title"
-                      :cover="item.cover"
-                      :badge="item.badge ? { text: item.badge } : null"
-                      :subtitle="listMeta(item, `点赞于 ${formatTime(item.likedAt)}`)"
-                      :description="item.description || undefined"
-                      :aria-label="`查看 ${item.title} 详情`"
-                      @open="goPlay(item.id)"
-                    >
-                      <template #actions>
-                        <button
-                          type="button"
-                          class="vbox-poster-card__action"
-                          :aria-label="`查看 ${item.title} 详情`"
-                          title="查看详情"
-                          @click.stop="goPlay(item.id)"
-                        >
-                          <AppIcon name="arrowRight" :size="15" />
-                        </button>
-                        <button
-                          type="button"
-                          class="vbox-poster-card__action"
-                          :disabled="busyLike === item.id"
-                          :aria-label="`取消点赞 ${item.title}`"
-                          title="取消点赞"
-                          @click.stop="unlike(item)"
-                        >
-                          <AppIcon name="close" :size="15" />
-                        </button>
-                      </template>
-                    </PosterCard>
-                  </div>
-                  <div v-if="likesMore" class="hg-mine-more">
-                    <span v-if="likesLoading" class="vbox-hint">正在加载更多点赞…</span>
-                    <button
-                      v-else-if="!likesError"
-                      type="button"
-                      class="vbox-btn vbox-btn--sm"
-                      @click="loadMoreLikes"
-                    >
-                      加载更多点赞
-                    </button>
-                    <div ref="likesSentinel" class="feed-sentinel" aria-hidden="true"></div>
-                  </div>
-                </template>
-              </div>
-            </section>
-          </template>
+          </div>
         </template>
       </template>
-    </template>
+    </section>
   </section>
 </template>

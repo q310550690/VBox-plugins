@@ -1314,6 +1314,13 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   flex: none;
 }
 
+.hg-subpage-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .hg-subpage-body {
   flex: 1;
   min-height: 0;
@@ -1358,13 +1365,23 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 
 /* Mine page */
 
-.hg-mine-intro {
+.hg-mine-account {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+
+.hg-mine-account-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3);
-  padding: var(--space-4);
+}
+
+.hg-mine-account > .vbox-empty--plain {
+  padding: var(--space-5) var(--space-3);
 }
 
 .hg-mine-intro-copy {
@@ -1387,14 +1404,12 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-4);
 }
 
-.hg-login-card {
+.hg-login-body {
   display: flex;
   align-items: flex-start;
   gap: var(--space-4);
-  padding: var(--space-4);
 }
 
 .hg-login-mark {
@@ -1446,13 +1461,6 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-2);
-}
-
-.hg-profile-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-4);
 }
 
 .hg-profile-main {
@@ -1513,10 +1521,6 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   overflow-wrap: anywhere;
 }
 
-.hg-profile-actions {
-  flex: none;
-}
-
 .hg-mine-lists {
   display: flex;
   flex-direction: column;
@@ -1570,14 +1574,12 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
     padding: var(--space-3);
   }
 
-  .hg-mine-intro,
-  .hg-login-card,
-  .hg-profile-panel,
+  .hg-mine-account,
   .hg-mine-lists {
     padding: var(--space-3);
   }
 
-  .hg-login-card {
+  .hg-login-body {
     flex-direction: column;
     gap: var(--space-3);
   }
@@ -1595,15 +1597,6 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   .hg-profile-avatar {
     flex-basis: 64px;
     width: 64px;
-  }
-
-  .hg-profile-actions {
-    width: 100%;
-  }
-
-  .hg-profile-actions .vbox-btn {
-    flex: 1 1 auto;
-    min-height: 40px;
   }
 
   .hg-mine-quick-links {
