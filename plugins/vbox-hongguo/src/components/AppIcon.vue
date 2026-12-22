@@ -4,7 +4,6 @@
 import { computed } from 'vue'
 import { ArrowLeftIcon } from '@solar-icons/vue/linear/arrow-left'
 import { ArrowRightIcon } from '@solar-icons/vue/linear/arrow-right'
-import { BookmarkIcon } from '@solar-icons/vue/linear/bookmark'
 import { ChatRoundLineIcon } from '@solar-icons/vue/linear/chat-round-line'
 import { ChatDotsIcon } from '@solar-icons/vue/linear/chat-dots'
 import { CheckCircleIcon } from '@solar-icons/vue/linear/check-circle'
@@ -30,6 +29,7 @@ import { SkipNextIcon } from '@solar-icons/vue/linear/skip-next'
 import { SkipPreviousIcon } from '@solar-icons/vue/linear/skip-previous'
 import { SparklesIcon } from '@solar-icons/vue/linear/sparkles'
 import { TuningIcon } from '@solar-icons/vue/linear/tuning'
+import { StarIcon } from '@solar-icons/vue/linear/star'
 import { UserIcon } from '@solar-icons/vue/linear/user'
 import { VideocameraIcon } from '@solar-icons/vue/linear/videocamera'
 import { VolumeCrossIcon } from '@solar-icons/vue/linear/volume-cross'
@@ -54,7 +54,7 @@ const ICONS = {
   play: PlayIcon,
   pause: PauseIcon,
   heart: HeartIcon,
-  bookmark: BookmarkIcon,
+  star: StarIcon,
   copy: CopyIcon,
   refresh: RefreshIcon,
   clapperboard: ClapperboardIcon,

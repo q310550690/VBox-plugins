@@ -1193,7 +1193,7 @@ onBeforeUnmount(() => {
                   :loading="favoriteBusy"
                   @click="toggleFavorite"
                 >
-                  <AppIcon name="bookmark" :size="15" />
+                  <AppIcon name="star" :size="15" />
                   <span>{{ favorited ? '已收藏' : '收藏' }}</span>
                 </ElButton>
                 <ElButton

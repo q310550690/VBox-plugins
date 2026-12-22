@@ -313,9 +313,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <template v-if="open">
-    <div class="hg-drawer-backdrop" @click="emit('close')"></div>
-    <aside class="hg-comment-drawer" role="dialog" aria-modal="true" aria-label="评论与弹幕">
+  <Transition name="hg-drawer-fade">
+    <div v-if="open" class="hg-drawer-backdrop" @click="emit('close')"></div>
+  </Transition>
+  <Transition name="hg-drawer-slide">
+    <aside v-if="open" class="hg-comment-drawer" role="dialog" aria-modal="true" aria-label="评论与弹幕">
       <header class="hg-drawer-head">
         <div class="hg-drawer-tabs">
           <button
@@ -460,5 +462,5 @@ onBeforeUnmount(() => {
         </form>
       </template>
     </aside>
-  </template>
+  </Transition>
 </template>
