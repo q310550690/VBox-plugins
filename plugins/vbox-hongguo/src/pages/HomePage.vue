@@ -579,6 +579,8 @@ function schedulePersistFeedState(): void {
   }, 160)
 }
 
+const COVER_PAGE_SIZE = 20
+
 async function fetchFirst(tab: FeedTab): Promise<void> {
   const client = http
   if (!client || !caps.crypto) return
@@ -594,7 +596,7 @@ async function fetchFirst(tab: FeedTab): Promise<void> {
   state.pages = 0
   state.request = null
   try {
-    const result = await loadFeedEntry(client, tab, undefined, Date.now())
+    let result = await loadFeedEntry(client, tab, undefined, Date.now())
     if (disposed || token !== state.token) return
     if (tab === '16') {
       const existing = tabStates['16'].items
@@ -604,12 +606,28 @@ async function fetchFirst(tab: FeedTab): Promise<void> {
         state.items = shuffle(result.page.items)
       }
       recommendIndex.value = 0
+      state.request = result.state
+      state.hasMore = result.page.hasMore
+      state.pages = 1
     } else {
-      state.items = mergeUnique(state.items, result.page.items)
+      let collected = result.page.items.slice()
+      let requestState = result.state
+      let hasMore = result.page.hasMore
+      let pages = 1
+      while (hasMore && collected.length < COVER_PAGE_SIZE && pages < MAX_FEED_PAGES) {
+        const next = await loadFeedMore(client, tab, requestState, Date.now())
+        if (disposed || token !== state.token) return
+        collected = mergeUnique(collected, next.page.items)
+        requestState = next.state
+        pages += 1
+        hasMore = next.page.hasMore && next.page.items.length > 0 && pages < MAX_FEED_PAGES
+        if (next.page.items.length === 0) break
+      }
+      state.items = mergeUnique(state.items, collected)
+      state.request = requestState
+      state.hasMore = hasMore
+      state.pages = pages
     }
-    state.request = result.state
-    state.hasMore = result.page.hasMore
-    state.pages = 1
     state.loaded = true
     if (tab === '16') schedulePersistFeedState()
   } catch (error) {
@@ -641,20 +659,52 @@ async function loadMore(tab: FeedTab, retry = false): Promise<void> {
   state.loadingMore = true
   state.moreError = ''
   try {
-    const result = await loadFeedMore(client, tab, state.request, Date.now())
-    if (disposed || token !== state.token) return
-    const incoming = tab === '16' ? shuffle(result.page.items) : result.page.items
-    const before = new Set(state.items.map((item) => item.id))
-    state.items = mergeUnique(state.items, incoming)
-    if (tab !== '16' && activeTab.value === tab && categoryPlaying.value) {
-      const added = incoming.filter((item) => !before.has(item.id))
-      if (added.length) categoryQueue.value = mergeUnique(categoryQueue.value, added)
+    if (tab === '16') {
+      const result = await loadFeedMore(client, tab, state.request, Date.now())
+      if (disposed || token !== state.token) return
+      const incoming = shuffle(result.page.items)
+      state.items = mergeUnique(state.items, incoming)
+      state.request = result.state
+      state.pages += 1
+      state.hasMore =
+        result.page.hasMore && result.page.items.length > 0 && state.pages < MAX_FEED_PAGES
+      if (result.page.items.length === 0) state.hasMore = false
+      schedulePersistFeedState()
+      return
     }
-    state.request = result.state
-    state.pages += 1
-    state.hasMore = result.page.hasMore && result.page.items.length > 0 && state.pages < MAX_FEED_PAGES
-    if (result.page.items.length === 0) state.hasMore = false
-    if (tab === '16') schedulePersistFeedState()
+    let requestState = state.request
+    let pages = state.pages
+    let hasMore: boolean = state.hasMore
+    let addedCount = 0
+    const allAdded: FeedCard[] = []
+    let attempts = 0
+    while (
+      hasMore &&
+      addedCount < COVER_PAGE_SIZE &&
+      pages < MAX_FEED_PAGES &&
+      attempts < MAX_FEED_PAGES
+    ) {
+      const result = await loadFeedMore(client, tab, requestState, Date.now())
+      if (disposed || token !== state.token) return
+      attempts += 1
+      const before = new Set(state.items.map((item) => item.id))
+      const newItems = result.page.items.filter((item) => !before.has(item.id))
+      if (newItems.length) {
+        state.items = mergeUnique(state.items, newItems)
+        allAdded.push(...newItems)
+        addedCount += newItems.length
+      }
+      requestState = result.state
+      pages += 1
+      hasMore = result.page.hasMore && result.page.items.length > 0 && pages < MAX_FEED_PAGES
+      if (result.page.items.length === 0) break
+    }
+    state.request = requestState
+    state.pages = pages
+    state.hasMore = hasMore
+    if (activeTab.value === tab && categoryPlaying.value && allAdded.length) {
+      categoryQueue.value = mergeUnique(categoryQueue.value, allAdded)
+    }
   } catch (error) {
     if (!disposed && token === state.token) state.moreError = friendlyFeedError(error)
   } finally {

@@ -193,6 +193,7 @@ async function main(): Promise<void> {
     assert.equal(q.client_template, '7')
     assert.equal(q.change_type, '0')
     assert.equal(q.client_req_type, '2')
+    assert.equal(q.limit, '20')
     assert.equal(more.page.items.length, 1)
     assert.equal(more.page.items[0].id, '7719756167643155480')
     assert.equal(more.state.pageCount, 2)
