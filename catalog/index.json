@@ -29,6 +29,47 @@
         }
       ],
       "homepage": "https://github.com/q310550690/VBox-plugins/tree/main/plugins/vbox-hello"
+    },
+    {
+      "id": "com.example.vbox-hongguo",
+      "name": "红果短剧解析",
+      "summary": "红果短剧应用：首页推荐、搜索、剧集详情播放（连播/评论/弹幕）、按视频 ID 解析、CENC 解密播放/下载、登录与收藏点赞、历史与下载任务。",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "sdk": "^1.1.0",
+          "download": "https://github.com/q310550690/VBox-plugins/releases/download/vbox-hongguo-v1.0.0/vbox-hongguo-1.0.0.vboxpkg",
+          "sha256": "b461484abde2cebfe3ba453fcd9457f6ba91e99f8913e0f4e4988d0fed28d67f",
+          "size": 235801,
+          "publishedAt": "2026-12-22T01:51:14.201Z",
+          "permissions": [
+            "net",
+            "media",
+            "player",
+            "download",
+            "filters",
+            "storage",
+            "auth"
+          ],
+          "net": [
+            "api5-normal-sinfonlinea.fqnovel.com",
+            "api5-normal-sinfonlineb.fqnovel.com",
+            "api5-normal-hl.fqnovel.com",
+            "api5-normal-lf.fqnovel.com",
+            "reading.snssdk.com",
+            "hongguoduanju.com",
+            "log.snssdk.com",
+            "log5-applog-lf.fqnovel.com",
+            "log5-applog-lq.fqnovel.com",
+            "vas-lf-x.snssdk.com",
+            "*.qznovelvod.com",
+            "*.byteimg.com",
+            "*.fqnovelpic.com",
+            "*.douyinpic.com",
+            "*.pstatp.com"
+          ]
+        }
+      ]
     }
   ]
 }
