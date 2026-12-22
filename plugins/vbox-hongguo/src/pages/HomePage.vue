@@ -834,6 +834,11 @@ function currentEpisodeValueNumber(): number {
   if (!ep) return 1
   return ep.index > 0 ? ep.index : Math.max(1, currentEpisodeIndex.value + 1)
 }
+const currentEpisodeTotal = computed(() => {
+  const detail = currentDetail.value
+  if (!detail) return currentCard.value?.episodeCount || 0
+  return detail.series.episodeCount || detail.episodes.length || currentCard.value?.episodeCount || 0
+})
 
 const videoVisible = computed(
   () =>
@@ -2354,6 +2359,7 @@ onBeforeUnmount(() => {
             :description="currentDetail ? currentDescription : '正在获取短剧信息与分集列表'"
             :tags="currentTags"
             :episode-number="currentEpisode ? currentEpisodeValueNumber() : 0"
+            :episode-total="currentEpisode ? currentEpisodeTotal : 0"
           />
 
 
