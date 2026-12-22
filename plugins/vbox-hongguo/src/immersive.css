@@ -510,6 +510,8 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 }
 
 .hg-title-row {
+  --hg-title-font-size: clamp(20px, 2.4vw, 28px);
+  --hg-title-line-height: calc(var(--hg-title-font-size) * 1.25);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -518,24 +520,34 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 
 .hg-title {
   margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--hg-title-line-height);
   color: rgba(255, 255, 255, 0.82);
-  font-size: clamp(20px, 2.4vw, 28px);
+  font-size: var(--hg-title-font-size);
   font-weight: 700;
-  line-height: 1.25;
+  line-height: var(--hg-title-line-height);
   letter-spacing: 0.01em;
+  text-align: center;
   overflow-wrap: anywhere;
 }
 
 .hg-title-episode {
   flex: none;
-  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--hg-title-line-height);
+  padding: 0 10px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   color: rgba(255, 255, 255, 0.78);
   font-size: 11px;
   font-weight: 600;
-  line-height: 1.5;
+  line-height: 1;
+  text-align: center;
   text-shadow: none;
   white-space: nowrap;
 }
@@ -1449,8 +1461,8 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
     gap: 5px;
   }
 
-  .hg-title {
-    font-size: 18px;
+  .hg-title-row {
+    --hg-title-font-size: 18px;
   }
 
   .hg-desc {
