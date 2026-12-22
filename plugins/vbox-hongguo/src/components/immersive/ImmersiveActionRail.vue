@@ -64,7 +64,7 @@ function actionTitle(label: string, count: number | null | undefined): string {
       :title="actionTitle('收藏', favoriteCount)"
       @click="emit('favorite')"
     >
-      <span class="hg-rail-icon"><AppIcon name="bookmark" :size="19" /></span>
+      <span class="hg-rail-icon"><AppIcon name="star" :size="19" /></span>
       <span class="hg-rail-label">{{ labelCount(favoriteCount, '收藏') }}</span>
     </button>
 
