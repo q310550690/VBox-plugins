@@ -74,6 +74,8 @@ const tabScrollRef = ref<{
   wrapRef?: HTMLElement
   setScrollTop?: (value: number) => void
 } | null>(null)
+const accountMenuOpen = ref(false)
+const accountMenuRef = ref<HTMLElement | null>(null)
 
 function onLibraryCounts(counts: { local: number; remote: number }): void {
   libraryCounts.local = counts.local
@@ -292,6 +294,7 @@ async function logout(): Promise<void> {
     await host.auth.logout()
     if (disposed) return
     loggedIn.value = false
+    accountMenuOpen.value = false
     profile.value = null
     stats.value = null
     favorites.value = []
@@ -419,8 +422,22 @@ async function unlike(item: LikeItem): Promise<void> {
   }
 }
 
+function onDocumentPointerDown(event: PointerEvent): void {
+  if (!accountMenuOpen.value) return
+  const root = accountMenuRef.value
+  if (root && event.target instanceof Node && !root.contains(event.target)) {
+    accountMenuOpen.value = false
+  }
+}
+
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && accountMenuOpen.value) accountMenuOpen.value = false
+}
+
 onMounted(() => {
   void init()
+  document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  document.addEventListener('keydown', onDocumentKeydown)
 })
 
 onBeforeUnmount(() => {
@@ -428,36 +445,56 @@ onBeforeUnmount(() => {
   accountToken += 1
   likesObserver?.disconnect()
   likesObserver = null
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  document.removeEventListener('keydown', onDocumentKeydown)
 })
 </script>
 
 <template>
   <section class="hg-mine-page vbox-stack" aria-label="我的">
     <Teleport v-if="loggedIn && !checking" to="#hg-subpage-actions">
-      <button type="button" class="vbox-btn" @click="goParse">
-        <AppIcon name="wand" :size="15" />
-        <span>解析工具</span>
-      </button>
-      <button type="button" class="vbox-btn vbox-btn--danger" :disabled="loggingOut" @click="logout">
-        退出登录
-      </button>
-    </Teleport>
-
-    <template v-if="showProfile">
-      <section class="vbox-panel hg-mine-account">
-        <div class="hg-profile-main">
-          <div class="hg-profile-avatar">
+      <div ref="accountMenuRef" class="hg-mine-head-menu">
+        <div class="hg-mine-head-tools vbox-toolbar" role="group" aria-label="账号与工具">
+          <button
+            type="button"
+            class="vbox-icon-btn"
+            aria-label="解析工具"
+            title="解析工具"
+            @click="goParse"
+          >
+            <AppIcon name="wand" :size="15" />
+          </button>
+          <span class="hg-mine-head-sep" aria-hidden="true"></span>
+          <button
+            type="button"
+            class="hg-mine-avatar-btn"
+            :class="{ 'is-open': accountMenuOpen }"
+            :aria-expanded="accountMenuOpen"
+            aria-haspopup="dialog"
+            :aria-label="`账号：${profile?.nickname || '用户'}`"
+            :title="profile?.nickname || '账号'"
+            @click="accountMenuOpen = !accountMenuOpen"
+          >
             <MediaCover
               :src="profile?.avatarUrl"
               :alt="`${profile?.nickname || '用户'} 头像`"
               ratio="1 / 1"
               icon="user"
+              fill
             />
-          </div>
-          <div class="hg-profile-info">
-            <div class="hg-profile-head">
-              <div class="hg-profile-identity">
-                <h2 class="hg-profile-name">{{ profile?.nickname }}</h2>
+          </button>
+        </div>
+
+        <Transition name="hg-pop">
+          <div
+            v-if="accountMenuOpen"
+            class="vbox-panel hg-account-popover"
+            role="dialog"
+            aria-label="账号信息"
+          >
+            <div class="hg-account-popover-head">
+              <div class="hg-account-popover-identity">
+                <h2 class="hg-profile-name">{{ profile?.nickname || '账号' }}</h2>
                 <p class="vbox-hint">
                   <template v-if="profile?.id">
                     用户 ID <code class="mono">{{ profile.id }}</code> ·
@@ -478,73 +515,90 @@ onBeforeUnmount(() => {
                 </span>
               </div>
             </div>
+
             <p v-if="stats?.signature" class="hg-profile-sign">{{ stats.signature }}</p>
+            <p v-if="statsError" class="vbox-hint" role="status">{{ statsError }}</p>
+            <p v-if="error && !profile" class="vbox-hint" role="status">{{ error }}</p>
+
+            <div class="hg-account-popover-actions">
+              <button
+                type="button"
+                class="vbox-btn vbox-btn--danger vbox-btn--sm"
+                :disabled="loggingOut"
+                @click="logout"
+              >
+                {{ loggingOut ? '正在退出…' : '退出登录' }}
+              </button>
+            </div>
           </div>
-        </div>
-
-        <p v-if="statsError" class="vbox-hint" role="status">{{ statsError }}</p>
-      </section>
-
-      <div class="hg-mine-tabs-bar">
-        <div class="vbox-segmented vbox-segmented--wrap"
-            role="tablist"
-            aria-label="账号列表"
-          >
-            <button
-              id="hg-mine-tab-favorites"
-              type="button"
-              role="tab"
-              class="vbox-segmented__item"
-              :class="{ 'is-active': activeTab === 'favorites' }"
-              :aria-selected="activeTab === 'favorites'"
-              aria-controls="hg-mine-panel-favorites"
-              @click="activeTab = 'favorites'"
-            >
-              <span>我的收藏</span>
-              <span class="vbox-segmented__count">{{ favorites.length }}</span>
-            </button>
-            <button
-              id="hg-mine-tab-likes"
-              type="button"
-              role="tab"
-              class="vbox-segmented__item"
-              :class="{ 'is-active': activeTab === 'likes' }"
-              :aria-selected="activeTab === 'likes'"
-              aria-controls="hg-mine-panel-likes"
-              @click="activeTab = 'likes'"
-            >
-              <span>最近点赞</span>
-              <span class="vbox-segmented__count">{{ likes.length }}</span>
-            </button>
-            <button
-              id="hg-mine-tab-local"
-              type="button"
-              role="tab"
-              class="vbox-segmented__item"
-              :class="{ 'is-active': activeTab === 'local' }"
-              :aria-selected="activeTab === 'local'"
-              aria-controls="hg-mine-panel-local"
-              @click="activeTab = 'local'"
-            >
-              <span>解析历史</span>
-              <span class="vbox-segmented__count">{{ libraryCounts.local }}</span>
-            </button>
-            <button
-              id="hg-mine-tab-remote"
-              type="button"
-              role="tab"
-              class="vbox-segmented__item"
-              :class="{ 'is-active': activeTab === 'remote' }"
-              :aria-selected="activeTab === 'remote'"
-              aria-controls="hg-mine-panel-remote"
-              @click="activeTab = 'remote'"
-            >
-              <span>云端观看</span>
-              <span class="vbox-segmented__count">{{ libraryCounts.remote }}</span>
-            </button>
-        </div>
+        </Transition>
       </div>
+    </Teleport>
 
+    <Teleport to="#hg-subpage-tabs">
+      <div
+        v-if="showProfile"
+        class="hg-mine-tabs vbox-segmented vbox-segmented--wrap"
+        role="tablist"
+        aria-label="账号列表"
+      >
+        <button
+          id="hg-mine-tab-favorites"
+          type="button"
+          role="tab"
+          class="vbox-segmented__item"
+          :class="{ 'is-active': activeTab === 'favorites' }"
+          :aria-selected="activeTab === 'favorites'"
+          aria-controls="hg-mine-panel-favorites"
+          @click="activeTab = 'favorites'"
+        >
+          <span>我的收藏</span>
+          <span class="vbox-segmented__count">{{ favorites.length }}</span>
+        </button>
+        <button
+          id="hg-mine-tab-likes"
+          type="button"
+          role="tab"
+          class="vbox-segmented__item"
+          :class="{ 'is-active': activeTab === 'likes' }"
+          :aria-selected="activeTab === 'likes'"
+          aria-controls="hg-mine-panel-likes"
+          @click="activeTab = 'likes'"
+        >
+          <span>最近点赞</span>
+          <span class="vbox-segmented__count">{{ likes.length }}</span>
+        </button>
+        <button
+          id="hg-mine-tab-local"
+          type="button"
+          role="tab"
+          class="vbox-segmented__item"
+          :class="{ 'is-active': activeTab === 'local' }"
+          :aria-selected="activeTab === 'local'"
+          aria-controls="hg-mine-panel-local"
+          @click="activeTab = 'local'"
+        >
+          <span>解析历史</span>
+          <span class="vbox-segmented__count">{{ libraryCounts.local }}</span>
+        </button>
+        <button
+          id="hg-mine-tab-remote"
+          type="button"
+          role="tab"
+          class="vbox-segmented__item"
+          :class="{ 'is-active': activeTab === 'remote' }"
+          :aria-selected="activeTab === 'remote'"
+          aria-controls="hg-mine-panel-remote"
+          @click="activeTab = 'remote'"
+        >
+          <span>云端观看</span>
+          <span class="vbox-segmented__count">{{ libraryCounts.remote }}</span>
+        </button>
+      </div>
+      <h1 v-else class="vbox-page-header__title">我的</h1>
+    </Teleport>
+
+    <template v-if="showProfile">
       <section class="vbox-panel hg-mine-lists">
         <ElScrollbar ref="tabScrollRef" class="hg-mine-tab-scroll">
           <div class="hg-mine-tab-body">
