@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.vboxpkg
+*.tsbuildinfo
+.DS_Store
+Thumbs.db

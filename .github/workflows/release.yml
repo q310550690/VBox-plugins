@@ -1,0 +1,82 @@
+name: Release plugin
+
+on:
+  push:
+    tags:
+      - '*-v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-plugin-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: plugins/*/package-lock.json
+
+      - name: Resolve plugin from tag
+        id: meta
+        run: node scripts/resolve-tag.mjs "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Test, build and package plugin
+        working-directory: plugins/${{ steps.meta.outputs.plugin }}
+        run: |
+          set -euo pipefail
+          npm ci
+          npm test --if-present
+          npm run build
+          if [ -f tests/audit-dist.mjs ]; then node tests/audit-dist.mjs; fi
+          node scripts/package.mjs
+
+      - name: Publish GitHub Release and update catalog
+        env:
+          PLUGIN: ${{ steps.meta.outputs.plugin }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          ASSET_NAME: ${{ steps.meta.outputs.package }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ASSET="plugins/${PLUGIN}/${ASSET_NAME}"
+          test -f "$ASSET"
+          SHA=$(sha256sum "$ASSET" | awk '{print $1}')
+          SIZE=$(stat -c%s "$ASSET")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --verify-tag \
+              --title "${PLUGIN} v${VERSION}" \
+              --notes "Release ${PLUGIN} v${VERSION}"
+          fi
+
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET_NAME}"
+          git fetch origin main
+          git checkout -B main origin/main
+          node scripts/update-index.mjs \
+            --plugin "plugins/${PLUGIN}" \
+            --download "$DOWNLOAD_URL" \
+            --sha256 "$SHA" \
+            --size "$SIZE"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add catalog/index.json
+          if git diff --cached --quiet; then
+            echo "catalog unchanged"
+            exit 0
+          fi
+          git commit -m "chore(catalog): publish ${PLUGIN} v${VERSION}"
+          git push origin HEAD:main
