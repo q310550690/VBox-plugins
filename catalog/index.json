@@ -1,4 +1,34 @@
 {
   "schemaVersion": 1,
-  "plugins": []
+  "plugins": [
+    {
+      "id": "com.example.vbox-hello",
+      "name": "VBox 能力演示",
+      "summary": "调用 window.vbox 全部能力的示例插件：网络、媒体、播放器、下载、滤镜、存储、登录、界面、日志与主题。",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "sdk": "^1.0.0",
+          "download": "https://github.com/q310550690/VBox-plugins/releases/download/vbox-hello-v1.0.0/vbox-hello-1.0.0.vboxpkg",
+          "sha256": "1889ae6dcbe5a3611c12fe02451a8b8bb7e696f00a2b81379b8fece9782cdeed",
+          "size": 323686,
+          "publishedAt": "2026-12-22T01:48:14.528Z",
+          "permissions": [
+            "net",
+            "media",
+            "player",
+            "download",
+            "filters",
+            "storage",
+            "auth"
+          ],
+          "net": [
+            "httpbin.org",
+            "interactive-examples.mdn.mozilla.net"
+          ]
+        }
+      ],
+      "homepage": "https://github.com/q310550690/VBox-plugins/tree/main/plugins/vbox-hello"
+    }
+  ]
 }
