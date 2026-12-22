@@ -1376,7 +1376,6 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   flex: none;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
 }
 
 .hg-mine-account-head {
@@ -1575,7 +1574,6 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   gap: var(--space-3);
   min-height: 0;
   overflow: hidden;
-  padding: var(--space-3) var(--space-4) var(--space-4);
 }
 
 .hg-mine-lists-head {
@@ -1664,11 +1662,6 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   }
 
   .hg-subpage-fixed-body {
-    padding: var(--space-3);
-  }
-
-  .hg-mine-account,
-  .hg-mine-lists {
     padding: var(--space-3);
   }
 
