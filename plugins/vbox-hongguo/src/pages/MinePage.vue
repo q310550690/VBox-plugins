@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // "Mine" page (M3): host-managed login window, profile/stats, favorites and
 // likes lists with pagination and unfavorite/unlike actions.
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ElAlert,
   ElButton,
@@ -311,9 +311,40 @@ async function loadMoreLikes(): Promise<void> {
   } catch (failure) {
     if (!disposed) likesError.value = accountError(failure, '加载更多点赞失败，请稍后重试。')
   } finally {
-    if (!disposed) likesLoading.value = false
+    if (!disposed) {
+      likesLoading.value = false
+      void nextTick(() => maybeAutoLoadLikes())
+    }
   }
 }
+
+const likesSentinel = ref<HTMLElement | null>(null)
+let likesObserver: IntersectionObserver | null = null
+
+function maybeAutoLoadLikes(): void {
+  if (likesLoading.value || !likesMore.value || likesError.value) return
+  const el = likesSentinel.value
+  if (!el || typeof window === 'undefined') return
+  const rect = el.getBoundingClientRect()
+  if (rect.top <= (window.innerHeight || document.documentElement.clientHeight) + 160) {
+    void loadMoreLikes()
+  }
+}
+
+function setupLikesObserver(): void {
+  likesObserver?.disconnect()
+  likesObserver = null
+  if (!likesSentinel.value || typeof IntersectionObserver === 'undefined') return
+  likesObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void maybeAutoLoadLikes()
+    },
+    { rootMargin: '160px 0px' },
+  )
+  likesObserver.observe(likesSentinel.value)
+}
+
+watch(likesSentinel, () => setupLikesObserver(), { flush: 'post' })
 
 async function unfavorite(item: FavoriteItem): Promise<void> {
   const host = vbox
@@ -376,6 +407,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true
   accountToken += 1
+  likesObserver?.disconnect()
+  likesObserver = null
 })
 </script>
 
@@ -633,9 +666,15 @@ onBeforeUnmount(() => {
                       </article>
                     </div>
                     <div v-if="likesMore" class="mine-more">
-                      <ElButton class="feed-more-btn" :loading="likesLoading" @click="loadMoreLikes">
-                        {{ likesLoading ? '加载中…' : '加载更多点赞' }}
+                      <span v-if="likesLoading" class="meta">正在加载更多点赞…</span>
+                      <ElButton
+                        v-else-if="likesError"
+                        class="feed-more-btn"
+                        @click="loadMoreLikes"
+                      >
+                        重试加载更多
                       </ElButton>
+                      <div ref="likesSentinel" class="comments-sentinel" aria-hidden="true"></div>
                     </div>
                   </template>
                 </ElTabPane>

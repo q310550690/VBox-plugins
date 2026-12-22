@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Right-side episode comments and danmaku composer for the immersive player.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { ElScrollbar } from 'element-plus'
 import AppIcon from './AppIcon.vue'
 import MediaCover from './MediaCover.vue'
 import type { CommentItem } from '../api/types'
@@ -28,6 +29,7 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'need-login'): void
   (e: 'danmaku-sent', payload: { text: string; offsetMs: number }): void
+  (e: 'comment-sent'): void
 }>()
 
 const tab = ref<'comments' | 'danmaku'>('comments')
@@ -44,6 +46,7 @@ const busyLikeId = ref('')
 const danmakuText = ref('')
 const danmakuBusy = ref(false)
 const danmakuError = ref('')
+const commentScrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
 
 let disposed = false
 let token = 0
@@ -118,8 +121,20 @@ async function loadPage(reset: boolean): Promise<void> {
     if (!disposed && currentToken === token) {
       if (reset) loading.value = false
       else loadingMore.value = false
+      void nextTick(() => maybeAutoLoadMore())
     }
   }
+}
+
+function maybeAutoLoadMore(): void {
+  if (!props.open || tab.value !== 'comments' || !props.loggedIn) return
+  if (loading.value || loadingMore.value || !cursor.value || error.value) return
+  if (error.value) return
+  const wrap = commentScrollRef.value?.wrapRef
+  if (!wrap) return
+  const nearBottom = wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 80
+  const notScrollable = wrap.scrollHeight <= wrap.clientHeight + 24
+  if (nearBottom || notScrollable) void loadPage(false)
 }
 
 async function submitComment(): Promise<void> {
@@ -155,6 +170,7 @@ async function submitComment(): Promise<void> {
     } else {
       await loadPage(true)
     }
+    emit('comment-sent')
     toast('评论已发布', 'success')
   } catch (failure) {
     if (!disposed) {
@@ -339,53 +355,63 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <template v-else>
-          <div class="hg-comment-scroll">
-            <div v-if="loading" class="hg-panel-loading">
-              <AppIcon name="loader" :size="16" class="hg-spin" />
-              <span>正在加载评论…</span>
-            </div>
-            <div v-else-if="error && !comments.length" class="hg-panel-empty">
-              <p>{{ error }}</p>
-              <button type="button" class="hg-text-btn" @click="loadPage(true)">重试</button>
-            </div>
-            <div v-else-if="loaded && !comments.length" class="hg-panel-empty">
-              还没有评论，来发第一条吧
-            </div>
-            <ul v-else class="hg-comment-list">
-              <li v-for="comment in comments" :key="comment.id" class="hg-comment-item">
-                <div class="hg-comment-avatar">
-                  <MediaCover :src="comment.avatarUrl" :alt="`${comment.author} 头像`" ratio="1 / 1" icon="user" />
-                </div>
-                <div class="hg-comment-body">
-                  <div class="hg-comment-meta">
-                    <strong>{{ comment.author }}</strong>
-                    <span>{{ comment.createdAt ? formatTime(comment.createdAt) : '刚刚' }}</span>
+          <ElScrollbar
+            ref="commentScrollRef"
+            class="hg-comment-scroll"
+            @scroll="maybeAutoLoadMore"
+          >
+            <div class="hg-comment-scroll-inner">
+              <div v-if="loading" class="hg-panel-loading">
+                <AppIcon name="loader" :size="16" class="hg-spin" />
+                <span>正在加载评论…</span>
+              </div>
+              <div v-else-if="error && !comments.length" class="hg-panel-empty">
+                <p>{{ error }}</p>
+                <button type="button" class="hg-text-btn" @click="loadPage(true)">重试</button>
+              </div>
+              <div v-else-if="loaded && !comments.length" class="hg-panel-empty">
+                还没有评论，来发第一条吧
+              </div>
+              <ul v-else class="hg-comment-list">
+                <li v-for="comment in comments" :key="comment.id" class="hg-comment-item">
+                  <div class="hg-comment-avatar">
+                    <MediaCover :src="comment.avatarUrl" :alt="`${comment.author} 头像`" ratio="1 / 1" icon="user" />
                   </div>
-                  <p class="hg-comment-text">{{ comment.text }}</p>
-                  <button
-                    type="button"
-                    class="hg-comment-like"
-                    :class="{ 'is-active': likedIds.has(comment.id) }"
-                    :disabled="busyLikeId === comment.id"
-                    @click="toggleCommentLike(comment)"
-                  >
-                    <AppIcon name="heart" :size="13" />
-                    <span>{{ comment.likes }}</span>
-                  </button>
-                </div>
-              </li>
-            </ul>
-            <p v-if="error && comments.length" class="hg-inline-error">{{ error }}</p>
-            <button
-              v-if="cursor"
-              type="button"
-              class="hg-more-btn"
-              :disabled="loadingMore"
-              @click="loadPage(false)"
-            >
-              {{ loadingMore ? '加载中…' : '加载更多评论' }}
-            </button>
-          </div>
+                  <div class="hg-comment-body">
+                    <div class="hg-comment-meta">
+                      <strong>{{ comment.author }}</strong>
+                      <span>{{ comment.createdAt ? formatTime(comment.createdAt) : '刚刚' }}</span>
+                    </div>
+                    <p class="hg-comment-text">{{ comment.text }}</p>
+                    <button
+                      type="button"
+                      class="hg-comment-like"
+                      :class="{ 'is-active': likedIds.has(comment.id) }"
+                      :disabled="busyLikeId === comment.id"
+                      @click="toggleCommentLike(comment)"
+                    >
+                      <AppIcon name="heart" :size="13" />
+                      <span>{{ comment.likes }}</span>
+                    </button>
+                  </div>
+                </li>
+              </ul>
+              <div v-if="loadingMore" class="hg-panel-loading">
+                <AppIcon name="loader" :size="16" class="hg-spin" />
+                <span>正在加载更多评论…</span>
+              </div>
+              <p v-else-if="error && comments.length" class="hg-inline-error">{{ error }}</p>
+              <button
+                v-if="error && cursor && comments.length"
+                type="button"
+                class="hg-more-btn"
+                :disabled="loadingMore"
+                @click="loadPage(false)"
+              >
+                {{ loadingMore ? '加载中…' : '重试加载更多评论' }}
+              </button>
+            </div>
+          </ElScrollbar>
           <form class="hg-comment-form" @submit.prevent="submitComment">
             <textarea
               v-model="commentText"

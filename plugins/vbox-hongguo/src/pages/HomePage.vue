@@ -4,6 +4,7 @@
 // between recommended dramas, category cover walls, inline episode switching,
 // comments/danmaku drawer and the host-rendered VBox player control bar.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
 import CoverWall from '../components/immersive/CoverWall.vue'
@@ -246,6 +247,10 @@ const likeBusy = ref(false)
 
 const currentFavorited = computed(() => !!currentCard.value && favoriteIds.value.has(currentCard.value.id))
 const currentLiked = computed(() => !!currentCard.value && likedIds.value.has(currentCard.value.id))
+const interactLikeCount = computed(() => Math.max(0, currentEpisode.value?.diggCount ?? 0))
+const interactFavoriteCount = computed(() => Math.max(0, currentDetail.value?.followedCount ?? 0))
+const interactCommentCount = computed(() => Math.max(0, currentEpisode.value?.commentCount ?? 0))
+const interactDanmakuCount = computed(() => danmakuItems.value.length)
 
 async function refreshAuth(): Promise<void> {
   const host = vbox
@@ -290,6 +295,12 @@ async function toggleFavorite(): Promise<void> {
     if (next) set.add(id)
     else set.delete(id)
     favoriteIds.value = set
+    if (currentDetail.value) {
+      currentDetail.value.followedCount = Math.max(
+        0,
+        (currentDetail.value.followedCount || 0) + (next ? 1 : -1),
+      )
+    }
     toast(next ? '已收藏' : '已取消收藏', 'success')
   } catch (error) {
     if (!disposed) {
@@ -322,6 +333,12 @@ async function toggleLike(): Promise<void> {
     if (next) set.add(id)
     else set.delete(id)
     likedIds.value = set
+    if (currentEpisode.value) {
+      currentEpisode.value.diggCount = Math.max(
+        0,
+        (currentEpisode.value.diggCount || 0) + (next ? 1 : -1),
+      )
+    }
     toast(next ? '已点赞' : '已取消点赞', 'success')
   } catch (error) {
     if (!disposed) {
@@ -916,6 +933,12 @@ function onDanmakuSent(payload: { text: string; offsetMs: number }): void {
     diggCount: 0,
   }
   danmakuItems.value = [...danmakuItems.value, item]
+}
+
+function onCommentSent(): void {
+  if (currentEpisode.value) {
+    currentEpisode.value.commentCount = Math.max(0, (currentEpisode.value.commentCount || 0) + 1)
+  }
 }
 
 /* ---------------- comments / host controls ---------------- */
@@ -1874,6 +1897,7 @@ function selectEpisode(index: number): void {
 
 /* ---------------- vertical swipe feed ---------------- */
 
+const feedScrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
 const feedViewport = ref<HTMLElement | null>(null)
 const screenEls = new Map<string, HTMLElement>()
 let scrollTimer: ReturnType<typeof setTimeout> | null = null
@@ -1883,13 +1907,17 @@ let dragStartY = 0
 let dragStartScroll = 0
 let dragPointerId = -1
 
+function feedWrap(): HTMLElement | null {
+  return feedScrollRef.value?.wrapRef ?? null
+}
+
 function registerScreen(el: unknown, id: string): void {
   if (el instanceof HTMLElement) screenEls.set(id, el)
   else screenEls.delete(id)
 }
 
 function scrollToSlide(index: number, smooth = false): void {
-  const viewport = feedViewport.value
+  const viewport = feedWrap()
   if (!viewport) return
   const clamped = Math.max(0, Math.min(displayQueue.value.length - 1, index))
   viewport.scrollTo({
@@ -1918,7 +1946,7 @@ function onFeedScroll(): void {
   scrollTimer = setTimeout(() => {
     scrollTimer = null
     if (disposed || dragging || !feedVisible.value) return
-    const viewport = feedViewport.value
+    const viewport = feedWrap()
     if (!viewport) return
     const index = Math.round(viewport.scrollTop / Math.max(1, viewport.clientHeight))
     const clamped = Math.max(0, Math.min(displayQueue.value.length - 1, index))
@@ -1958,15 +1986,17 @@ function onFeedKeydown(event: KeyboardEvent): void {
 
 function onFeedPointerDown(event: PointerEvent): void {
   if (!feedVisible.value || event.pointerType !== 'mouse' || event.button !== 0) return
-  const viewport = feedViewport.value
-  if (!viewport) return
+  const viewport = feedWrap()
+  const content = feedViewport.value
+  if (!viewport || !content) return
   dragging = true
   dragStartY = event.clientY
   dragStartScroll = viewport.scrollTop
   dragPointerId = event.pointerId
   viewport.classList.add('is-dragging')
+  content.classList.add('is-dragging')
   try {
-    viewport.setPointerCapture(event.pointerId)
+    content.setPointerCapture(event.pointerId)
   } catch {
     // Pointer capture unavailable.
   }
@@ -1974,7 +2004,7 @@ function onFeedPointerDown(event: PointerEvent): void {
 
 function onFeedPointerMove(event: PointerEvent): void {
   if (!dragging || event.pointerId !== dragPointerId) return
-  const viewport = feedViewport.value
+  const viewport = feedWrap()
   if (!viewport) return
   viewport.scrollTop = dragStartScroll - (event.clientY - dragStartY)
 }
@@ -1982,10 +2012,12 @@ function onFeedPointerMove(event: PointerEvent): void {
 function onFeedPointerUp(): void {
   if (!dragging) return
   dragging = false
-  const viewport = feedViewport.value
+  const content = feedViewport.value
+  const viewport = feedWrap()
+  content?.classList.remove('is-dragging')
   viewport?.classList.remove('is-dragging')
   try {
-    viewport?.releasePointerCapture(dragPointerId)
+    content?.releasePointerCapture(dragPointerId)
   } catch {
     // No capture to release.
   }
@@ -2007,16 +2039,19 @@ watch(
     }
     if (!id) return
     void nextTick(() => {
-      const viewport = feedViewport.value
+      const viewport = feedWrap()
       if (viewport) {
         const targetIndex = displayIndex.value
         if (Math.abs(viewport.scrollTop - targetIndex * viewport.clientHeight) > 2) {
           scrollToSlide(targetIndex, false)
         }
+      }
+      const content = feedViewport.value
+      if (content) {
         try {
-          viewport.focus({ preventScroll: true })
+          content.focus({ preventScroll: true })
         } catch {
-          viewport.focus()
+          content.focus()
         }
       }
       void activateSlide(id)
@@ -2155,50 +2190,55 @@ onBeforeUnmount(() => {
       />
 
       <template v-else>
-        <div
-          ref="feedViewport"
-          class="hg-feed-viewport"
-          tabindex="0"
-          aria-label="上下滑动切换推荐短剧"
-          @scroll.passive="onFeedScroll"
-          @wheel="onFeedWheel"
-          @keydown="onFeedKeydown"
-          @pointerdown="onFeedPointerDown"
-          @pointermove="onFeedPointerMove"
-          @pointerup="onFeedPointerUp"
-          @pointercancel="onFeedPointerUp"
+        <ElScrollbar
+          ref="feedScrollRef"
+          class="hg-feed-scroll"
+          @scroll="onFeedScroll"
         >
-          <section
-            v-for="(item, index) in displayQueue"
-            :key="item.id"
-            class="hg-feed-slide"
-            :class="{
-              'is-active': index === displayIndex,
-              'is-playing': index === displayIndex && playState === 'playing',
-              'is-paused': index === displayIndex && playState === 'paused',
-            }"
+          <div
+            ref="feedViewport"
+            class="hg-feed-viewport"
+            tabindex="0"
+            aria-label="上下滑动切换推荐短剧"
+            @wheel="onFeedWheel"
+            @keydown="onFeedKeydown"
+            @pointerdown="onFeedPointerDown"
+            @pointermove="onFeedPointerMove"
+            @pointerup="onFeedPointerUp"
+            @pointercancel="onFeedPointerUp"
           >
-            <div
-              :ref="(el) => registerScreen(el, item.id)"
-              class="hg-feed-screen"
-              aria-hidden="true"
-            ></div>
-            <div
-              v-if="index !== displayIndex || !videoVisible"
-              class="hg-feed-poster"
-              :class="{ 'is-blackout': index === displayIndex }"
+            <section
+              v-for="(item, index) in displayQueue"
+              :key="item.id"
+              class="hg-feed-slide"
+              :class="{
+                'is-active': index === displayIndex,
+                'is-playing': index === displayIndex && playState === 'playing',
+                'is-paused': index === displayIndex && playState === 'paused',
+              }"
             >
-              <MediaCover
-                v-if="index !== displayIndex"
-                :src="item.cover"
-                :alt="`${item.title} 封面`"
-                fill
-                icon="clapperboard"
-              />
-            </div>
-            <div class="hg-feed-scrim" aria-hidden="true"></div>
-          </section>
-        </div>
+              <div
+                :ref="(el) => registerScreen(el, item.id)"
+                class="hg-feed-screen"
+                aria-hidden="true"
+              ></div>
+              <div
+                v-if="index !== displayIndex || !videoVisible"
+                class="hg-feed-poster"
+                :class="{ 'is-blackout': index === displayIndex }"
+              >
+                <MediaCover
+                  v-if="index !== displayIndex"
+                  :src="item.cover"
+                  :alt="`${item.title} 封面`"
+                  fill
+                  icon="clapperboard"
+                />
+              </div>
+              <div class="hg-feed-scrim" aria-hidden="true"></div>
+            </section>
+          </div>
+        </ElScrollbar>
 
         <div v-if="!displayQueue.length" class="hg-feed-state">
           <template v-if="tabStates['16'].loading">
@@ -2227,6 +2267,10 @@ onBeforeUnmount(() => {
             :danmaku-enabled="danmakuEnabled"
             :like-busy="likeBusy"
             :favorite-busy="favoriteBusy"
+            :like-count="interactLikeCount"
+            :favorite-count="interactFavoriteCount"
+            :comment-count="interactCommentCount"
+            :danmaku-count="interactDanmakuCount"
             @like="toggleLike"
             @favorite="toggleFavorite"
             @comment="openComments"
@@ -2299,6 +2343,7 @@ onBeforeUnmount(() => {
         @close="commentsOpen = false"
         @need-login="needLoginFromDrawer"
         @danmaku-sent="onDanmakuSent"
+        @comment-sent="onCommentSent"
       />
     </template>
   </section>

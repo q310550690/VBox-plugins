@@ -2724,7 +2724,15 @@ code {
 
 .comments-more {
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
   justify-content: center;
+}
+
+.comments-sentinel {
+  width: 100%;
+  height: 1px;
 }
 
 @media (max-width: 760px) {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // App shell: full-screen immersive home plus secondary search / mine / tool pages.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElScrollbar } from 'element-plus'
 import AppIcon from './components/AppIcon.vue'
 import HistoryPage from './pages/HistoryPage.vue'
 import HomePage from './pages/HomePage.vue'
@@ -131,21 +132,23 @@ onBeforeUnmount(() => {
           <strong>{{ subpageTitle }}</strong>
           <span class="hg-subpage-spacer"></span>
         </header>
-        <div class="hg-subpage-body">
-          <SearchPage
-            v-if="current.route === 'search'"
-            :initial-query="current.q"
-            :request-key="current.key"
-          />
-          <MinePage v-else-if="current.route === 'mine'" />
-          <HistoryPage v-else-if="current.route === 'history'" />
-          <ParsePage
-            v-else-if="current.route === 'parse'"
-            :initial-vid="current.vid"
-            :auto-resolve="current.auto"
-            :request-key="current.key"
-          />
-        </div>
+        <ElScrollbar class="hg-subpage-body">
+          <div class="hg-subpage-body-inner">
+            <SearchPage
+              v-if="current.route === 'search'"
+              :initial-query="current.q"
+              :request-key="current.key"
+            />
+            <MinePage v-else-if="current.route === 'mine'" />
+            <HistoryPage v-else-if="current.route === 'history'" />
+            <ParsePage
+              v-else-if="current.route === 'parse'"
+              :initial-vid="current.vid"
+              :auto-resolve="current.auto"
+              :request-key="current.key"
+            />
+          </div>
+        </ElScrollbar>
       </div>
     </template>
   </div>

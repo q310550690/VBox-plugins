@@ -854,7 +854,36 @@ const commentText = ref('')
 const commentPublishing = ref(false)
 const likedCommentIds = ref<Set<string>>(new Set())
 const busyLikeCommentId = ref('')
+const commentsSentinel = ref<HTMLElement | null>(null)
+let commentsObserver: IntersectionObserver | null = null
 let commentsToken = 0
+
+function maybeAutoLoadComments(): void {
+  if (commentsLoading.value || commentsLoadingMore.value || !commentsCursor.value || commentsError.value) {
+    return
+  }
+  const el = commentsSentinel.value
+  if (!el || typeof window === 'undefined') return
+  const rect = el.getBoundingClientRect()
+  if (rect.top <= (window.innerHeight || document.documentElement.clientHeight) + 160) {
+    void loadCommentsPage(false)
+  }
+}
+
+function setupCommentsObserver(): void {
+  commentsObserver?.disconnect()
+  commentsObserver = null
+  if (!commentsSentinel.value || typeof IntersectionObserver === 'undefined') return
+  commentsObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void maybeAutoLoadComments()
+    },
+    { rootMargin: '160px 0px' },
+  )
+  commentsObserver.observe(commentsSentinel.value)
+}
+
+watch(commentsSentinel, () => setupCommentsObserver(), { flush: 'post' })
 
 function resetComments(): void {
   comments.value = []
@@ -919,6 +948,7 @@ async function loadCommentsPage(reset: boolean): Promise<void> {
     if (!disposed && token === commentsToken) {
       if (reset) commentsLoading.value = false
       else commentsLoadingMore.value = false
+      void nextTick(() => maybeAutoLoadComments())
     }
   }
 }
@@ -957,6 +987,9 @@ async function submitComment(): Promise<void> {
       commentsLoaded.value = true
     } else {
       void loadCommentsPage(true)
+    }
+    if (selectedEpisode.value) {
+      selectedEpisode.value.commentCount = Math.max(0, (selectedEpisode.value.commentCount || 0) + 1)
     }
     toast('评论已发布', 'success')
   } catch (failure) {
@@ -1041,6 +1074,8 @@ onBeforeUnmount(() => {
   disposed = true
   loadToken += 1
   commentsToken += 1
+  commentsObserver?.disconnect()
+  commentsObserver = null
   disposePlaybackSync()
 })
 </script>
@@ -1503,13 +1538,15 @@ onBeforeUnmount(() => {
               </ul>
               <p v-if="commentsError" class="form-error" role="alert">{{ commentsError }}</p>
               <div v-if="commentsCursor" class="comments-more">
+                <span v-if="commentsLoadingMore" class="meta">正在加载更多评论…</span>
                 <ElButton
+                  v-else-if="commentsError"
                   size="small"
-                  :loading="commentsLoadingMore"
                   @click="loadCommentsPage(false)"
                 >
-                  {{ commentsLoadingMore ? '加载中…' : '加载更多评论' }}
+                  重试加载更多
                 </ElButton>
+                <div ref="commentsSentinel" class="comments-sentinel" aria-hidden="true"></div>
               </div>
             </template>
           </template>
