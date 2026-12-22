@@ -537,7 +537,7 @@ onBeforeUnmount(() => {
               </ElEmpty>
             </section>
 
-            <div v-else class="hg-poster-grid">
+            <div v-else class="vbox-poster-grid">
               <PosterCard
                 v-for="entry in remoteEntries"
                 :key="`${entry.seriesId}|${entry.episodeId}`"
@@ -554,7 +554,7 @@ onBeforeUnmount(() => {
                 <template #actions>
                   <button
                     type="button"
-                    class="action-btn"
+                    class="vbox-poster-card__action"
                     :aria-label="`继续观看 ${entry.seriesTitle}`"
                     title="继续观看"
                     @click.stop="continueWatching(entry)"
@@ -563,7 +563,7 @@ onBeforeUnmount(() => {
                   </button>
                   <button
                     type="button"
-                    class="action-btn"
+                    class="vbox-poster-card__action"
                     :aria-label="`查看 ${entry.seriesTitle} 详情`"
                     title="查看详情"
                     @click.stop="goPlay(entry.seriesId)"

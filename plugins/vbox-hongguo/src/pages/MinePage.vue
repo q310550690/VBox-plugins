@@ -595,7 +595,7 @@ onBeforeUnmount(() => {
                       <ElButton @click="goHome">去首页看看</ElButton>
                     </ElEmpty>
                   </div>
-                  <div v-else class="hg-poster-grid">
+                  <div v-else class="vbox-poster-grid">
                     <PosterCard
                       v-for="item in favorites"
                       :key="item.id"
@@ -610,7 +610,7 @@ onBeforeUnmount(() => {
                       <template #actions>
                         <button
                           type="button"
-                          class="action-btn"
+                          class="vbox-poster-card__action"
                           :aria-label="`查看 ${item.title} 详情`"
                           title="查看详情"
                           @click.stop="goPlay(item.id)"
@@ -619,7 +619,7 @@ onBeforeUnmount(() => {
                         </button>
                         <button
                           type="button"
-                          class="action-btn"
+                          class="vbox-poster-card__action"
                           :disabled="busyFavorite === item.id"
                           :aria-label="`取消收藏 ${item.title}`"
                           title="取消收藏"
@@ -647,7 +647,7 @@ onBeforeUnmount(() => {
                     </ElEmpty>
                   </div>
                   <template v-else>
-                    <div class="hg-poster-grid">
+                    <div class="vbox-poster-grid">
                       <PosterCard
                         v-for="item in likes"
                         :key="item.id"
@@ -662,7 +662,7 @@ onBeforeUnmount(() => {
                         <template #actions>
                           <button
                             type="button"
-                            class="action-btn"
+                            class="vbox-poster-card__action"
                             :aria-label="`查看 ${item.title} 详情`"
                             title="查看详情"
                             @click.stop="goPlay(item.id)"
@@ -671,7 +671,7 @@ onBeforeUnmount(() => {
                           </button>
                           <button
                             type="button"
-                            class="action-btn"
+                            class="vbox-poster-card__action"
                             :disabled="busyLike === item.id"
                             :aria-label="`取消点赞 ${item.title}`"
                             title="取消点赞"

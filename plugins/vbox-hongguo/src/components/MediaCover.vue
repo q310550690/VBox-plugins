@@ -16,8 +16,10 @@ const props = withDefaults(
     fill?: boolean
     /** Show the first character of the title instead of an icon when no cover is available. */
     fallbackText?: string
+    /** Render only the image/fallback node for SDK UI Kit containers (.vbox-poster-card__cover). */
+    bare?: boolean
   }>(),
-  { src: '', ratio: '2 / 3', icon: 'film', fill: false, fallbackText: '' },
+  { src: '', ratio: '2 / 3', icon: 'film', fill: false, fallbackText: '', bare: false },
 )
 
 const CACHE_LIMIT = 160
@@ -102,7 +104,24 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <template v-if="bare">
+    <img
+      v-if="resolvedUrl"
+      class="vbox-poster-card__img"
+      :src="resolvedUrl"
+      :alt="alt"
+      loading="lazy"
+      decoding="async"
+      draggable="false"
+      @load="onLoad"
+      @error="onError"
+    />
+    <span v-else class="vbox-poster-card__fallback" role="img" :aria-label="alt">
+      {{ fallbackText || '影' }}
+    </span>
+  </template>
   <div
+    v-else
     class="media-cover"
     :class="{ 'is-failed': failed, 'is-fill': fill }"
     :style="fill ? undefined : { aspectRatio: ratio }"
