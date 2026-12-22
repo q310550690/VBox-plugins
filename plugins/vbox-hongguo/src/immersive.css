@@ -82,9 +82,9 @@ body {
   right: 0;
   left: 0;
   z-index: 40;
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
   padding: 14px 18px;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0%, rgba(0, 0, 0, 0) 100%);
@@ -98,6 +98,13 @@ body {
 }
 
 /* 视频信息流覆盖层：深色半透明按钮与文字（封面墙模式直接使用 SDK UI Kit 的 .vbox-icon-btn / .vbox-segmented） */
+.hg-home:not(.is-cover-view) .hg-top-actions {
+  gap: 8px;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 .hg-home:not(.is-cover-view) .hg-top-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -127,6 +134,10 @@ body {
 
 .hg-mine-btn {
   justify-self: end;
+}
+
+.hg-top-actions {
+  flex: none;
 }
 
 .hg-home:not(.is-cover-view) .hg-tabs {
