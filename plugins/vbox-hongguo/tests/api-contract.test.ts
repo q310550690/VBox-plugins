@@ -118,6 +118,12 @@ async function main(): Promise<void> {
     assert.equal(q._rticket, '1766000000000')
     assert.equal(q.bottom_tab_type, '7')
     assert.equal(q.version_code, '73532')
+    assert.equal(q.limit, undefined)
+
+    const liveEntry = feedEntryRequest('39', {}, 1_766_000_000_000)
+    assert.equal(queryOf(liveEntry.url).limit, '20')
+    const comicEntry = feedEntryRequest('36', {}, 1_766_000_000_000)
+    assert.equal(queryOf(comicEntry.url).limit, '20')
 
     const next = feedEntryRequest('16', { sessionId: 'sess-1', offset: 12, filterIds: ['123', 'bad'] }, 1)
     const nq = queryOf(next.url)
@@ -135,6 +141,7 @@ async function main(): Promise<void> {
     assert.equal(cq.cell_id, '9007199254740993123')
     assert.equal(cq.plan_id, '1234567890123456789')
     assert.equal(cq.version_tag, 'ft_v1')
+    assert.equal(cq.limit, '20')
     assert.equal(cq.filter_ids, '1,2')
     assert.throws(() => feedCellRequest({ cellId: 'abc', planId: '1', versionTag: 'v' }))
   })

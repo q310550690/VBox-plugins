@@ -139,6 +139,7 @@ export function feedEntryParams(
   if (cursor.recentImprGids && cursor.recentImprGids.length) {
     query.recent_impr_gid = cursor.recentImprGids.join(',')
   }
+  if (tab === '39' || tab === '36') query.limit = '20'
   return query
 }
 
@@ -165,6 +166,7 @@ export function feedCellParams(
     client_template: '7',
     change_type: '0',
     client_req_type: '2',
+    limit: '20',
     filter_ids: filterIds.filter((id) => /^[1-9][0-9]{0,29}$/.test(id)).slice(0, 540).join(','),
   }
 }
