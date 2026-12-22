@@ -124,15 +124,15 @@ onBeforeUnmount(() => {
       />
 
       <div v-if="!isHome" class="hg-subpage">
-        <header class="hg-subpage-bar vbox-page-header">
+        <header v-if="current.route !== 'search'" class="hg-subpage-bar vbox-page-header">
           <button
             type="button"
-            class="hg-subpage-back vbox-icon-btn"
+            class="hg-subpage-back vbox-icon-btn vbox-icon-btn--soft"
             aria-label="返回"
             title="返回"
             @click="goBack"
           >
-            <AppIcon name="arrowLeft" :size="18" />
+            <AppIcon name="arrowLeft" :size="15" />
           </button>
           <h1 class="vbox-page-header__title">{{ subpageTitle }}</h1>
         </header>

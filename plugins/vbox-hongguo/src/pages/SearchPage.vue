@@ -189,6 +189,10 @@ function clearFormError(): void {
   if (formError.value) formError.value = ''
 }
 
+function goBack(): void {
+  if (typeof location !== 'undefined') location.hash = '#/home'
+}
+
 function openPlay(item: SearchItem): void {
   if (typeof location === 'undefined') return
   location.hash = `#/home?play=${encodeURIComponent(item.id)}`
@@ -267,90 +271,112 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="hg-search-page vbox-stack" aria-label="搜索短剧">
-    <section class="vbox-panel hg-search-panel">
-      <div class="hg-search-panel-head">
-        <span class="vbox-eyebrow">
-          <AppIcon name="search" :size="14" />
-          搜索短剧
-        </span>
-        <p class="vbox-body-text">输入剧名、题材或演员，点击结果直接进入全屏播放。</p>
-      </div>
+    <h1 class="vbox-sr-only">搜索短剧</h1>
 
+    <section class="vbox-panel hg-search-bar">
+      <button
+        type="button"
+        class="vbox-icon-btn vbox-icon-btn--soft hg-search-back"
+        aria-label="返回首页"
+        title="返回"
+        @click="goBack"
+      >
+        <AppIcon name="arrowLeft" :size="15" />
+      </button>
       <form class="hg-search-form" role="search" novalidate @submit.prevent="submitSearch">
-        <label class="vbox-field-label" for="hg-search-keyword">搜索关键词</label>
-        <div class="vbox-input-group">
-          <div class="vbox-input-wrap">
-            <span class="vbox-input-wrap__icon" aria-hidden="true">
-              <AppIcon name="search" :size="16" />
-            </span>
-            <input
-              id="hg-search-keyword"
-              v-model="query"
-              class="vbox-input"
-              type="text"
-              inputmode="search"
-              enterkeyhint="search"
-              autocomplete="off"
-              :maxlength="MAX_QUERY_LENGTH"
-              placeholder="搜索短剧名称、题材或演员"
-              @input="clearFormError"
-              @keydown.escape.prevent="clearKeyword"
-            />
-            <button
-              v-if="query"
-              type="button"
-              class="vbox-input-clear"
-              aria-label="清空关键词"
-              title="清空"
-              @click="clearKeyword"
-            >
-              <AppIcon name="close" :size="14" />
-            </button>
-          </div>
-          <button
-            type="submit"
-            class="vbox-btn vbox-btn--primary hg-search-submit"
-            :disabled="!ready || loading"
-          >
-            <AppIcon v-if="loading" name="loader" :size="15" class="hg-spin" />
-            <span>{{ loading ? '搜索中…' : '搜索' }}</span>
-          </button>
-        </div>
-        <p v-if="formError" class="vbox-notice vbox-notice--danger" role="alert">
-          <span class="vbox-notice__icon" aria-hidden="true">
-            <AppIcon name="alert" :size="16" />
+        <label class="vbox-sr-only" for="hg-search-keyword">搜索关键词</label>
+        <div class="vbox-input-wrap hg-search-input">
+          <span class="vbox-input-wrap__icon" aria-hidden="true">
+            <AppIcon name="search" :size="15" />
           </span>
-          <span>{{ formError }}</span>
-        </p>
-      </form>
-
-      <div class="hg-search-examples">
-        <span class="vbox-hint">热门示例</span>
-        <div class="vbox-row hg-search-example-list">
+          <input
+            id="hg-search-keyword"
+            v-model="query"
+            class="vbox-input"
+            type="text"
+            inputmode="search"
+            enterkeyhint="search"
+            autocomplete="off"
+            :maxlength="MAX_QUERY_LENGTH"
+            :disabled="!ready"
+            placeholder="输入片名 / 演员 / 关键词"
+            @input="clearFormError"
+            @keydown.escape.prevent="clearKeyword"
+          />
           <button
-            v-for="word in EXAMPLE_KEYWORDS"
-            :key="word"
+            v-if="query"
             type="button"
-            class="vbox-tag vbox-tag-button"
-            :disabled="!ready || loading"
-            @click="useExample(word)"
+            class="vbox-input-clear"
+            aria-label="清空关键词"
+            title="清空"
+            @click="clearKeyword"
           >
-            {{ word }}
+            <AppIcon name="close" :size="14" />
           </button>
         </div>
+        <button
+          type="submit"
+          class="vbox-btn vbox-btn--primary vbox-btn--circle hg-search-submit"
+          :disabled="!ready || loading"
+          aria-label="搜索"
+          title="搜索"
+        >
+          <AppIcon
+            :name="loading ? 'loader' : 'search'"
+            :size="16"
+            :class="{ 'hg-spin': loading }"
+          />
+        </button>
+      </form>
+    </section>
+
+    <div v-if="formError" class="vbox-notice vbox-notice--danger" role="alert">
+      <span class="vbox-notice__icon" aria-hidden="true">
+        <AppIcon name="alert" :size="16" />
+      </span>
+      <span>{{ formError }}</span>
+    </div>
+
+    <section class="vbox-panel hg-search-suggestions" aria-label="热门示例">
+      <span class="hg-search-suggestions-label">热门示例</span>
+      <div class="vbox-row hg-search-example-list">
+        <button
+          v-for="word in EXAMPLE_KEYWORDS"
+          :key="word"
+          type="button"
+          class="vbox-tag vbox-tag-button"
+          :disabled="!ready || loading"
+          @click="useExample(word)"
+        >
+          {{ word }}
+        </button>
       </div>
     </section>
 
-    <section v-if="!ready" class="vbox-empty" role="alert">
-      <span class="vbox-empty__icon" aria-hidden="true">
-        <AppIcon name="alert" :size="24" />
-      </span>
-      <h2 class="vbox-empty__title">缺少网络或加密能力</h2>
-      <p class="vbox-empty__desc">当前 VBox 缺少网络或加密原语能力，无法搜索短剧。</p>
-    </section>
+    <section class="vbox-panel hg-search-results" aria-live="polite">
+      <div class="hg-search-result-head">
+        <span class="hg-search-result-title">搜索结果</span>
+        <span class="vbox-hint">
+          <template v-if="loading">正在搜索…</template>
+          <template v-else-if="items.length">
+            「{{ activeQuery }}」共 {{ items.length }} 条{{ hasMore ? ' · 继续下滑加载更多' : '' }}
+          </template>
+          <template v-else-if="loaded && activeQuery">
+            「{{ activeQuery }}」没有找到结果
+          </template>
+          <template v-else>输入关键词后开始搜索</template>
+        </span>
+      </div>
 
-    <template v-else>
-      <div v-if="loading" class="vbox-poster-grid" aria-busy="true" aria-label="正在搜索">
+      <div v-if="!ready" class="vbox-empty vbox-empty--plain" role="alert">
+        <span class="vbox-empty__icon" aria-hidden="true">
+          <AppIcon name="alert" :size="24" />
+        </span>
+        <h2 class="vbox-empty__title">缺少网络或加密能力</h2>
+        <p class="vbox-empty__desc">当前 VBox 缺少网络或加密原语能力，无法搜索短剧。</p>
+      </div>
+
+      <div v-else-if="loading" class="vbox-poster-grid" aria-busy="true" aria-label="正在搜索">
         <div v-for="n in 8" :key="n" class="vbox-poster-skeleton">
           <div class="vbox-poster-skeleton__cover"></div>
           <div class="vbox-poster-skeleton__line"></div>
@@ -358,7 +384,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <section v-else-if="error" class="vbox-empty" role="alert">
+      <div v-else-if="error" class="vbox-empty vbox-empty--plain" role="alert">
         <span class="vbox-empty__icon" aria-hidden="true">
           <AppIcon name="alert" :size="24" />
         </span>
@@ -373,9 +399,9 @@ onBeforeUnmount(() => {
             重试
           </button>
         </div>
-      </section>
+      </div>
 
-      <section v-else-if="loaded && !items.length" class="vbox-empty">
+      <div v-else-if="loaded && !items.length" class="vbox-empty vbox-empty--plain">
         <span class="vbox-empty__icon" aria-hidden="true">
           <AppIcon name="search" :size="24" />
         </span>
@@ -397,19 +423,9 @@ onBeforeUnmount(() => {
             {{ word }}
           </button>
         </div>
-      </section>
+      </div>
 
       <template v-else-if="items.length">
-        <div class="hg-search-result-head">
-          <span class="vbox-eyebrow">
-            <AppIcon name="star" :size="14" />
-            搜索结果
-          </span>
-          <span class="vbox-hint">
-            「{{ activeQuery }}」共 {{ items.length }} 条{{ hasMore ? ' · 继续下滑加载更多' : '' }}
-          </span>
-        </div>
-
         <div class="vbox-poster-grid" aria-live="polite">
           <PosterCard
             v-for="item in items"
@@ -464,13 +480,15 @@ onBeforeUnmount(() => {
         <div ref="sentinel" class="feed-sentinel" aria-hidden="true"></div>
       </template>
 
-      <section v-else class="vbox-empty">
+      <div v-else class="vbox-empty vbox-empty--plain">
         <span class="vbox-empty__icon" aria-hidden="true">
           <AppIcon name="search" :size="24" />
         </span>
-        <h2 class="vbox-empty__title">搜索你想看的短剧</h2>
-        <p class="vbox-empty__desc">输入关键词后，点击任意搜索结果即可直接进入沉浸式全屏播放。</p>
-      </section>
-    </template>
+        <h2 class="vbox-empty__title">输入关键词开始搜索</h2>
+        <p class="vbox-empty__desc">
+          输入片名 / 演员 / 关键词，按 Enter 直接搜索，点击结果即可进入全屏播放。
+        </p>
+      </div>
+    </section>
   </section>
 </template>
