@@ -1,0 +1,14 @@
+{
+  "name": "vbox-hello",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/check.mjs",
+    "build": "node scripts/check.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "fflate": "^0.8.4"
+  }
+}
