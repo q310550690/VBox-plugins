@@ -20,8 +20,21 @@ const props = withDefaults(
   { initialQuery: '', requestKey: '' },
 )
 
-const EXAMPLE_KEYWORDS = ['重生', '逆袭', '都市']
+const HOT_KEYWORDS = [
+  '重生',
+  '逆袭',
+  '都市',
+  '甜宠',
+  '战神',
+  '复仇',
+  '穿越',
+  '豪门',
+  '萌宝',
+  '神医',
+]
 const MAX_QUERY_LENGTH = 200
+const SEARCH_HISTORY_KEY = 'hongguo.search-history.v1'
+const MAX_SEARCH_HISTORY = 20
 
 const vbox = getVbox()
 
@@ -52,6 +65,7 @@ const loaded = ref(false)
 const error = ref('')
 const moreError = ref('')
 const formError = ref('')
+const searchHistory = ref<string[]>([])
 
 const sentinel = ref<HTMLElement | null>(null)
 let observer: IntersectionObserver | null = null
@@ -72,11 +86,75 @@ function resetResults(): void {
   activeQuery.value = ''
 }
 
+function heatColor(index: number): string {
+  if (index < 3) return 'var(--danger)'
+  if (index < 8) return 'var(--warning)'
+  return 'var(--accent)'
+}
+
+function normalizeSearchHistory(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const value of raw) {
+    if (typeof value !== 'string') continue
+    const text = value.trim()
+    if (!text || out.includes(text)) continue
+    out.push(text)
+    if (out.length >= MAX_SEARCH_HISTORY) break
+  }
+  return out
+}
+
+async function loadSearchHistory(): Promise<void> {
+  const storage = vbox?.storage
+  if (!storage || typeof storage.get !== 'function') return
+  try {
+    const raw = await storage.get<string[]>(SEARCH_HISTORY_KEY)
+    if (disposed) return
+    const stored = normalizeSearchHistory(raw)
+    if (!stored.length) return
+    searchHistory.value = normalizeSearchHistory([...searchHistory.value, ...stored])
+  } catch {
+    // 读取历史失败不影响搜索
+  }
+}
+
+function saveSearchHistory(): void {
+  const storage = vbox?.storage
+  if (!storage || typeof storage.set !== 'function') return
+  try {
+    void storage.set(SEARCH_HISTORY_KEY, searchHistory.value.slice()).catch(() => {})
+  } catch {
+    // 写入历史失败不影响搜索
+  }
+}
+
+function rememberSearch(keyword: string): void {
+  const text = keyword.trim()
+  if (!text) return
+  searchHistory.value = [text, ...searchHistory.value.filter((item) => item !== text)].slice(
+    0,
+    MAX_SEARCH_HISTORY,
+  )
+  saveSearchHistory()
+}
+
+function removeSearchHistory(keyword: string): void {
+  searchHistory.value = searchHistory.value.filter((item) => item !== keyword)
+  saveSearchHistory()
+}
+
+function clearSearchHistory(): void {
+  searchHistory.value = []
+  saveSearchHistory()
+}
+
 async function runSearch(keyword: string): Promise<void> {
   const client = http
   if (!client || !caps.crypto) return
   const text = keyword.trim()
   if (!text) return
+  rememberSearch(text)
   const token = ++requestToken
   activeQuery.value = text
   query.value = text
@@ -167,7 +245,7 @@ function submitSearch(): void {
   void runSearch(keyword)
 }
 
-function useExample(keyword: string): void {
+function pickKeyword(keyword: string): void {
   query.value = keyword
   submitSearch()
 }
@@ -254,6 +332,7 @@ watch(
 )
 
 onMounted(() => {
+  void loadSearchHistory()
   void nextTick(() => {
     if (disposed) return
     setupObserver()
@@ -270,65 +349,125 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="hg-search-page vbox-stack" aria-label="搜索短剧">
+  <section class="vbox-search-page hg-search-page" aria-label="搜索短剧">
     <h1 class="vbox-sr-only">搜索短剧</h1>
 
-    <section class="vbox-panel hg-search-bar">
-      <button
-        type="button"
-        class="vbox-icon-btn vbox-icon-btn--soft hg-search-back"
-        aria-label="返回首页"
-        title="返回"
-        @click="goBack"
-      >
-        <AppIcon name="arrowLeft" :size="15" />
-      </button>
-      <form class="hg-search-form" role="search" novalidate @submit.prevent="submitSearch">
-        <label class="vbox-sr-only" for="hg-search-keyword">搜索关键词</label>
-        <div class="vbox-input-wrap hg-search-input">
-          <span class="vbox-input-wrap__icon" aria-hidden="true">
-            <AppIcon name="search" :size="15" />
-          </span>
-          <input
-            id="hg-search-keyword"
-            v-model="query"
-            class="vbox-input"
-            type="text"
-            inputmode="search"
-            enterkeyhint="search"
-            autocomplete="off"
-            :maxlength="MAX_QUERY_LENGTH"
-            :disabled="!ready"
-            placeholder="输入片名 / 演员 / 关键词"
-            @input="clearFormError"
-            @keydown.escape.prevent="clearKeyword"
-          />
+    <div class="vbox-search-top">
+      <div class="vbox-search-left">
+        <section class="vbox-search-bar" aria-label="搜索短剧">
           <button
-            v-if="query"
             type="button"
-            class="vbox-input-clear"
-            aria-label="清空关键词"
-            title="清空"
-            @click="clearKeyword"
+            class="vbox-icon-btn vbox-icon-btn--soft"
+            aria-label="返回首页"
+            title="返回"
+            @click="goBack"
           >
-            <AppIcon name="close" :size="14" />
+            <AppIcon name="arrowLeft" :size="15" />
+          </button>
+          <form class="vbox-search-form" role="search" novalidate @submit.prevent="submitSearch">
+            <label class="vbox-sr-only" for="hg-search-keyword">搜索关键词</label>
+            <div class="vbox-input-wrap vbox-search-input">
+              <span class="vbox-input-wrap__icon" aria-hidden="true">
+                <AppIcon name="search" :size="15" />
+              </span>
+              <input
+                id="hg-search-keyword"
+                v-model="query"
+                class="vbox-input"
+                type="text"
+                inputmode="search"
+                enterkeyhint="search"
+                autocomplete="off"
+                :maxlength="MAX_QUERY_LENGTH"
+                :disabled="!ready"
+                placeholder="输入片名 / 演员 / 关键词"
+                @input="clearFormError"
+                @keydown.escape.prevent="clearKeyword"
+              />
+              <button
+                v-if="query"
+                type="button"
+                class="vbox-input-clear"
+                aria-label="清空关键词"
+                title="清空"
+                @click="clearKeyword"
+              >
+                <AppIcon name="close" :size="14" />
+              </button>
+            </div>
+            <button
+              type="submit"
+              class="vbox-btn vbox-btn--primary vbox-btn--circle vbox-search-submit"
+              :disabled="!ready || loading"
+              aria-label="搜索"
+              title="搜索"
+            >
+              <AppIcon
+                :name="loading ? 'loader' : 'search'"
+                :size="16"
+                :class="{ 'hg-spin': loading }"
+              />
+            </button>
+          </form>
+        </section>
+
+        <section class="vbox-search-history" aria-labelledby="hg-search-history-title">
+          <div class="vbox-search-panel-head">
+            <h2 id="hg-search-history-title" class="vbox-search-panel-title">搜索历史</h2>
+            <button
+              v-if="searchHistory.length"
+              type="button"
+              class="vbox-search-clear"
+              @click="clearSearchHistory"
+            >
+              清空
+            </button>
+          </div>
+          <div v-if="searchHistory.length" class="vbox-search-history-chips">
+            <span v-for="keyword in searchHistory" :key="keyword" class="vbox-search-chip">
+              <button
+                type="button"
+                class="vbox-search-chip__pick"
+                :title="keyword"
+                @click="pickKeyword(keyword)"
+              >
+                {{ keyword }}
+              </button>
+              <button
+                type="button"
+                class="vbox-search-chip__remove"
+                :aria-label="`删除搜索历史 ${keyword}`"
+                title="删除"
+                @click="removeSearchHistory(keyword)"
+              >
+                <AppIcon name="close" :size="10" />
+              </button>
+            </span>
+          </div>
+          <p v-else class="vbox-hint vbox-search-history-empty">暂无搜索历史，搜索后会记录在这里</p>
+        </section>
+      </div>
+
+      <section class="vbox-search-hot" aria-labelledby="hg-search-hot-title">
+        <div class="vbox-search-panel-head">
+          <h2 id="hg-search-hot-title" class="vbox-search-panel-title">热搜</h2>
+        </div>
+        <div class="vbox-search-hot-tags">
+          <button
+            v-for="(word, index) in HOT_KEYWORDS"
+            :key="word"
+            type="button"
+            class="vbox-search-hot-tag"
+            :class="{ 'is-top': index < 3 }"
+            :style="{ '--vbox-search-heat': heatColor(index) }"
+            @click="pickKeyword(word)"
+          >
+            <span class="vbox-search-hot-rank">{{ index + 1 }}</span>
+            {{ word }}
           </button>
         </div>
-        <button
-          type="submit"
-          class="vbox-btn vbox-btn--primary vbox-btn--circle hg-search-submit"
-          :disabled="!ready || loading"
-          aria-label="搜索"
-          title="搜索"
-        >
-          <AppIcon
-            :name="loading ? 'loader' : 'search'"
-            :size="16"
-            :class="{ 'hg-spin': loading }"
-          />
-        </button>
-      </form>
-    </section>
+      </section>
+    </div>
 
     <div v-if="formError" class="vbox-notice vbox-notice--danger" role="alert">
       <span class="vbox-notice__icon" aria-hidden="true">
@@ -337,34 +476,16 @@ onBeforeUnmount(() => {
       <span>{{ formError }}</span>
     </div>
 
-    <section class="vbox-panel hg-search-suggestions" aria-label="热门示例">
-      <span class="hg-search-suggestions-label">热门示例</span>
-      <div class="vbox-row hg-search-example-list">
-        <button
-          v-for="word in EXAMPLE_KEYWORDS"
-          :key="word"
-          type="button"
-          class="vbox-tag vbox-tag-button"
-          :disabled="!ready || loading"
-          @click="useExample(word)"
-        >
-          {{ word }}
-        </button>
-      </div>
-    </section>
-
-    <section class="vbox-panel hg-search-results" aria-live="polite">
-      <div class="hg-search-result-head">
-        <span class="hg-search-result-title">搜索结果</span>
-        <span class="vbox-hint">
-          <template v-if="loading">正在搜索…</template>
-          <template v-else-if="items.length">
-            「{{ activeQuery }}」共 {{ items.length }} 条{{ hasMore ? ' · 继续下滑加载更多' : '' }}
-          </template>
-          <template v-else-if="loaded && activeQuery">
-            「{{ activeQuery }}」没有找到结果
-          </template>
-          <template v-else>输入关键词后开始搜索</template>
+    <section class="vbox-search-results" aria-live="polite">
+      <div class="vbox-search-result-head">
+        <div class="vbox-search-result-title">
+          <span class="vbox-search-result-keyword">搜索「{{ activeQuery || '—' }}」</span>
+          <span class="vbox-search-result-meta">
+            {{ loading ? '正在搜索…' : `${items.length} 条` }}
+          </span>
+        </div>
+        <span v-if="items.length" class="vbox-hint">
+          {{ hasMore ? '继续下滑加载更多' : '已展示全部结果' }}
         </span>
       </div>
 
@@ -414,11 +535,11 @@ onBeforeUnmount(() => {
             清空关键词
           </button>
           <button
-            v-for="word in EXAMPLE_KEYWORDS"
+            v-for="word in HOT_KEYWORDS.slice(0, 3)"
             :key="word"
             type="button"
             class="vbox-btn vbox-btn--sm"
-            @click="useExample(word)"
+            @click="pickKeyword(word)"
           >
             {{ word }}
           </button>
@@ -451,16 +572,16 @@ onBeforeUnmount(() => {
           </PosterCard>
         </div>
 
-        <div class="hg-search-footer">
+        <div class="vbox-search-footer">
           <div
             v-if="moreError"
-            class="vbox-notice vbox-notice--danger hg-search-more-error"
+            class="vbox-notice vbox-notice--danger vbox-search-more-error"
             role="alert"
           >
             <span class="vbox-notice__icon" aria-hidden="true">
               <AppIcon name="alert" :size="16" />
             </span>
-            <span class="hg-search-more-error-text">{{ moreError }}</span>
+            <span class="vbox-search-more-error-text">{{ moreError }}</span>
             <button type="button" class="vbox-btn vbox-btn--sm" @click="loadMore(true)">
               重试加载
             </button>
@@ -468,14 +589,13 @@ onBeforeUnmount(() => {
           <button
             v-else-if="hasMore"
             type="button"
-            class="vbox-btn hg-search-more-btn"
+            class="vbox-btn vbox-search-more-btn"
             :disabled="loadingMore"
             @click="loadMore()"
           >
             <AppIcon v-if="loadingMore" name="loader" :size="14" class="hg-spin" />
             <span>{{ loadingMore ? '加载中…' : '加载更多' }}</span>
           </button>
-          <p v-else class="vbox-hint">已展示全部结果</p>
         </div>
         <div ref="sentinel" class="feed-sentinel" aria-hidden="true"></div>
       </template>
