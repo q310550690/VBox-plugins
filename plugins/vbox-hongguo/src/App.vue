@@ -124,13 +124,17 @@ onBeforeUnmount(() => {
       />
 
       <div v-if="!isHome" class="hg-subpage">
-        <header class="hg-subpage-bar">
-          <button type="button" class="hg-subpage-back" aria-label="返回" @click="goBack">
+        <header class="hg-subpage-bar vbox-page-header">
+          <button
+            type="button"
+            class="hg-subpage-back vbox-icon-btn"
+            aria-label="返回"
+            title="返回"
+            @click="goBack"
+          >
             <AppIcon name="arrowLeft" :size="18" />
-            <span>返回</span>
           </button>
-          <strong>{{ subpageTitle }}</strong>
-          <span class="hg-subpage-spacer"></span>
+          <h1 class="vbox-page-header__title">{{ subpageTitle }}</h1>
         </header>
         <ElScrollbar class="hg-subpage-body">
           <div class="hg-subpage-body-inner">
