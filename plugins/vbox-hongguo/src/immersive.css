@@ -366,7 +366,7 @@ body {
 .hg-action-rail {
   position: absolute;
   right: 14px;
-  bottom: 78px;
+  bottom: 64px;
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -446,7 +446,7 @@ body {
   position: absolute;
   left: 18px;
   right: 82px;
-  bottom: 78px;
+  bottom: 64px;
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -1433,7 +1433,7 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 
   .hg-action-rail {
     right: 10px;
-    bottom: 104px;
+    bottom: 90px;
     gap: 8px;
   }
 
@@ -1445,7 +1445,7 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   .hg-meta-area {
     left: 12px;
     right: 58px;
-    bottom: 104px;
+    bottom: 90px;
     gap: 5px;
   }
 
