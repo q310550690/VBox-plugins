@@ -5,6 +5,7 @@
 import type { VideoDetail } from '../api/types'
 import type { HttpFn } from '../protocol/types'
 import { loadRemoteHistory, uploadProgress } from './history-sync'
+import { recordHostHistory } from './library'
 import { getVbox } from '../vbox-client'
 
 export const WATCH_STORAGE_KEY = 'hongguo.watch.v1'
@@ -31,6 +32,7 @@ export interface ResumePoint {
 
 let cache: Record<string, WatchRecord> | null = null
 let cachePromise: Promise<Record<string, WatchRecord>> | null = null
+let hostHistoryMigrated = false
 let remoteCache: { at: number; entries: Awaited<ReturnType<typeof loadRemoteHistory>> } | null = null
 let remotePromise: Promise<Awaited<ReturnType<typeof loadRemoteHistory>> | null> | null = null
 
@@ -86,6 +88,21 @@ async function readMap(): Promise<Record<string, WatchRecord>> {
       .then((map) => {
         cache = map
         cachePromise = null
+        if (!hostHistoryMigrated) {
+          hostHistoryMigrated = true
+          for (const record of Object.values(map)) {
+            void recordHostHistory({
+              id: record.seriesId,
+              name: record.seriesTitle || record.seriesId,
+              cover: record.cover,
+              epIndex: record.episodeIndex,
+              epTitle: `第 ${record.episodeIndex + 1} 集`,
+              positionSec: Math.max(0, Math.round(record.positionMs / 1000)),
+              durationSec: Math.max(0, Math.round(record.durationMs / 1000)),
+              updatedAt: record.updatedAt,
+            })
+          }
+        }
         return map
       })
       .catch(() => {
@@ -100,6 +117,7 @@ async function readMap(): Promise<Record<string, WatchRecord>> {
 export function resetWatchCaches(): void {
   cache = null
   cachePromise = null
+  hostHistoryMigrated = false
   remoteCache = null
   remotePromise = null
 }
@@ -131,6 +149,16 @@ export async function saveWatchRecord(record: WatchRecord): Promise<void> {
       .slice(0, keys.length - MAX_RECORDS)
       .forEach((key) => delete map[key])
   }
+  void recordHostHistory({
+    id: normalized.seriesId,
+    name: normalized.seriesTitle || normalized.seriesId,
+    cover: normalized.cover,
+    epIndex: normalized.episodeIndex,
+    epTitle: `第 ${normalized.episodeIndex + 1} 集`,
+    positionSec: Math.max(0, Math.round(normalized.positionMs / 1000)),
+    durationSec: Math.max(0, Math.round(normalized.durationMs / 1000)),
+    updatedAt: normalized.updatedAt,
+  })
   const host = getVbox()
   if (!host || typeof host.storage?.set !== 'function') return
   try {
