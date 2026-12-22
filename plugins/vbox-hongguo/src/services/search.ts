@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Search orchestration: signed App API search with unsigned web fallback,
 // preserving the upstream passback/search_id cursor for pagination.
-import { APP_HOST_A, PATHS, searchRequest } from '../api/endpoints'
+import { APP_HOST_A, PATHS, SEARCH_PAGE_SIZE, searchRequest } from '../api/endpoints'
 import { parseSearchPage } from '../api/normalize'
 import type { SearchCursor, SearchPage } from '../api/types'
 import { RECOMMEND_UNSIGNED_UA, signAppRequest } from '../protocol/recommend-sign'
@@ -52,7 +52,7 @@ function queryParams(keyword: string, state: SearchState): Record<string, string
     tab_name: 'feed',
     search_source: '1',
     offset: String(offset),
-    count: '10',
+    count: String(SEARCH_PAGE_SIZE),
     use_correct: 'true',
     passback: state.passback || '',
     search_id: state.searchId || '',

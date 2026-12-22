@@ -183,6 +183,8 @@ export function feedCellRequest(
 
 /* ---------------- search ---------------- */
 
+export const SEARCH_PAGE_SIZE = 30
+
 export function searchRequest(query: string, cursor: Partial<SearchCursor> = {}): ApiRequestSpec {
   const keyword = query.trim()
   if (!keyword) throw new Error('搜索关键词不能为空')
@@ -193,7 +195,7 @@ export function searchRequest(query: string, cursor: Partial<SearchCursor> = {})
       tab_name: 'feed',
       search_source: '1',
       offset: String(Math.max(0, Math.floor(Number(cursor.offset) || 0))),
-      count: '10',
+      count: String(SEARCH_PAGE_SIZE),
       use_correct: 'true',
       passback: cursor.passback || '',
       search_id: cursor.searchId || '',

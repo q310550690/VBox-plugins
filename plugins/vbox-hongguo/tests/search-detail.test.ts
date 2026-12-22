@@ -171,7 +171,7 @@ async function main(): Promise<void> {
     assert.equal(q1.tab_name, 'feed')
     assert.equal(q1.search_source, '1')
     assert.equal(q1.offset, '0')
-    assert.equal(q1.count, '10')
+    assert.equal(q1.count, '30')
     assert.equal(q1.use_correct, 'true')
     assert.equal(q1.search_id, undefined)
 
