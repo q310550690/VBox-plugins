@@ -1319,9 +1319,21 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   min-height: 40px;
 }
 
+.hg-subpage-bar-left {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.hg-subpage-bar.hg-subpage-bar--mine .hg-subpage-actions {
+  margin-left: auto;
+}
+
 .hg-subpage-tabs {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   align-items: center;
   min-width: 0;
 }
@@ -1329,6 +1341,13 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 .hg-subpage-tabs > .vbox-segmented {
   min-width: 0;
   max-width: 100%;
+}
+
+.hg-subpage-bar-left .hg-mine-tabs.vbox-segmented {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .hg-subpage-actions {
@@ -1388,35 +1407,41 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 
 /* Mine page */
 
-.hg-mine-account {
+.hg-mine-gate {
   display: flex;
-  flex: none;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--space-3);
-}
-
-.hg-mine-account-head {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
+  justify-content: center;
   gap: var(--space-3);
+  min-height: 0;
+  overflow: hidden;
 }
 
-.hg-mine-account > .vbox-empty--plain {
-  padding: var(--space-5) var(--space-3);
+.hg-mine-gate .vbox-empty--plain {
+  width: 100%;
+  max-width: 560px;
+  padding: var(--space-6) var(--space-4);
 }
 
-.hg-mine-intro-copy {
+.hg-mine-gate-loading {
   display: flex;
-  flex: 1 1 320px;
   flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 200px;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
 }
 
-.hg-mine-intro-copy .vbox-body-text {
-  max-width: 68ch;
+.hg-mine-gate-loading .app-icon {
+  color: var(--accent);
+}
+
+.hg-mine-gate-notice {
+  width: 100%;
+  max-width: 560px;
 }
 
 .hg-mine-head-menu {
@@ -1499,35 +1524,40 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  width: min(520px, calc(100vw - 32px));
+  width: min(340px, calc(100vw - 32px));
   box-shadow: var(--shadow-2);
   text-align: left;
 }
 
-.hg-account-popover-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
 .hg-account-popover-identity {
   display: flex;
-  flex: 1 1 220px;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
 }
 
+.hg-profile-stats.hg-account-popover-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  width: 100%;
+  margin-left: 0;
+}
+
+.hg-account-popover-stats .hg-profile-stat {
+  justify-content: center;
+}
+
 .hg-account-popover-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
   padding-top: var(--space-2);
   border-top: 1px solid var(--edge, var(--border-light));
+}
+
+.hg-account-popover-actions .vbox-btn {
+  flex: 1 1 100%;
+  width: 100%;
 }
 
 .hg-pop-enter-active,
@@ -1578,69 +1608,6 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 .hg-profile-stat__label {
   color: var(--text-muted);
   font-size: var(--fs-meta);
-}
-
-.hg-mine-skeleton {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-}
-
-.hg-login-body {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-}
-
-.hg-login-mark {
-  width: 52px;
-  height: 52px;
-  border-radius: var(--radius-xl);
-}
-
-.hg-login-copy {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.hg-login-head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.hg-login-feature-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin: var(--space-1) 0 0;
-  padding: 0;
-  color: var(--text-regular);
-  font-size: var(--fs-meta);
-  line-height: 1.5;
-  list-style: none;
-}
-
-.hg-login-feature-list li {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-
-.hg-login-feature-list .app-icon {
-  flex: none;
-  margin-top: 1px;
-  color: var(--success);
-}
-
-.hg-login-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
 }
 
 .hg-profile-name {
@@ -1758,24 +1725,12 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
     padding: var(--space-3);
   }
 
-  .hg-login-body {
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
-  .hg-login-actions .vbox-btn {
-    flex: 1 1 auto;
-    min-height: 44px;
-  }
-
   .hg-account-popover {
-    width: min(360px, calc(100vw - 24px));
+    width: min(340px, calc(100vw - 24px));
   }
 
-  .hg-profile-stats {
-    width: 100%;
-    margin-left: 0;
-    gap: var(--space-3);
+  .hg-mine-gate .vbox-empty--plain {
+    padding: var(--space-5) var(--space-3);
   }
 
 }
