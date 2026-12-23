@@ -149,7 +149,7 @@ function openItem(item: RankItem): void {
 
 function openActor(actor: ActorRankItem): void {
   if (typeof location !== 'undefined') {
-    location.hash = `#/search?q=${encodeURIComponent(actor.name)}`
+    location.hash = `#/actor?userId=${encodeURIComponent(actor.id)}`
   }
 }
 
@@ -435,7 +435,7 @@ onBeforeUnmount(() => {
                   :key="actor.id"
                   type="button"
                   class="hg-actor-card"
-                  :aria-label="`搜索演员 ${actor.name}`"
+                  :aria-label="`查看演员 ${actor.name} 主页`"
                   :title="actor.description || actor.name"
                   @click="openActor(actor)"
                 >

@@ -11,6 +11,7 @@ import { isAuthExpiredError } from '../services/account'
 import { friendlyServiceError } from '../services/app-response'
 import { likeComment, loadComments, publishComment } from '../services/comments'
 import { sendDanmaku } from '../services/danmaku'
+import { loadFollowedUserIds, setUserFollowed } from '../services/follow'
 import type { HttpFn } from '../protocol/types'
 
 const props = defineProps<{
@@ -46,6 +47,8 @@ const busyLikeId = ref('')
 const danmakuText = ref('')
 const danmakuBusy = ref(false)
 const danmakuError = ref('')
+const followedIds = ref<Set<string>>(new Set())
+const followBusyId = ref('')
 const commentScrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
 
 let disposed = false
@@ -278,6 +281,47 @@ async function submitDanmaku(): Promise<void> {
   }
 }
 
+async function toggleFriendFollow(comment: CommentItem): Promise<void> {
+  const client = props.http
+  const userId = comment.authorId || ''
+  if (!client || !userId || followBusyId.value) return
+  if (!props.loggedIn) {
+    emit('need-login')
+    return
+  }
+  const next = !followedIds.value.has(userId)
+  followBusyId.value = userId
+  try {
+    await setUserFollowed(client, userId, next, Date.now())
+    if (disposed) return
+    const ids = new Set(followedIds.value)
+    if (next) ids.add(userId)
+    else ids.delete(userId)
+    followedIds.value = ids
+    toast(next ? '已关注创作者' : '已取消关注', 'success')
+  } catch (failure) {
+    if (!disposed) {
+      toast(
+        `关注操作失败：${
+          isAuthExpiredError(failure) ? '登录状态已失效，请重新登录' : friendlyServiceError(failure, '请稍后重试')
+        }`,
+        'error',
+      )
+    }
+  } finally {
+    if (!disposed) followBusyId.value = ''
+  }
+}
+
+async function loadFollowCache(): Promise<void> {
+  try {
+    const ids = await loadFollowedUserIds()
+    if (!disposed) followedIds.value = ids
+  } catch {
+    // Local follow cache failure only affects button labels.
+  }
+}
+
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') emit('close')
 }
@@ -289,6 +333,7 @@ watch(
     void nextTick(() => {
       tab.value = 'comments'
       danmakuError.value = ''
+      void loadFollowCache()
       if (loggedIn && episodeId) void loadPage(true)
       else resetComments()
     })
@@ -383,6 +428,16 @@ onBeforeUnmount(() => {
                     <div class="hg-comment-meta">
                       <strong>{{ comment.author }}</strong>
                       <span>{{ comment.createdAt ? formatTime(comment.createdAt) : '刚刚' }}</span>
+                      <button
+                        v-if="comment.authorId"
+                        type="button"
+                        class="hg-comment-follow"
+                        :class="{ 'is-active': followedIds.has(comment.authorId) }"
+                        :disabled="followBusyId === comment.authorId"
+                        @click="toggleFriendFollow(comment)"
+                      >
+                        {{ followedIds.has(comment.authorId) ? '已关注' : '+ 关注' }}
+                      </button>
                     </div>
                     <p class="hg-comment-text">{{ comment.text }}</p>
                     <button
@@ -463,3 +518,29 @@ onBeforeUnmount(() => {
     </aside>
   </Transition>
 </template>
+
+<style scoped>
+.hg-comment-follow {
+  flex: none;
+  margin-right: auto;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.76);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.hg-comment-follow.is-active {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.46);
+}
+
+.hg-comment-follow:disabled {
+  opacity: 0.6;
+}
+</style>

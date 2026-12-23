@@ -20,7 +20,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - 协议加密原语只用宿主注入的同步 `window.vbox.crypto`（经 `src/protocol/crypto.ts` 门面）：`Buffer`、哈希、AES-CBC、gzip、随机数、base64/hex、`parseExactJSON`。`src/` 中禁止再引入 `buffer` / `@noble/*` / `fflate`；它们仅可作为 `tests/node-host-crypto.ts` 的测试依赖。
 - 使用 `crypto` 能力前先用 `vbox.supports('crypto')` / `vbox.crypto` 判空；缺失时禁用解析并提示升级 VBox，不得静默退回 bundler 内加密库。
 - 不读取、写入或伪造 Cookie / 令牌 / 密码（仅由宿主 `vbox.auth` 管理隔离 Cookie 容器并按清单受控桥接），不绕过登录、验证码、风控、DRM 或付费墙；匿名设备注册仅用于普通匿名解析。
-- 下载只用 `vbox.download`；存储只用 `vbox.storage`。`hongguo.state.v1` 只保存视频 ID、模式、清晰度摘要等非敏感元数据；`hongguo.identity.v1` 只保存匿名设备注册返回的 `deviceID` / `installID` / `cdid` / `egdi`；`hongguo.watch.v1` 只保存观看节点（短剧 ID、标题、封面、分集 ID/下标、位置与时长、分集进度）；`hongguo.handoff.v1` 只保存主窗口 → 独立窗口的状态接力快照；`hongguo.feed.v1` / `hongguo.prefs.v1` 只保存队列缓存与界面偏好；`hongguo.reservations.v1` / `hongguo.following.v1` 只保存本机预约与本机追更的短剧 ID、标题、封面、集数与发布时间提示。任何存储都**不保存**播放地址、解密密钥、Cookie、登录令牌或密码。
+- 下载只用 `vbox.download`；存储只用 `vbox.storage`。`hongguo.state.v1` 只保存视频 ID、模式、清晰度摘要等非敏感元数据；`hongguo.identity.v1` 只保存匿名设备注册返回的 `deviceID` / `installID` / `cdid` / `egdi`；`hongguo.watch.v1` 只保存观看节点（短剧 ID、标题、封面、分集 ID/下标、位置与时长、分集进度）；`hongguo.handoff.v1` 只保存主窗口 → 独立窗口的状态接力快照；`hongguo.feed.v1` / `hongguo.prefs.v1` 只保存队列缓存与界面偏好；`hongguo.reservations.v1` / `hongguo.following.v1`（登录账号使用 `hongguo.following.v1.<账号ID>`）/ `hongguo.followed-users.v1` 只保存本机预约、按账号作用域的追更列表与已关注创作者 ID 缓存（短剧 ID、标题、封面、集数与发布时间提示）。任何存储都**不保存**播放地址、解密密钥、Cookie、登录令牌或密码。
 - 宿主 SDK 已提供 `media.image` / `media.prefetch` / `media.stream`、`auth.openLogin/status/logout` 与清单 `auth.cookieBridge`、`files.pick*`、`player.tracks`、`history` / `favorites`（`library` 权限）、`system.clock` 以及播放/下载的 CENC `decryptKey`；需要新能力时先在 VBox 宿主 SDK 补全并测试，不在插件中绕过。
 - 不依赖 VBox 内部 CSS / 组件；UI 组件优先使用随包打包的 Element Plus（`src/main.ts` 引入 `element-plus/dist/index.css`，插件在 `:root` 用 VBox token 映射 `--el-*`），图标用自建内联 SVG（`src/components/AppIcon.vue`）；所有样式只用 VBox 主题 token（`--surface-*`、`--text-*`、`--accent*`、`--fs-*`、`--radius-*` 等），页面根节点保持透明，不使用远程字体 / CDN。
 - 清单权限最小化：`net`、`media`、`player`、`download`、`filters`、`storage`、`auth`、`library`；`net` 逐主机列出，禁止裸 `*` 宽泛通配，CDN 仅用必要的子域通配并写明理由。
@@ -49,7 +49,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
   - 恢复校验版本、字段结构、队列/详情匹配、集下标范围，并拒绝超过 `HANDOFF_MAX_AGE_MS`（180s）的快照；
   - 写入防抖（状态变化约 260ms、切集 120ms、播放进度每秒最多一次），失败静默降级；
   - 恢复后 `startEpisode(episodeIndex, timeSec)` 从保存进度续播并设定 `detailMode`；失败则走普通本地恢复。
-- 历史和进度 key：`hongguo.state.v1`、`hongguo.identity.v1`、`hongguo.watch.v1`、`hongguo.feed.v1`、`hongguo.prefs.v1`、`hongguo.handoff.v1`、`hongguo.reservations.v1`、`hongguo.following.v1`。存储值必须 JSON 可序列化、带版本、裁剪体积；绝不存播放 URL/密钥/Cookie。
+- 历史和进度 key：`hongguo.state.v1`、`hongguo.identity.v1`、`hongguo.watch.v1`、`hongguo.feed.v1`、`hongguo.prefs.v1`、`hongguo.handoff.v1`、`hongguo.reservations.v1`、`hongguo.following.v1`（账号作用域 `hongguo.following.v1.<账号ID>`）、`hongguo.followed-users.v1`。存储值必须 JSON 可序列化、带版本、裁剪体积；绝不存播放 URL/密钥/Cookie。
 - 主窗口多插件常驻（宿主按插件 key 保活最多 8 个 iframe）：切到其它插件只隐藏并暂停播放，不触发卸载；重要状态要在状态变化/暂停/`pagehide` 时保存，不能只依赖 `onBeforeUnmount`。切回后宿主恢复控制条显隐并续播；插件侧保持幂等（重新 `syncPlayerControls` / `syncDanmaku*`）。
 
 ### 播放与 HUD
@@ -69,7 +69,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 ## 本地命令
 
 ```powershell
-npm test                    # 离线单测（协议 23 项 + UI/适配 + API 契约 10 项 + 推荐 6 项 + 搜索/详情 8 项 + 账号 5 项 + 观看历史 4 项 + 评论/弹幕 5 项 + 观看节点/续播 5 项；全部离线，不访问网络）
+npm test                    # 离线单测（协议 / UI 与适配 / API 契约 / 推荐 / 搜索与详情 / 找剧与榜单 / 扩展能力 / 第二批扩展能力 / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播；全部离线，不访问网络）
 npm run build               # vue-tsc 类型检查 + Vite 构建到 dist/
 node tests/audit-dist.mjs   # 构建产物安全审计（禁用 API / 远程资源 / 绝对路径 / source map）
 npm run package             # 生成仅含 plugin.json + dist/ 的 vbox-hongguo-1.0.1.vboxpkg
@@ -79,11 +79,11 @@ npx tsx tests/live-probe.ts # 可选：真实上游接口探活，会访问公�
 ## 目录说明
 
 - `src/protocol/`：协议端口（签名、推荐 / 通用 App 签名 `recommend-sign.ts`、设备注册、模型解析、降级编排）；不直接操作 DOM，网络与加密原语分别经注入的 `HttpFn` 与 `host-crypto.ts` 读取宿主能力。
-- `src/api/`：业务接口契约层（首页推荐 / 续刷、搜索与联想、找剧分类、榜单与演员榜、详情、剧评、相关作品、账号、历史、收藏 / 点赞、评论 / 弹幕、推荐曝光统计与写操作）；只构造请求描述与归一化解析，不直接发请求。
-- `src/services/`：`recommend.ts`（首页推荐编排与匿名身份持久化）、`recommend-report.ts`（推荐曝光尽力上报）、`search.ts` / `detail.ts`（搜索与剧集详情：签名请求、未签名回退、分页游标）、`discover.ts` / `rank.ts` / `actors.ts`（找剧、榜单、演员榜）、`reviews.ts` / `related.ts`（剧评、相关作品）、`reservations.ts` / `following.ts`（本机预约与追更）、`account.ts`（账号资料 / 统计、收藏、点赞与写操作）、`app-request.ts`（App 端点签名请求公共封装）、`history-sync.ts`（云端观看历史与播放进度上报）、`watch-history.ts`（本地观看节点 `hongguo.watch.v1`、本地/云端续播节点解析与进度持久化）、`comments.ts` / `danmaku.ts`（分集评论 / 弹幕窗口与发布）、`app-response.ts`（响应校验与友好错误）。
+- `src/api/`：业务接口契约层（首页推荐 / 续刷、搜索与联想 / 官方热搜 / 搜索提示、找剧分类、日期上新日历、榜单与演员榜 / 演员主页与作品、详情、剧评读写与回复、相关作品、账号云端预约、账号、历史、收藏 / 点赞、评论 / 弹幕、推荐曝光统计与写操作）；只构造请求描述与归一化解析，不直接发请求。
+- `src/services/`：`recommend.ts`（首页推荐编排与匿名身份持久化）、`recommend-report.ts`（推荐曝光尽力上报）、`search.ts` / `search-extras.ts`（搜索与官方热搜/搜索提示）、`detail.ts`（剧集详情）、`discover.ts` / `rank.ts` / `actors.ts` / `person.ts`（找剧、榜单、演员榜与演员主页作品）、`reviews.ts` / `related.ts`（剧评读写/回复与相关作品）、`releases.ts` / `reservations.ts` / `cloud-reservations.ts`（官方日期上新日历、本机预约与账号云端预约同步）、`following.ts`（账号作用域追更与基于本机/云端观看记录的自动已看进度）、`follow.ts`（关注创作者与本地缓存）、`account.ts`（账号资料 / 身份解析、统计、收藏、点赞与写操作）、`app-request.ts`（App 端点签名请求公共封装，支持 gzip 请求体）、`history-sync.ts`（云端观看历史与播放进度上报）、`watch-history.ts`（本地观看节点 `hongguo.watch.v1`、最近多条记录、本地/云端续播节点解析与进度持久化）、`comments.ts` / `danmaku.ts`（分集评论 / 弹幕窗口与发布）、`app-response.ts`（响应校验与友好错误）。
 - `src/vbox-client.ts`：`window.vbox.net.request` → 协议层 `HttpFn` 适配器与错误码映射；`Buffer` 来自 `src/protocol/crypto.ts` 的宿主 SDK 门面。
-- `src/App.vue`：应用壳（hash 路由与 `handoff` 入口参数解析；`#/detail` / `#/play` 重定向到 `#/home?play=`；非首页页面提供返回栏）；`src/pages/HomePage.vue` 为沉浸式垂直视频流首页（推荐页上下滑/滚轮/拖拽/方向键切换推荐短剧；详情模式只切当前剧上一集/下一集；顶部/左下信息与选集、悬停控件、评论/弹幕抽屉、滤镜面板、分类封面墙、HUD 与控制条显隐同步）；`src/components/` 含 `AppIcon` 内联 SVG、`MediaCover` 图片代理、`EpisodeSheet` 选集面板、`CommentDrawer` 评论/弹幕抽屉、`immersive/FeedTopBar` / `FeedMetaPanel` / `ImmersiveActionRail` / `CoverWall`。
+- `src/App.vue`：应用壳（hash 路由与 `handoff` 入口参数解析；`#/detail` / `#/play` 重定向到 `#/home?play=`；非首页页面提供返回栏，含 `#/actor?userId=` 演员主页）；`src/pages/HomePage.vue` 为沉浸式垂直视频流首页（推荐 / 真人剧 / 漫剧 / AI剧 四频道；详情模式只切当前剧上一集/下一集；顶部/左下信息与选集、悬停控件、多记录继续观看栏、评论/弹幕抽屉、滤镜面板、分类封面墙、HUD 与控制条显隐同步）；`src/pages/ActorPage.vue` 演员主页与参演作品；`src/pages/CalendarPage.vue` 日期上新日历/云预约/追更；`src/pages/SearchPage.vue` 官方热搜/提示/筛选；`src/components/` 含 `AppIcon` 内联 SVG、`MediaCover` 图片代理、`EpisodeSheet` 选集面板、`CommentDrawer` 评论/弹幕抽屉、`DetailExtrasSheet` 相关作品分组与剧评互动、`ContinueWatchingRail` 多条续播栏、`immersive/FeedTopBar` / `FeedMetaPanel` / `ImmersiveActionRail` / `CoverWall`。
 - `src/styles.css` / `src/immersive.css` / `src/history.ts` / `src/format.ts`：VBox 主题 token 样式（含 Element Plus 变量映射）、沉浸式播放器与抽屉样式、本机历史与展示辅助。
 - `src/vbox-api.d.ts`：VBox SDK 类型声明副本（必须与宿主 `src/docs/plugins/vbox-api.d.ts` 保持一致，不可在此文件臆造 API）。
-- `tests/`：离线协议 / UI 与适配 / API 契约 / 推荐 / 搜索与详情 / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播服务测试、`node-host-crypto.ts`（Node 侧 `vbox.crypto` 测试实现）、fixture（含 `fixtures/api/`）、可选真实探活、dist 审计脚本；不会进入 `.vboxpkg`。
+- `tests/`：离线协议 / UI 与适配 / API 契约 / 推荐 / 搜索与详情 / 扩展能力 / 第二批扩展能力 / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播服务测试、`node-host-crypto.ts`（Node 侧 `vbox.crypto` 测试实现）、fixture（含 `fixtures/api/`）、可选真实探活、dist 审计脚本；不会进入 `.vboxpkg`。
 - `plugin.json`：VBox 插件清单；`.vboxpkg` 根目录同时包含它和 `dist/`。

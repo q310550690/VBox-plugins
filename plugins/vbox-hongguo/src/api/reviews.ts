@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Pure parser for series-level ratings/reviews (`/reading/ugc/novel_comment/book/v1/`).
-import type { SeriesReviewItem, SeriesReviewPage } from './types'
-import { asArray, asObject } from './normalize'
+import type { SeriesReviewItem, SeriesReviewPage, SeriesReviewReply } from './types'
+import { asArray, asObject, safeImageUrl } from './normalize'
 import { cleanText } from './endpoints'
 
 const SERIES_ID = /^[1-9][0-9]{5,29}$/
@@ -17,6 +17,10 @@ function text(value: unknown): string {
 function number(value: unknown, fallback = 0): number {
   const n = Number(text(value))
   return Number.isFinite(n) ? n : fallback
+}
+
+function integer(value: unknown, fallback = 0): number {
+  return Math.floor(number(value, fallback))
 }
 
 function truthy(value: unknown, fallback = false): boolean {
@@ -105,15 +109,33 @@ export function parseSeriesReviews(
     if (!body) continue
     seen.add(id)
     const user = asObject(row.user_info)
-    const author = cleanText(text(user?.user_name), 60)
+    const base = asObject(user?.base_info)
+    const author = cleanText(text(base?.user_name ?? user?.user_name), 60)
     const rawCreated = number(row.create_timestamp, 0)
     const created = Math.floor(rawCreated > 10_000_000_000 ? rawCreated / 1000 : rawCreated)
+    const replyCount = Math.max(
+      0,
+      integer(row.reply_count, 0),
+      integer(row.reply_outshow_count, 0),
+      integer(asObject(row.common_stat)?.reply_count, 0),
+    )
+    const likes = Math.max(
+      0,
+      Math.floor(number(row.digg_count, 0)),
+      Math.floor(number(asObject(row.common_stat)?.digg_count, 0)),
+    )
+    const userAction = asObject(row.user_action)
+    const liked = truthy(row.user_digg, false) || truthy(userAction?.digg, false) || truthy(userAction?.user_digg, false)
     items.push({
       id,
       author: author || '红果用户',
+      authorId: cleanText(text(base?.user_id ?? user?.user_id), 32) || undefined,
+      avatarUrl: safeImageUrl(base?.user_avatar ?? user?.user_avatar ?? user?.avatar_url) || undefined,
       text: body,
       createdAt: Math.max(0, created),
-      likes: Math.max(0, Math.floor(number(row.digg_count, 0))),
+      likes,
+      replyCount,
+      liked,
       score: scoreOf(row.score),
     })
   }
@@ -146,6 +168,63 @@ export function formatReviewAuthor(author: string): string {
   const name = author.trim()
   const match = /^用户(\d+)$/.exec(name)
   return match ? `红果用户 ${match[1].slice(-4)}` : name || '红果用户'
+}
+
+export function parseSeriesReviewReplies(rootJson: unknown): {
+  items: SeriesReviewReply[]
+  nextCursor: string
+  hasMore: boolean
+} {
+  const root = asObject(rootJson)
+  if (!root) throw new Error('剧评回复格式异常')
+  const code = root.code
+  if (code !== undefined && code !== null && String(code) !== '0') {
+    throw new Error(`剧评回复暂不可用（错误码 ${String(code)}）`)
+  }
+  const data = asObject(root.data)
+  if (!data) throw new Error('剧评回复数据缺失')
+  const nestedComment = asObject(data.comment)
+  const candidates: unknown[][] = [
+    Array.isArray(data.reply_list) ? data.reply_list : [],
+    Array.isArray(data.data_list) ? data.data_list : [],
+    Array.isArray(data.reply) ? data.reply : [],
+    Array.isArray(nestedComment?.reply_list) ? (nestedComment!.reply_list as unknown[]) : [],
+  ]
+  const rawRows: unknown[] = candidates.find((rows) => rows.length > 0) ?? []
+  const items: SeriesReviewReply[] = []
+  const seen = new Set<string>()
+  for (const raw of rawRows) {
+    const wrapper = asObject(raw)
+    const row = asObject(wrapper?.reply) ?? wrapper
+    if (!row) continue
+    const common = asObject(row.common) ?? asObject(row.Common)
+    if (!common) continue
+    const id = cleanText(text(row.reply_id ?? row.comment_id ?? row.id), 120)
+    const body = cleanText(readReviewText(common.content ?? row.text ?? row.content), MAX_TEXT)
+    if (!id || !body || seen.has(id)) continue
+    seen.add(id)
+    const user = asObject(common.user_info) ?? {}
+    const base = asObject(user.base_info) ?? user
+    const target = asObject(row.reply_to_user_info) ?? {}
+    const targetBase = asObject(target.base_info) ?? target
+    const rawCreated = number(common.create_timestamp ?? row.create_timestamp, 0)
+    const created = Math.floor(rawCreated > 10_000_000_000 ? rawCreated / 1000 : rawCreated)
+    const stat = asObject(row.stat) ?? {}
+    const likes = Math.max(0, integer(stat.digg_count ?? row.digg_count, 0))
+    items.push({
+      id,
+      author: cleanText(text(base.user_name ?? user.user_name), 60) || '红果用户',
+      authorId: cleanText(text(base.user_id ?? user.user_id), 32) || undefined,
+      text: body,
+      createdAt: Math.max(0, created),
+      likes,
+      replyTo: cleanText(text(targetBase.user_name ?? target.user_name), 60) || undefined,
+    })
+  }
+  const info =
+    asObject(data.comment_list_info) ?? asObject(nestedComment?.comment_list_info) ?? asObject(data.common_list_info) ?? {}
+  const nextCursor = text(info.cursor ?? data.cursor) || ''
+  return { items, nextCursor, hasMore: truthy(info.has_more, false) && items.length > 0 }
 }
 
 export function formatReviewTime(seconds: number, nowSeconds = Math.floor(Date.now() / 1000)): string {

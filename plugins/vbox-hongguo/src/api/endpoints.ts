@@ -48,6 +48,19 @@ export const PATHS = {
   seriesReview: '/reading/ugc/novel_comment/book/v1/',
   relatedWorks: '/reading/bookapi/plan/v:version/',
   recommendStat: '/reading/distribution/recommend_stat/report/v1/',
+  hotSearch: '/reading/bookapi/plan/v1/',
+  searchCueV1: '/reading/bookapi/search/cue/v1/',
+  subscribeListV1: '/reading/user/subscribe/list/v1/',
+  subscribeListV0: '/reading/user/subscribe/list/v0/',
+  subscribeDeleteV0: '/reading/user/subscribe/delete/v0/',
+  subscribeUncoverV1: '/reading/bookapi/search/uncover_subscribe/v1/',
+  userProfile: '/reading/user/profile/get/v1/',
+  userFollow: '/reading/ugc/general/follow/v1/',
+  userRelation: '/reading/ugc/follow/get_user_relation/v1/',
+  seriesReviewAdd: '/reading/ugc/novel_comment/add/v1/',
+  seriesReviewDigg: '/reading/ugc/novel_comment/digg/v1/',
+  seriesReviewDelete: '/reading/ugc/novel_comment/del/v1/',
+  seriesReviewReplyAdd: '/novel/commentapi/reply/add/v1/',
   commentList: (episodeId: string) => `/novel/commentapi/comment/list/${episodeId}/v1/`,
   commentAdd: '/novel/commentapi/comment/add/v1/',
   replyAdd: '/novel/commentapi/reply/add/v1/',
@@ -195,6 +208,7 @@ export function searchRequest(
   query: string,
   cursor: Partial<SearchCursor> = {},
   tabType = '',
+  selectedItems = '',
 ): ApiRequestSpec {
   const keyword = query.trim()
   if (!keyword) throw new Error('搜索关键词不能为空')
@@ -209,6 +223,7 @@ export function searchRequest(
     search_id: cursor.searchId || '',
   }
   if (tabType) params.tab_type = tabType
+  if (selectedItems.trim()) params.selected_items = selectedItems.trim()
   return {
     method: 'GET',
     url: joinUrl(READING_HOST, PATHS.searchTab, params),
@@ -827,5 +842,335 @@ export function danmakuRequest(
       'Server-Channel': '1000',
     },
     body: jsonBody(danmakuBody(seriesId, id, durationMs, startMs, cursor)),
+  }
+}
+
+/* ---------------- discovery / search / calendar / people ---------------- */
+
+export function hotSearchRequest(): ApiRequestSpec {
+  return {
+    method: 'GET',
+    url: joinUrl(APP_HOST_A, PATHS.hotSearch, {
+      user_is_login: '0',
+      bookstore_tab: '16',
+      bookstore_tab_type: '16',
+      scene: '10',
+      limit: '0',
+      tab_name: 'feed',
+      from: 'search_input_page',
+      query_history_removed: 'false',
+      offset: '0',
+      search_middle_page_version: '4',
+      search_source: '1',
+      new_search_middle_page: 'true',
+      hot_word_exchange: 'false',
+    }),
+  }
+}
+
+export function searchCuesRequest(limit = 20): ApiRequestSpec {
+  const safeLimit = Math.max(1, Math.min(50, Math.floor(Number(limit) || 20)))
+  return {
+    method: 'GET',
+    url: joinUrl(APP_HOST_A, PATHS.searchCueV1, {
+      cue_type: '1',
+      limit: String(safeLimit),
+      search_source: '1',
+      tab_name: 'feed',
+      user_is_login: '0',
+    }),
+  }
+}
+
+export function newReleasesRequest(
+  date = '',
+  cursor?: { offset: number; sessionId?: string },
+): ApiRequestSpec {
+  const day = String(date || '').trim()
+  if (day && !/^[0-9]{8}$/.test(day)) throw new Error('上新日历日期无效')
+  const offset = Math.max(0, Math.floor(Number(cursor?.offset) || 0))
+  const params: Record<string, string | number> = {
+    order_experiment: 'descend',
+    offset,
+    active_panel: '5',
+    session_id: cursor?.sessionId || '',
+    version: '0',
+    gender_type: '2',
+    tab_type: '5',
+    filter_type: 'gender',
+    subscribe_list_opt: '0',
+    tab_style: '2',
+    need_calendar_schema: 'true',
+    user_is_login: '0',
+  }
+  if (day) params.target_date = day
+  return { method: 'GET', url: joinUrl(APP_HOST_A, PATHS.subscribeListV1, params) }
+}
+
+export function personProfileRequest(userId: string): ApiRequestSpec {
+  const id = requireNumericId(userId, '用户编号', 5, 30)
+  return {
+    method: 'GET',
+    url: joinUrl(APP_HOST_A, PATHS.userProfile, { user_id: id, user_is_login: '0' }),
+  }
+}
+
+export function personWorksTabsRequest(userId: string): ApiRequestSpec {
+  const id = requireNumericId(userId, '用户编号', 5, 30)
+  return {
+    method: 'POST',
+    url: `${APP_HOST_A}/novel/commentapi/user/profile/${id}/v1`,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: jsonBody({
+      aid: 8662,
+      comment_source: 1506,
+      extra_param: { enter_source: '12' },
+      locate_album_id: '',
+      sort: 'time_desc',
+      target_user_id: id,
+    }),
+  }
+}
+
+export function personWorksPageRequest(
+  userId: string,
+  tab: number,
+  sub: number,
+  cursor = '',
+): ApiRequestSpec {
+  const id = requireNumericId(userId, '用户编号', 5, 30)
+  const safeTab = Math.max(0, Math.floor(Number(tab) || 0))
+  const safeSub = Math.max(0, Math.floor(Number(sub) || 0))
+  if (!safeTab) throw new Error('作品分类无效')
+  return {
+    method: 'POST',
+    url: `${APP_HOST_A}/novel/commentapi/user/profile/${id}/v1`,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: jsonBody({
+      comment_source: 1506,
+      count: 18,
+      cursor: String(cursor || '').slice(0, 4096),
+      extra_param: { is_video_tab_comment: '1' },
+      locate_post_id: '',
+      profile_user_type: 0,
+      sort: 'time_desc',
+      sub_tab_type: safeSub,
+      tab_type: safeTab,
+      target_user_id: id,
+    }),
+  }
+}
+
+export function followCreatorRequest(
+  userId: string,
+  follow: boolean,
+  relativeType = 3,
+): ApiRequestSpec {
+  const id = requireNumericId(userId, '用户编号', 5, 30)
+  const relation = Math.max(1, Math.min(9, Math.floor(Number(relativeType) || 3)))
+  return {
+    method: 'POST',
+    url: `${APP_HOST_A}${PATHS.userFollow}`,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: jsonBody({
+      user_id: id,
+      action_type: follow ? 1 : 0,
+      relative_type: relation,
+      follow_source: 'user_profile',
+    }),
+  }
+}
+
+export function userRelationsRequest(
+  userId: string,
+  relationType: 1 | 2 = 1,
+  offset = 0,
+  count = 50,
+): ApiRequestSpec {
+  const id = requireNumericId(userId, '用户编号', 5, 30)
+  const safeOffset = Math.max(0, Math.min(100_000, Math.floor(Number(offset) || 0)))
+  const safeCount = Math.max(1, Math.min(50, Math.floor(Number(count) || 50)))
+  return {
+    method: 'GET',
+    url: joinUrl(APP_HOST_A, PATHS.userRelation, {
+      relative_user_id: id,
+      user_relation_type: String(relationType === 2 ? 2 : 1),
+      offset: String(safeOffset),
+      count: String(safeCount),
+    }),
+  }
+}
+
+/* ---------------- series reviews write ---------------- */
+
+export function seriesReviewAddRequest(
+  seriesId: string,
+  text: string,
+  score?: number,
+): ApiRequestSpec {
+  const id = requireNumericId(seriesId, '剧集编号', 6, 30)
+  const body = String(text ?? '').trim()
+  if (!body || Array.from(body).length > 2000) throw new Error('剧评内容需为 1–2000 字')
+  const payload: Record<string, unknown> = {
+    book_id: id,
+    group_id: id,
+    text: body,
+    from_book_comment: true,
+  }
+  if (score !== undefined && score !== null) {
+    const n = Math.floor(Number(score))
+    if (Number.isFinite(n)) payload.score = Math.max(1, Math.min(10, n))
+  }
+  return {
+    method: 'POST',
+    url: `${APP_HOST_A}${PATHS.seriesReviewAdd}`,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: jsonBody(payload),
+  }
+}
+
+export function seriesReviewDiggRequest(
+  seriesId: string,
+  commentId: string,
+  liked: boolean,
+): ApiRequestSpec {
+  const bookId = requireNumericId(seriesId, '剧集编号', 6, 30)
+  const comment = requireNumericId(commentId, '剧评编号', 5, 30)
+  return {
+    method: 'POST',
+    url: `${APP_HOST_A}${PATHS.seriesReviewDigg}`,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: jsonBody({
+      book_id: bookId,
+      comment_id: comment,
+      digg_type: liked ? 1 : 3,
+      target_type: 1,
+    }),
+  }
+}
+
+export function seriesReviewDeleteRequest(commentId: string): ApiRequestSpec {
+  const comment = requireNumericId(commentId, '剧评编号', 5, 30)
+  return {
+    method: 'POST',
+    url: `${APP_HOST_A}${PATHS.seriesReviewDelete}`,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: jsonBody({ comment_id: comment }),
+  }
+}
+
+export function seriesReviewRepliesRequest(
+  seriesId: string,
+  commentId: string,
+  cursor = '',
+): ApiRequestSpec {
+  const bookId = requireNumericId(seriesId, '剧集编号', 5, 30)
+  const comment = requireNumericId(commentId, '剧评编号', 5, 30)
+  return {
+    method: 'POST',
+    url: `${APP_HOST_A}/novel/commentapi/reply/list/${comment}/v1/`,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Comment-Source': '4',
+      'Server-Channel': '18',
+      'Sdk-Version': '2',
+    },
+    body: jsonBody({
+      aid: 8662,
+      business_param: { book_id: bookId, need_count: false },
+      comment_id: comment,
+      comment_source: 504,
+      comment_type: 4,
+      group_id: bookId,
+      group_type: 30,
+      count: 10,
+      cursor: String(cursor || '').slice(0, 4096),
+    }),
+  }
+}
+
+export function seriesReviewReplyAddRequest(
+  seriesId: string,
+  commentId: string,
+  text: string,
+): ApiRequestSpec {
+  const bookId = requireNumericId(seriesId, '剧集编号', 5, 30)
+  const comment = requireNumericId(commentId, '剧评编号', 5, 30)
+  const body = String(text ?? '').trim()
+  if (!body || Array.from(body).length > 2000) throw new Error('回复内容需为 1–2000 字')
+  return {
+    method: 'POST',
+    url: `${APP_HOST_A}${PATHS.seriesReviewReplyAdd}`,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: jsonBody({
+      aid: 8662,
+      group_id: bookId,
+      group_type: 30,
+      data_type: 4,
+      commit_source: 9,
+      text: body,
+      reply_to_comment_id: comment,
+      business_param: {
+        book_id: bookId,
+        ignore_urge_rule: false,
+        text_feature: {},
+        has_aigc_content: false,
+        offset: 0,
+        log_extra: {},
+      },
+    }),
+  }
+}
+
+/* ---------------- cloud reservations ---------------- */
+
+export function cloudReservationsRequest(
+  online: boolean,
+  offset = 0,
+  limit = 20,
+  sessionId = '',
+): ApiRequestSpec {
+  const safeOffset = Math.max(0, Math.min(10_000, Math.floor(Number(offset) || 0)))
+  const safeLimit = Math.max(1, Math.min(20, Math.floor(Number(limit) || 20)))
+  const params: Record<string, string | number> = {
+    offset: safeOffset,
+    limit: safeLimit,
+    is_online: String(Boolean(online)),
+    tab_type: '13',
+    subscribe_order_type: '0',
+    swipe_type: '0',
+    need_calendar_schema: 'false',
+    subscribe_offset: safeOffset,
+  }
+  if (sessionId) params.session_id = sessionId
+  return { method: 'GET', url: joinUrl(APP_HOST_A, PATHS.subscribeListV0, params) }
+}
+
+export function cloudReservationAddRequest(seriesId: string): ApiRequestSpec {
+  const id = requireNumericId(seriesId, '剧集编号', 1, 19)
+  return {
+    method: 'POST',
+    url: `${APP_HOST_A}${PATHS.subscribeUncoverV1}`,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    // Numeric/64-bit item_id must stay an unquoted JSON number.
+    body: `{"item_id":${id},"item_type":3,"op_type":1,"subscribe_source":0}`,
+    bodyGzip: true,
+  }
+}
+
+export function cloudReservationCancelRequest(itemId: string, online: boolean): ApiRequestSpec {
+  const id = String(itemId || '').trim()
+  if (!id || id.length > 64) throw new Error('预约编号无效')
+  return {
+    method: 'POST',
+    url: `${APP_HOST_A}${PATHS.subscribeDeleteV0}`,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: jsonBody({
+      item_id: [id],
+      all_select: false,
+      not_del_item_id: [],
+      is_online: Boolean(online),
+      tab_type: 13,
+    }),
   }
 }

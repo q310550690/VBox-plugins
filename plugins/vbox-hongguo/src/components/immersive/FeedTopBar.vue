@@ -17,7 +17,6 @@ withDefaults(
 
 const emit = defineEmits<{
   (e: 'select', tab: FeedTab): void
-  (e: 'ai'): void
   (e: 'search'): void
   (e: 'discover'): void
   (e: 'rank'): void
@@ -59,17 +58,6 @@ const emit = defineEmits<{
           @click="emit('select', tab.key)"
         >
           {{ tab.label }}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="hg-tab hg-tab--ai"
-          aria-selected="false"
-          aria-label="打开 AI 剧频道"
-          title="AI 剧频道"
-          @click="emit('ai')"
-        >
-          AI剧
         </button>
       </nav>
 

@@ -198,6 +198,15 @@ export async function getLatestWatchRecord(): Promise<WatchRecord | null> {
   return latest
 }
 
+/** Several most recent watch nodes (continue-watching rail). */
+export async function getRecentWatchRecords(limit = 8): Promise<WatchRecord[]> {
+  const map = await readMap()
+  const max = Math.max(1, Math.min(50, Math.floor(Number(limit) || 8)))
+  return Object.values(map)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, max)
+}
+
 export async function saveWatchRecord(record: WatchRecord): Promise<void> {
   const normalized = normalizeWatchRecord(record)
   if (!normalized) return

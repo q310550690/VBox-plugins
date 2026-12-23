@@ -7,6 +7,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
+import ContinueWatchingRail from '../components/ContinueWatchingRail.vue'
 import DetailExtrasSheet from '../components/DetailExtrasSheet.vue'
 import EpisodeSheet from '../components/EpisodeSheet.vue'
 import CoverWall from '../components/immersive/CoverWall.vue'
@@ -16,6 +17,8 @@ import ImmersiveActionRail from '../components/immersive/ImmersiveActionRail.vue
 import MediaCover from '../components/MediaCover.vue'
 import type {
   DanmakuItem,
+  DiscoveryCursor,
+  DiscoveryItem,
   Episode,
   FeedCard,
   FeedTab,
@@ -29,12 +32,14 @@ import {
   isAuthExpiredError,
   loadFavoriteIds,
   loadLikes,
+  resolveViewer,
   setFavorite,
   setSeriesLike,
 } from '../services/account'
 import { friendlyServiceError } from '../services/app-response'
 import { loadDanmakuWindow } from '../services/danmaku'
 import { loadVideoDetail } from '../services/detail'
+import { loadDiscoveryPage } from '../services/discover'
 import {
   MAX_FEED_PAGES,
   getRecommendIdentity,
@@ -54,6 +59,7 @@ import {
 import {
   getEpisodeProgressMap,
   getLatestWatchRecord,
+  getRecentWatchRecords,
   persistWatchRecord,
   pickResumeEpisode,
   resolveResumePoint,
@@ -70,6 +76,7 @@ interface TabDescriptor {
 interface TabState {
   items: FeedCard[]
   request: FeedRequestState | null
+  discoveryCursor: DiscoveryCursor | null
   loading: boolean
   loadingMore: boolean
   loaded: boolean
@@ -104,6 +111,7 @@ const TABS: TabDescriptor[] = [
   { key: '16', label: '推荐' },
   { key: '39', label: '真人剧' },
   { key: '36', label: '漫剧' },
+  { key: 'ai', label: 'AI剧' },
 ]
 
 const vbox = getVbox()
@@ -153,6 +161,7 @@ function newTabState(): TabState {
   return {
     items: [],
     request: null,
+    discoveryCursor: null,
     loading: false,
     loadingMore: false,
     loaded: false,
@@ -166,7 +175,7 @@ function newTabState(): TabState {
 
 function initialTab(): FeedTab {
   const raw = String(props.initialTab || '')
-  return raw === '39' || raw === '36' ? raw : '16'
+  return raw === '39' || raw === '36' || raw === 'ai' ? raw : '16'
 }
 
 const activeTab = ref<FeedTab>(initialTab())
@@ -174,6 +183,7 @@ const tabStates = reactive<Record<FeedTab, TabState>>({
   '16': newTabState(),
   '39': newTabState(),
   '36': newTabState(),
+  ai: newTabState(),
 })
 
 const recommendIndex = ref(0)
@@ -269,6 +279,7 @@ function chooseOption(options: PlaybackOption[], preferredQuality: string): Play
 /* ---------------- auth / reactions ---------------- */
 
 const loggedIn = ref(false)
+const viewerOwner = ref('guest')
 const favoriteIds = ref<Set<string>>(new Set())
 const likedIds = ref<Set<string>>(new Set())
 const favoriteBusy = ref(false)
@@ -296,13 +307,16 @@ async function refreshAuth(): Promise<void> {
   const host = vbox
   if (!host || !caps.auth) {
     loggedIn.value = false
+    viewerOwner.value = 'guest'
     return
   }
   try {
-    const status = await host.auth.status()
-    loggedIn.value = !!status?.loggedIn
+    const viewer = await resolveViewer(http, host.auth)
+    loggedIn.value = viewer.loggedIn
+    viewerOwner.value = viewer.owner
   } catch {
     loggedIn.value = false
+    viewerOwner.value = 'guest'
   }
   if (!loggedIn.value || !http || !caps.crypto) {
     favoriteIds.value = new Set()
@@ -610,6 +624,24 @@ function schedulePersistFeedState(): void {
 
 const COVER_PAGE_SIZE = 20
 
+function discoveryToFeedCard(item: DiscoveryItem): FeedCard {
+  return {
+    id: item.id,
+    title: item.title,
+    cover: item.cover,
+    description: item.description,
+    episodeCount: item.episodeCount,
+    badge: item.badge,
+    tags: item.tags,
+    firstEpisodeVid: item.vid || '',
+    recommendInfo: '',
+    contentType: 1007,
+    showType: 0,
+    groupId: '',
+    filterInfo: '',
+  }
+}
+
 async function fetchFirst(tab: FeedTab): Promise<void> {
   const client = http
   if (!client || !caps.crypto) return
@@ -624,7 +656,24 @@ async function fetchFirst(tab: FeedTab): Promise<void> {
   state.hasMore = true
   state.pages = 0
   state.request = null
+  state.discoveryCursor = null
   try {
+    if (tab === 'ai') {
+      const result = await loadDiscoveryPage(
+        client,
+        { genre: 'ai_series', sort: 'online_time' },
+        null,
+        Date.now(),
+        [],
+      )
+      if (disposed || token !== state.token) return
+      state.items = result.page.items.map(discoveryToFeedCard)
+      state.discoveryCursor = result.next
+      state.hasMore = !!result.next
+      state.pages = 1
+      state.loaded = true
+      return
+    }
     let result = await loadFeedEntry(client, tab, undefined, Date.now())
     if (disposed || token !== state.token) return
     if (tab === '16') {
@@ -677,19 +726,20 @@ async function loadMore(tab: FeedTab, retry = false): Promise<void> {
     state.loading ||
     state.loadingMore ||
     !state.loaded ||
-    !state.request ||
     !state.hasMore ||
     state.pages >= MAX_FEED_PAGES ||
     (state.moreError && !retry)
   ) {
     return
   }
+  if (tab !== 'ai' && !state.request) return
+  if (tab === 'ai' && !state.discoveryCursor) return
   const token = state.token
   state.loadingMore = true
   state.moreError = ''
   try {
     if (tab === '16') {
-      const result = await loadFeedMore(client, tab, state.request, Date.now())
+      const result = await loadFeedMore(client, tab, state.request!, Date.now())
       if (disposed || token !== state.token) return
       const incoming = shuffle(result.page.items)
       state.items = mergeUnique(state.items, incoming)
@@ -701,7 +751,22 @@ async function loadMore(tab: FeedTab, retry = false): Promise<void> {
       schedulePersistFeedState()
       return
     }
-    let requestState = state.request
+    if (tab === 'ai') {
+      const result = await loadDiscoveryPage(
+        client,
+        { genre: 'ai_series', sort: 'online_time' },
+        state.discoveryCursor,
+        Date.now(),
+        [],
+      )
+      if (disposed || token !== state.token) return
+      state.items = mergeUnique(state.items, result.page.items.map(discoveryToFeedCard))
+      state.discoveryCursor = result.next
+      state.pages += 1
+      state.hasMore = !!result.next
+      return
+    }
+    let requestState = state.request!
     let pages = state.pages
     let hasMore: boolean = state.hasMore
     let addedCount = 0
@@ -771,10 +836,6 @@ function goDiscover(): void {
 
 function goRank(): void {
   if (typeof location !== 'undefined') location.hash = '#/rank'
-}
-
-function goAi(): void {
-  if (typeof location !== 'undefined') location.hash = '#/discover?genre=ai_series'
 }
 
 async function refreshRecommendFeed(): Promise<void> {
@@ -1007,7 +1068,7 @@ const extrasOpen = ref(false)
 const extrasTab = ref<'related' | 'reviews'>('related')
 const followingEntries = ref<FollowingEntry[]>([])
 const followBusy = ref(false)
-const latestResume = ref<WatchRecord | null>(null)
+const recentResume = ref<WatchRecord[]>([])
 let continueRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
 const currentFollowed = computed(
@@ -1018,17 +1079,23 @@ const currentFollowAvailable = computed(() => {
   if (!detail) return false
   return detail.episodes.length > 0 || (detail.series.episodeCount || 0) > 0
 })
-const showContinueBar = computed(() => {
-  const record = latestResume.value
-  if (!record || !record.seriesId || detailMode.value) return false
-  if (currentDetail.value?.series.id === record.seriesId) return false
-  if (props.playId && props.playId === record.seriesId) return false
-  return true
+const displayResumeRecords = computed(() => {
+  if (detailMode.value) return []
+  const currentId = currentDetail.value?.series.id || ''
+  return recentResume.value
+    .filter((record) => {
+      if (!record.seriesId) return false
+      if (currentId && record.seriesId === currentId) return false
+      if (props.playId && props.playId === record.seriesId) return false
+      return true
+    })
+    .slice(0, 6)
 })
+const showContinueBar = computed(() => displayResumeRecords.value.length > 0)
 
 async function refreshFollowingState(): Promise<void> {
   try {
-    const list = await loadFollowing()
+    const list = await loadFollowing(viewerOwner.value)
     if (!disposed) followingEntries.value = list
   } catch {
     // Local follow list failure must not affect playback.
@@ -1037,10 +1104,14 @@ async function refreshFollowingState(): Promise<void> {
 
 async function refreshContinueWatching(): Promise<void> {
   try {
-    const latest = await getLatestWatchRecord()
-    if (!disposed) latestResume.value = latest
+    const list = await getRecentWatchRecords(8)
+    if (!disposed) {
+      recentResume.value = list
+    }
   } catch {
-    if (!disposed) latestResume.value = null
+    if (!disposed) {
+      recentResume.value = []
+    }
   }
 }
 
@@ -1297,15 +1368,17 @@ async function toggleFollow(): Promise<void> {
   const detail = currentDetail.value
   if (!detail || followBusy.value) return
   const id = detail.series.id
+  const owner = viewerOwner.value
   const remove = isFollowingSeries(followingEntries.value, id)
   followBusy.value = true
   try {
     const list = remove
-      ? await unfollowSeries(id)
-      : await followSeries(followingInputFromDetail(detail), Date.now())
+      ? await unfollowSeries(id, owner)
+      : await followSeries(followingInputFromDetail(detail), Date.now(), owner)
     if (disposed) return
     followingEntries.value = list
     toast(remove ? '已取消追更' : '已追更，有新集时会提示', 'success')
+    if (!remove) void refreshFollowingState()
   } catch {
     if (!disposed) toast(remove ? '取消追更失败' : '追更失败，请稍后重试', 'error')
   } finally {
@@ -1323,8 +1396,7 @@ function handleOpenRelated(item: RelatedWorkItem): void {
   }
 }
 
-function resumeLatest(): void {
-  const record = latestResume.value
+function resumeRecord(record: WatchRecord): void {
   if (!record || typeof location === 'undefined') return
   const parts = [`play=${encodeURIComponent(record.seriesId)}`]
   if (record.episodeId) parts.push(`vid=${encodeURIComponent(record.episodeId)}`)
@@ -3042,7 +3114,8 @@ function parseHandoffSnapshot(raw: unknown): HandoffSnapshot | null {
     return null
   }
   const rawTab = row.activeTab
-  const activeTabValue: FeedTab = rawTab === '16' || rawTab === '39' || rawTab === '36' ? rawTab : '16'
+  const activeTabValue: FeedTab =
+    rawTab === '16' || rawTab === '39' || rawTab === '36' || rawTab === 'ai' ? rawTab : '16'
   const parseCards = (value: unknown): FeedCard[] =>
     Array.isArray(value)
       ? value.map(normalizeStoredCard).filter((item): item is FeedCard => !!item)
@@ -3282,7 +3355,6 @@ onBeforeUnmount(() => {
         :detail-mode="detailMode"
         :series-title="currentSeriesTitle"
         @select="selectTab"
-        @ai="goAi"
         @search="goSearch"
         @discover="goDiscover"
         @rank="goRank"
@@ -3297,24 +3369,11 @@ onBeforeUnmount(() => {
         </template>
       </FeedTopBar>
 
-      <button
-        v-if="showContinueBar && latestResume"
-        type="button"
-        class="hg-continue-bar"
-        data-vbox-controls-hover
-        :aria-label="`继续观看 ${latestResume.seriesTitle || '红果短剧'}`"
-        :title="`继续观看《${latestResume.seriesTitle || '红果短剧'}》`"
-        @click="resumeLatest"
-      >
-        <AppIcon name="history" :size="14" />
-        <span class="hg-continue-bar-text">
-          继续观看 · {{ latestResume.seriesTitle || '红果短剧' }}
-        </span>
-        <span class="hg-continue-bar-sub">
-          第 {{ latestResume.episodeIndex + 1 }} 集 ·
-          {{ formatDuration(Math.max(0, Math.floor(latestResume.positionMs / 1000))) }}
-        </span>
-      </button>
+      <ContinueWatchingRail
+        v-if="showContinueBar"
+        :records="displayResumeRecords"
+        @resume="resumeRecord"
+      />
 
       <CoverWall
         v-if="!feedVisible"
@@ -3531,10 +3590,12 @@ onBeforeUnmount(() => {
         :open="extrasOpen"
         :tab="extrasTab"
         :http="http"
+        :logged-in="loggedIn"
         :series-id="currentDetail?.series.id || currentCard?.id || ''"
         :series-title="currentSeriesTitle"
         @close="closeExtras"
         @open-related="handleOpenRelated"
+        @need-login="needLoginFromDrawer"
       />
     </template>
   </section>

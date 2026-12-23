@@ -6,23 +6,23 @@ VBox 应用型插件，插件 id：`com.example.vbox-hongguo`。提供与 VBox �
 
 ## 功能
 
-- **沉浸式首页（默认 `#/home`）**：视频通过 `vbox.player.play(source, { element })`（`player.embed`）铺满插件 iframe；顶部保留左上「搜索」、中间文字分类 `推荐 / 真人剧 / 漫剧 / AI剧`（AI剧进入找剧页 AI 剧筛选）、右侧「找剧」「榜单」「我的」入口；存在本地观看节点时显示「继续观看」胶囊入口（剧名 / 集数 / 时间，点击直达播放）；详情模式下顶部改为「退出详情」+ 剧名 + 右上角 HUD（宿主本地时间与实时网速两行，跟随控制条显隐）。
+- **沉浸式首页（默认 `#/home`）**：视频通过 `vbox.player.play(source, { element })`（`player.embed`）铺满插件 iframe；顶部保留左上「搜索」、中间文字分类 `推荐 / 真人剧 / 漫剧 / AI剧`（四个真实频道，AI剧使用官方找剧 `ai_series` 分类封面墙与沉浸播放）、右侧「找剧」「榜单」「我的」入口；存在本地观看节点时显示多记录「继续观看」横向栏目（最多 6 部，封面进度 / 集数 / 时间，点击任一记录直达续播）；详情模式下顶部改为「退出详情」+ 剧名 + 右上角 HUD（宿主本地时间与实时网速两行，跟随控制条显隐）。
   - `推荐`：首次加载推荐流后随机打乱并从一部短剧开始自动播放；竖向 `scroll-snap` 视频流支持鼠标滚轮、按住拖拽、触屏滑动与键盘上下键切换下一部推荐短剧，接近末尾时自动加载下一页；边界回弹提示。
-  - `真人剧 / 漫剧`：显示该分类剧情封面墙（封面经 `vbox.media.image` 代理并内存缓存，上游签名 `fqnovelpic.com` 的 `/novel-pic/` HEIC 封面规范化为 `p3-novel.byteimg.com` 公开 JPEG，未知 HEIC 丢弃）；点击封面进入同一套沉浸播放，上下滑继续切换该分类短剧；再次点击当前分类 tab 可回到封面墙。
-  - **详情模式**：点击短剧标题/简介、集数链接或「剧集详情」进入；详情模式额外展示已解析的连载状态、分类、播放量、追剧数以及演职人员信息；提供「相关作品」「剧评」「追更」操作，相关作品支持多季切换与待播剧本机预约，剧评使用 `/reading/ugc/novel_comment/book/v1/` 展示平均分、剧评列表与分页；上下滑/滚轮/拖拽/方向键只切换当前剧的上一集/下一集，首尾越界回弹并提示「已经是第一集」/「已经是最后一集」，不循环也不换剧；左上「退出详情」返回推荐切换。
+  - `真人剧 / 漫剧 / AI剧`：显示该分类剧情封面墙（封面经 `vbox.media.image` 代理并内存缓存，上游签名 `fqnovelpic.com` 的 `/novel-pic/` HEIC 封面规范化为 `p3-novel.byteimg.com` 公开 JPEG，未知 HEIC 丢弃）；点击封面进入同一套沉浸播放，上下滑继续切换该分类短剧；再次点击当前分类 tab 可回到封面墙。
+  - **详情模式**：点击短剧标题/简介、集数链接或「剧集详情」进入；详情模式额外展示已解析的连载状态、分类、播放量、追剧数以及演职人员信息；提供「相关作品」「剧评」「追更」操作，相关作品按其他季 / 同IP作品 / 待上线 / 相关推荐分组并提供多季切换胶囊，待播剧本机预约并可同步账号云端；剧评使用 `/reading/ugc/novel_comment/book/v1/` 展示平均分、剧评列表与分页，支持登录后发布带评分剧评、点赞/取消点赞、回复/加载更多回复、删除自己的剧评以及关注剧评作者；上下滑/滚轮/拖拽/方向键只切换当前剧的上一集/下一集，首尾越界回弹并提示「已经是第一集」/「已经是最后一集」，不循环也不换剧；左上「退出详情」返回推荐切换。
   - **详情选集条**：位于进度条上方、宽 100%、无外层容器背景，每个按钮独立胶囊背景；首项为 `第N集 / 共M集`（点击打开选集弹窗），后接 `第N集` 或 `第N集 · 标题` 的剧集胶囊；鼠标悬停选集行时滚轮横向滚动剧集标签。
   - **选集弹窗**：沿用宿主控制栏弹窗同款圆角（`--radius-md`）、内边距（`--space-2`）、背景 `rgba(18,18,22,0.72)` 与 blur 14px，无横杠；显示每集本地进度并定位当前集，点击即切换播放。
   - 右侧互动栏：点赞、收藏、评论、弹幕开关；登录后调用账号接口并更新状态，未登录时引导到「我的」登录。
-  - 评论与弹幕抽屉：左侧圆角抽屉，分为「评论」与「弹幕」；登录后加载当前分集评论（游标分页、加载更多、发布、点赞）、发送弹幕（1–50 字，取当前播放位置并处理冷却）并读取弹幕窗口通过宿主 `vbox.danmaku` 叠加滚动弹幕；评论输入区合并为单行（Enter 提交）。
+  - 评论与弹幕抽屉：左侧圆角抽屉，分为「评论」与「弹幕」；登录后加载当前分集评论（游标分页、加载更多、发布、点赞、关注评论作者）、发送弹幕（1–50 字，取当前播放位置并处理冷却）并读取弹幕窗口通过宿主 `vbox.danmaku` 叠加滚动弹幕；评论输入区合并为单行（Enter 提交）。
   - 宿主控制条：`vbox.player.controls` 渲染 VBox 原版 `PlayerControls`，插件声明 `episodesExternal: true`（点击「选集」改由插件打开自绘选集弹窗）、分辨率、弹幕设置、片头/片尾、mini-progress 等；`hidden` 在打开评论/选集弹层或离开首页时让出底部交互区；`loading` 在加载详情/切集/起播阶段保持显示；自绘顶栏/信息区/互动栏通过 `data-vbox-controls-hover` 暂停自动隐藏；用 `vbox.player.controls.onVisibility` 同步 `.is-ui-hidden`。**控制条只在真正播放（有画面、未暂停、未缓冲）且鼠标不悬停在控制条/插件自绘 UI 上时才在空闲约 2.8 秒后自动隐藏；加载、切集、暂停、缓冲、播完时保持显示；切集/切推荐时即使之前已隐藏也会先重新显示。**
   - 播放控件：上一集/下一集、播放/暂停、进度条拖动跳转、静音、音量滑杆、清晰度切换、连播开关、片头/片尾标记、弹幕设置与画质增强浮层；默认优先 H.264 / 最高清晰度，已解析集数与地址做内存缓存。
   - 滤镜：接入宿主 `vbox.filters`（`list()` / `apply(packIds)` / `clear()`），列出已安装的 GLSL 着色器、FFmpeg lavfi 滤镜、组合包（按包名、类型、描述分组，禁用的包不可选），切换分集/清晰度后自动重新应用所选滤镜，离开页面时清理；宿主无 `filters` 能力或无滤镜包时显示说明，不伪造功能。
   - 续播：进入短剧默认从第 1 集开始；若本地观看记录 `hongguo.watch.v1`（含每集本地进度与 `Episode.description` 解析）或登录后的云端观看历史存在该剧的播放节点（集数与秒数），从历史节点继续播放；播放中约每 8 秒保存本地节点，暂停 / 切集 / 结束 / 离开时立即保存，登录后同时通过 `vbox.history`（`library` 权限）上报云端最近观看节点。
   - **多插件常驻与独立窗口**：宿主按插件 key 保活多个 iframe（主窗口最多 8 个），切换插件/设置时只隐藏并暂停播放、不重载会话；插件在状态变化/暂停时主动保存状态，恢复时重新同步。通过侧栏弹窗按钮可在独立 Tauri 窗口打开本插件（`vbox.app.windowKind === 'popup'`），主窗口把当前队列/详情/集/进度/详情模式写入共享 `vbox.storage` 的 `hongguo.handoff.v1`（带版本、时间戳、TTL 180s 与结构校验，不保存 URL/密钥/Cookie），独立窗口恢复并续播。
 - **找剧（`#/discover`）**：接入官方 App 分类落地页 `POST /reading/distribution/category/landpage/v/`（签名请求），自动读取服务端返回的体裁（真人剧 / 漫剧 / AI剧）、主题、设定、背景、画风、排序、受众、上架时间、状态等筛选组；支持筛选面板、重置、分页与无限滚动，结果卡片点击直接进入沉浸播放。
-- **榜单（`#/rank`）**：只读解析红果官网公开榜单页面（`hongguoduanju.com/rank/...` 的 `_ROUTER_DATA` 序列化数据，不执行脚本）：综合 / 真人剧 / 漫剧 / AI剧 / 预约榜，展示名次、热度、评分、收藏、点赞、题材等；支持题材筛选、刷新和分页加载，预约榜待播剧点击按剧名搜索；另接入 App 演员榜（剧星榜 / 星光榜，`/reading/bookapi/bookmall/cell/change/v`），点击演员按姓名搜索。
-- **新剧日历与预约追更（`#/calendar`）**：近 14 天上新日历（找剧接口 `days_14`）、官方预约榜（待播剧可加入/取消本机预约）、我的预约（打开页面时检查是否上线并提示）、我的追更（本机追更列表，检查新增集数并支持标记已看最新 / 取消追更）；数据保存在 `hongguo.reservations.v1` / `hongguo.following.v1`，仅存非敏感元数据。
-- **搜索（`#/search`）**：使用匿名身份发起已签名 App 搜索请求（`/reading/bookapi/search/tab/v`，支持短剧 / 漫剧内容类型 `tab_type=11/19`，分页游标 `offset` / `passback` / `search_id`，最多 12 页），签名不可用、被拒或空响应时回退未签名 `reading.snssdk.com` 搜索；输入时调用已签名搜索联想接口 `/reading/bookapi/search/suggest/v`，空搜索页的「热门短剧」取自实时综合榜（失败回退内置关键词）；结果以短剧卡片展示（封面、标题、标签、简介、集数、播放量），点击整张卡片直接进入 `#/home?play=<剧集 ID>` 全屏播放。
+- **榜单（`#/rank`）**：只读解析红果官网公开榜单页面（`hongguoduanju.com/rank/...` 的 `_ROUTER_DATA` 序列化数据，不执行脚本）：综合 / 真人剧 / 漫剧 / AI剧 / 预约榜，展示名次、热度、评分、收藏、点赞、题材等；支持题材筛选、刷新和分页加载，预约榜待播剧点击按剧名搜索；另接入 App 演员榜（剧星榜 / 星光榜，`/reading/bookapi/bookmall/cell/change/v`），点击演员进入 `#/actor?userId=<用户ID>` 演员主页查看资料、粉丝/获赞数、关注演员与参演作品分页。
+- **新剧日历与预约追更（`#/calendar`）**：官方上新日历（`/reading/user/subscribe/list/v1/`，按日期切换已上线/待上线短剧并分页）、官方预约榜（待播剧可加入/取消本机预约，登录后同步红果账号云端预约）、我的预约（本机预约 + 账号云端预约合并展示，打开页面时检查是否上线并提示，支持取消云端条目）、我的追更（按账号作用域保存的追更列表，检查新增集数并自动结合本机/云端观看记录推进已看进度，仍可手动标记已看最新 / 取消追更）；数据保存在 `hongguo.reservations.v1` / `hongguo.following.v1`（登录账号使用 `hongguo.following.v1.<账号ID>`），仅存非敏感元数据。
+- **搜索（`#/search`）**：使用匿名身份发起已签名 App 搜索请求（`/reading/bookapi/search/tab/v`，综合 `tab_type=11` 支持 `selected_items` 筛选真人剧 / 漫剧 / AI剧 / 影视剧 / 未看过，分页游标 `offset` / `passback` / `search_id`，最多 12 页），签名不可用、被拒或空响应时回退未签名 `reading.snssdk.com` 搜索；输入时调用已签名搜索联想接口 `/reading/bookapi/search/suggest/v` 并合并官方搜索提示 `/reading/bookapi/search/cue/v1/`；空搜索页展示签名官方热搜 `/reading/bookapi/plan/v1/`（猜你想搜、热搜榜、热点话题榜，失败回退实时综合榜与内置关键词）；结果以短剧卡片展示（封面、标题、标签、简介、集数、播放量），点击整张卡片直接进入 `#/home?play=<剧集 ID>` 全屏播放。
 - **我的（`#/mine`）**：宿主 `vbox.auth.status()` 登录态、`openLogin` 登录窗口、资料 / 统计、收藏 / 点赞列表与取消操作、退出登录；页面顶部提供「去首页看短剧 / 历史与下载 / 解析工具」次级入口，旧历史与解析工具不再占据主导航。
 - **历史与下载（`#/history`）**：本机解析历史（`hongguo.state.v1`）、云端观看记录（`read_progress/list` 失败回退 `read_history/list`，`multi-detail` 补全标题/封面，继续观看跳转 `#/home?play=<id>&vid=<vid>&start=<秒>` 从进度恢复）与 VBox 全局下载任务管理（暂停 / 继续 / 取消 / 重试）。
 - **解析工具（`#/parse`）**：保留按视频 ID 解析、清晰度模式（`default` / `auto` / `software`）、内容类型（默认 `1004`）、结果卡片与复制地址 / 密钥 / 信息 / 全部结果，以及 CENC 下载；仍可作为 `#/parse?vid=<id>&auto=1` 被次级入口调用。
@@ -34,9 +34,10 @@ VBox 应用型插件，插件 id：`com.example.vbox-hongguo`。提供与 VBox �
 
 - `#/home`（默认）：沉浸式垂直视频流；无可用数据时显示加载 / 空态 / 错误重试；无 `window.vbox` 时显示说明页。
 - `#/home?play=<剧集 ID>&vid=<可选分集>&start=<可选秒数>`：直接进入某部短剧的沉浸播放；`#/detail` 与 `#/play` 作为旧入口在路由层重定向到该播放流程。
-- `#/search`：短剧搜索页，`?q=<关键词>` 自动搜索，支持搜索联想、短剧/漫剧切换，结果点击直接播放。
+- `#/search`：短剧搜索页，`?q=<关键词>` 自动搜索，支持官方热搜、搜索提示、搜索联想、内容类型/未看过筛选，结果点击直接播放。
 - `#/discover`：找剧分类筛选页（`#/category`、`#/find` 为别名，`?genre=ai_series` 可直达 AI 剧）。
 - `#/rank`：红果公开榜单与演员榜页（`#/ranking` 为别名）。
+- `#/actor`：演员主页（`?userId=<用户ID>`，展示资料、粉丝/获赞、关注与参演作品分页；`#/celebrity`、`#/person` 为别名）。
 - `#/calendar`：新剧日历、预约榜、我的预约与我的追更（`?tab=upcoming|reserved|following` 直达）。
 - `#/history`：历史与下载页；`#/parse`：解析工具；`#/mine`：账号中心与工具箱入口。
 
@@ -51,13 +52,13 @@ VBox 应用型插件，插件 id：`com.example.vbox-hongguo`。提供与 VBox �
 | `player` | `vbox.player.play`（`player.embed` 内嵌播放或覆盖层回退）、`vbox.player.controls`、`vbox.danmaku` |
 | `download` | `vbox.download.create/list/pause/resume/cancel/retry/onChange` |
 | `filters` | `vbox.filters.list/apply/clear` 应用宿主已安装的 GLSL 着色器 / FFmpeg lavfi 滤镜包 |
-| `storage` | `vbox.storage.get/set/remove` 保存历史与偏好（`hongguo.state.v1`）、匿名身份（`hongguo.identity.v1`）、观看节点（`hongguo.watch.v1`）、推荐流状态（`hongguo.feed.v1`）、偏好（`hongguo.prefs.v1`）、本机预约（`hongguo.reservations.v1`）、本机追更（`hongguo.following.v1`）与独立窗口接力快照（`hongguo.handoff.v1`） |
+| `storage` | `vbox.storage.get/set/remove` 保存历史与偏好（`hongguo.state.v1`）、匿名身份（`hongguo.identity.v1`）、观看节点（`hongguo.watch.v1`）、推荐流状态（`hongguo.feed.v1`）、偏好（`hongguo.prefs.v1`）、本机预约（`hongguo.reservations.v1`）、按账号作用域的追更（`hongguo.following.v1` 或 `hongguo.following.v1.<账号ID>`）、已关注创作者缓存（`hongguo.followed-users.v1`）与独立窗口接力快照（`hongguo.handoff.v1`） |
 | `auth` | 「我的」页的 `vbox.auth.openLogin/status/logout` 与宿主受控 Cookie 桥接 |
 | `library` | `vbox.history.record/list/remove` 等云端观看历史同步（失败静默降级） |
 
 `net` 白名单（主机均来自协议常量与参考客户端端点，重定向在 `net.request` 内逐跳校验）：
 
-- `api5-normal-sinfonlinea.fqnovel.com`、`api5-normal-sinfonlineb.fqnovel.com`、`api5-normal-sinfonlinec.fqnovel.com`、`api5-normal-hl.fqnovel.com`：`video_tab` / `multi_video_model` / `video_model` / `legacy` 播放解析接口、搜索 / 搜索联想 / 剧集详情接口（`/reading/bookapi/search/tab/v`、`/reading/bookapi/search/suggest/v`、`/reading/distribution/category/landpage/v/`、`/novel/player/multi_video_detail/v1`）、演员榜 / 剧评 / 相关作品（`/reading/bookapi/bookmall/cell/change/v`、`/reading/ugc/novel_comment/book/v1/`、`/reading/bookapi/plan/v:version/`）与 App 账号 / 收藏 / 历史 / 评论 / 弹幕 / 推荐曝光统计接口。
+- `api5-normal-sinfonlinea.fqnovel.com`、`api5-normal-sinfonlineb.fqnovel.com`、`api5-normal-sinfonlinec.fqnovel.com`、`api5-normal-hl.fqnovel.com`：`video_tab` / `multi_video_model` / `video_model` / `legacy` 播放解析接口、搜索 / 搜索联想 / 搜索提示 / 官方热搜（`/reading/bookapi/search/tab/v`、`/reading/bookapi/search/suggest/v`、`/reading/bookapi/search/cue/v1/`、`/reading/bookapi/plan/v1/`）、找剧分类（`/reading/distribution/category/landpage/v/`）、剧集详情（`/novel/player/multi_video_detail/v1`）、演员榜 / 演员主页与作品 / 剧评与回复写操作 / 相关作品（`/reading/bookapi/bookmall/cell/change/v`、`/reading/user/profile/get/v1/`、`/novel/commentapi/user/profile/{id}/v1`、`/reading/ugc/novel_comment/book/v1/`、`/reading/ugc/novel_comment/add|digg|del/v1/`、`/reading/ugc/general/follow/v1/`、`/reading/bookapi/plan/v:version/`）、上新日历与账号云端预约（`/reading/user/subscribe/list/v1/`、`/reading/user/subscribe/list/v0/`、`/reading/bookapi/search/uncover_subscribe/v1/` gzip、`/reading/user/subscribe/delete/v0/`）以及 App 账号 / 收藏 / 历史 / 评论 / 弹幕 / 推荐曝光统计接口。
 - `api5-normal-lf.fqnovel.com`：书城首页推荐备用主机与相关作品备用主机。
 - `reading.snssdk.com`：官方搜索（`/reading/bookapi/search/tab/v`、`suggest`、`cue`）未签名回退入口。
 - `hongguoduanju.com`：登录窗口页面与官网账号资料接口（`/passport/account/info/v2/`），以及公开只读榜单页（`/rank/hot-drama`、`/rank/hot-real-drama`、`/rank/hot-comic-drama`、`/rank/hot-ai-drama`、`/rank/subscribe-drama`）；登录 Cookie 由宿主容器保存，并通过清单 `auth.cookieBridge` 仅向 `api5-normal-sinfonlinea/b.fqnovel.com` 转发指定会话 Cookie 名。
@@ -75,7 +76,7 @@ VBox 应用型插件，插件 id：`com.example.vbox-hongguo`。提供与 VBox �
 
 ```powershell
 npm install
-npm test                    # 离线单测（协议 / UI 与适配 / API 契约 / 推荐 / 搜索与详情 / 找剧与榜单 / 演员榜·剧评·相关作品·预约追更 / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播；全部离线，不访问网络）
+npm test                    # 离线单测（协议 / UI 与适配 / API 契约 / 推荐 / 搜索与详情 / 找剧与榜单 / 演员榜·剧评·相关作品·预约追更 / 第二批扩展能力（官方热搜/日历/演员/云预约/关注/追更自动已看/剧评互动） / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播；全部离线，不访问网络）
 npm run build               # vue-tsc --noEmit && vite build → dist/
 node tests/audit-dist.mjs   # 构建产物审计
 npx tsx tests/live-probe.ts # 可选：真实上游接口探活（访问公网，勿频繁运行）
@@ -123,6 +124,8 @@ vbox-hongguo-1.0.1.vboxpkg
 - 视频滤镜依赖宿主已实现 `vbox.filters` 能力与已安装的 GLSL / FFmpeg 滤镜包；宿主未提供或未安装时滤镜面板显示空态，不影响基础播放。
 - 新控制条显隐/悬停/加载字段（`onVisibility` / `loading` / `hovering` / `data-vbox-controls-hover`）与独立窗口角色 `windowKind` 依赖宿主 SDK 1.7.0；旧宿主上插件已做事件/参数降级（独立窗口接力会退回普通恢复）。
 - 云端收藏/历史同步依赖 `library` 权限与宿主能力；未授权或失败时使用本地 `vbox.storage` 降级。
+- 账号云端预约、关注创作者、发布/点赞/删除/回复剧评均需先在「我的」完成红果登录（宿主 Cookie 容器注入登录态），未登录时以友好登录提示降级为本机预约/只读展示；公开剧评回复接口对部分未登录请求可能返回空列表，界面仍保留回复入口与错误提示。
+- 红果官方客户端未公开云端「追更」接口（上游参考实现只按 owner 在本机保存追更列表）：本插件按账号作用域保存追更列表，并在登录时结合云端观看记录与本地观看记录自动推进已看进度；不会把追更列表写入红果收藏以免污染账号数据。
 - 上游接口、签名算法、设备注册流程与请求头可能随客户端更新而变化；接口也可能按视频、地区或风控策略返回业务错误或空数据。错误以错误码与阶段展示，可稍后重试或切换清晰度。
 - 解析出的媒体地址通常有时效并由第三方 CDN 提供；不托管或代理视频内容，历史记录不保存播放地址与密钥。部分清晰度为 CENC 加密 MP4，播放 / 下载时把 `Key` 作为 `decryptKey` 传给宿主由宿主本地解密；HLS/DRM 等其它加密形态不支持；H.265 / `bytevc1` 能否播放取决于宿主解码能力。
 - 真实 VBox 宿主内的安装、权限确认、真实 libmpv 画面渲染、滤镜包加载、宿主登录窗口、下载与云端进度端到端仍以实际 VBox 运行为准；开发环境已通过离线测试、类型检查、构建产物审计与真实 VBox 冒烟验证。

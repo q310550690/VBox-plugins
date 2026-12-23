@@ -77,6 +77,37 @@ export async function loadStats(http: HttpFn, now = Date.now()): Promise<UserSta
   return parseUserStats(root)
 }
 
+export interface ViewerIdentity {
+  loggedIn: boolean
+  /** Storage scope: `guest` or the numeric account id (fallback `account`). */
+  owner: string
+}
+
+/** Resolve login state and account-scoped local storage owner from the host cookie container. */
+export async function resolveViewer(
+  http: HttpFn | null,
+  auth: { status?: () => Promise<{ loggedIn?: boolean }> } | null | undefined,
+): Promise<ViewerIdentity> {
+  if (!auth || typeof auth.status !== 'function') return { loggedIn: false, owner: 'guest' }
+  let loggedIn = false
+  try {
+    const status = await auth.status()
+    loggedIn = !!status?.loggedIn
+  } catch {
+    loggedIn = false
+  }
+  if (!loggedIn) return { loggedIn: false, owner: 'guest' }
+  if (!http) return { loggedIn: true, owner: 'account' }
+  try {
+    const profile = await loadProfile(http)
+    const id = String(profile.id || '').trim()
+    return { loggedIn: true, owner: /^[A-Za-z0-9_-]{1,80}$/.test(id) ? id : 'account' }
+  } catch (error) {
+    if (isAuthExpiredError(error)) return { loggedIn: false, owner: 'guest' }
+    return { loggedIn: true, owner: 'account' }
+  }
+}
+
 /** Load favorites; lightly-populated rows are enriched through multi-detail when possible. */
 export async function loadFavorites(http: HttpFn, now = Date.now()): Promise<FavoriteItem[]> {
   const root = await signedAppSpec(http, favoriteListRequest(), now, '收藏列表接口')
