@@ -12,6 +12,7 @@ import {
   type HistoryItem,
 } from '../src/history'
 import { clampTimeout, createVboxHttp, mapHostFailure, sanitizeHeaders } from '../src/vbox-client'
+import { formatSpeed } from '../src/format'
 import { formatDanmakuText } from '../src/danmaku-emoji'
 import type { PlaybackOption } from '../src/protocol/types'
 import { installNodeHostCrypto } from './node-host-crypto'
@@ -184,6 +185,14 @@ async function main(): Promise<void> {
     await assert.rejects(() => createVboxHttp(fakeTimeout)('GET', 'https://a.example/', {}), (error: unknown) => {
       return (error as { code?: string }).code === 'UPSTREAM_TIMEOUT'
     })
+  })
+
+  await test('formatSpeed formats network rates for HUD', () => {
+    assert.equal(formatSpeed(0), '0 KB/s')
+    assert.equal(formatSpeed(-5), '0 KB/s')
+    assert.equal(formatSpeed(512), '512 B/s')
+    assert.equal(formatSpeed(1536), '1.5 KB/s')
+    assert.equal(formatSpeed(8.6 * 1024 * 1024), '8.6 MB/s')
   })
 
   await test('formatDanmakuText converts bracket emoji codes and keeps unknown markers', () => {

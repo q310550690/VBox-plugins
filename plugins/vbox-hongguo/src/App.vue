@@ -10,6 +10,8 @@ import ParsePage from './pages/ParsePage.vue'
 import SearchPage from './pages/SearchPage.vue'
 import { getVbox } from './vbox-client'
 
+const vbox = getVbox()
+
 type Route = 'home' | 'search' | 'parse' | 'mine'
 
 interface LocationState {
@@ -24,6 +26,7 @@ interface LocationState {
   playVid: string
   playStart: string
   tab: string
+  handoff: boolean
 }
 
 function parseLocation(): LocationState {
@@ -39,6 +42,7 @@ function parseLocation(): LocationState {
     playVid: '',
     playStart: '',
     tab: '',
+    handoff: false,
   }
   if (typeof location === 'undefined') return empty
   const raw = location.hash.replace(/^#\/?/, '')
@@ -67,10 +71,10 @@ function parseLocation(): LocationState {
     playVid: params.get('vid') || '',
     playStart: params.get('start') || '',
     tab: params.get('tab') || '',
+    handoff: params.get('handoff') === '1' || vbox?.app?.windowKind === 'popup',
   }
 }
 
-const vbox = getVbox()
 const available = !!vbox
 const current = ref<LocationState>(parseLocation())
 const isHome = computed(() => current.value.route === 'home')
@@ -118,6 +122,7 @@ onBeforeUnmount(() => {
         :play-start="current.playStart"
         :initial-tab="current.tab"
         :request-key="current.key"
+        :handoff="current.handoff"
       />
 
       <div v-if="!isHome" class="hg-subpage">

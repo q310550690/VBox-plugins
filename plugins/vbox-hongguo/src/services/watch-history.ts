@@ -11,6 +11,12 @@ import { getVbox } from '../vbox-client'
 export const WATCH_STORAGE_KEY = 'hongguo.watch.v1'
 const MAX_RECORDS = 200
 
+export interface EpisodeProgress {
+  positionMs: number
+  durationMs: number
+  updatedAt: number
+}
+
 export interface WatchRecord {
   seriesId: string
   seriesTitle: string
@@ -22,6 +28,8 @@ export interface WatchRecord {
   positionMs: number
   durationMs: number
   updatedAt: number
+  /** Per-episode local progress keyed by episode id (episode list progress bars). */
+  episodes?: Record<string, EpisodeProgress>
 }
 
 export interface ResumePoint {
@@ -41,22 +49,61 @@ function num(value: unknown): number {
   return Number.isFinite(n) ? n : 0
 }
 
+export function normalizeEpisodeProgress(raw: unknown): EpisodeProgress | null {
+  if (!raw || typeof raw !== 'object') return null
+  const item = raw as Record<string, unknown>
+  const positionMs = Math.max(0, Math.floor(num(item.positionMs)))
+  const durationMs = Math.max(0, Math.floor(num(item.durationMs)))
+  if (positionMs <= 0) return null
+  return {
+    positionMs,
+    durationMs,
+    updatedAt: Math.max(0, Math.floor(num(item.updatedAt))),
+  }
+}
+
+function normalizeEpisodeProgressMap(raw: unknown): Record<string, EpisodeProgress> {
+  const out: Record<string, EpisodeProgress> = {}
+  if (!raw || typeof raw !== 'object') return out
+  const entries = Object.entries(raw as Record<string, unknown>)
+  const rows: Array<[string, EpisodeProgress]> = []
+  for (const [episodeId, value] of entries) {
+    if (!/^[1-9][0-9]{0,29}$/.test(episodeId)) continue
+    const progress = normalizeEpisodeProgress(value)
+    if (progress) rows.push([episodeId, progress])
+  }
+  rows.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
+  for (const [episodeId, progress] of rows.slice(0, 500)) out[episodeId] = progress
+  return out
+}
+
 export function normalizeWatchRecord(raw: unknown): WatchRecord | null {
   if (!raw || typeof raw !== 'object') return null
   const item = raw as Record<string, unknown>
   const seriesId = typeof item.seriesId === 'string' ? item.seriesId.trim() : ''
   if (!/^[1-9][0-9]{0,29}$/.test(seriesId)) return null
   const episodeIndex = Math.max(0, Math.floor(num(item.episodeIndex)))
+  const episodeId =
+    typeof item.episodeId === 'string' && /^\d{1,32}$/.test(item.episodeId) ? item.episodeId : ''
+  const positionMs = Math.max(0, Math.floor(num(item.positionMs)))
+  const durationMs = Math.max(0, Math.floor(num(item.durationMs)))
+  const updatedAt = Math.max(0, Math.floor(num(item.updatedAt)))
+  const episodes = normalizeEpisodeProgressMap(item.episodes)
+  // Backward compatibility: old records only stored the latest episode progress.
+  if (episodeId && positionMs > 0 && !episodes[episodeId]) {
+    episodes[episodeId] = { positionMs, durationMs, updatedAt }
+  }
   return {
     seriesId,
     seriesTitle: typeof item.seriesTitle === 'string' ? item.seriesTitle.slice(0, 200) : '',
     cover: typeof item.cover === 'string' ? item.cover.slice(0, 2048) : '',
-    episodeId: typeof item.episodeId === 'string' && /^\d{1,32}$/.test(item.episodeId) ? item.episodeId : '',
+    episodeId,
     episodeIndex,
     episodeCount: Math.max(0, Math.floor(num(item.episodeCount))),
-    positionMs: Math.max(0, Math.floor(num(item.positionMs))),
-    durationMs: Math.max(0, Math.floor(num(item.durationMs))),
-    updatedAt: Math.max(0, Math.floor(num(item.updatedAt))),
+    positionMs,
+    durationMs,
+    updatedAt,
+    episodes,
   }
 }
 
@@ -127,7 +174,21 @@ export async function getLocalWatchRecord(seriesId: string): Promise<WatchRecord
   return map[seriesId] || null
 }
 
-/** 最近一次观看节点（用于推荐队列丢失时仍从上次短剧续播） */
+/** Per-episode local progress map for one series (fallback for old single-entry records). */
+export async function getEpisodeProgressMap(seriesId: string): Promise<Record<string, EpisodeProgress>> {
+  const record = await getLocalWatchRecord(seriesId)
+  const map: Record<string, EpisodeProgress> = { ...(record?.episodes || {}) }
+  if (record && record.episodeId && record.positionMs > 0 && !map[record.episodeId]) {
+    map[record.episodeId] = {
+      positionMs: record.positionMs,
+      durationMs: record.durationMs,
+      updatedAt: record.updatedAt,
+    }
+  }
+  return map
+}
+
+/** Recent watch node (used when the saved recommendation queue is gone). */
 export async function getLatestWatchRecord(): Promise<WatchRecord | null> {
   const map = await readMap()
   let latest: WatchRecord | null = null
@@ -141,6 +202,23 @@ export async function saveWatchRecord(record: WatchRecord): Promise<void> {
   const normalized = normalizeWatchRecord(record)
   if (!normalized) return
   const map = await readMap()
+  const existing = map[normalized.seriesId]
+  const episodes: Record<string, EpisodeProgress> = {
+    ...(existing?.episodes || {}),
+    ...(normalized.episodes || {}),
+  }
+  if (normalized.episodeId && normalized.positionMs > 0) {
+    episodes[normalized.episodeId] = {
+      positionMs: normalized.positionMs,
+      durationMs: normalized.durationMs,
+      updatedAt: normalized.updatedAt,
+    }
+  }
+  normalized.episodes = Object.fromEntries(
+    Object.entries(episodes)
+      .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
+      .slice(0, 500),
+  )
   map[normalized.seriesId] = normalized
   const keys = Object.keys(map)
   if (keys.length > MAX_RECORDS) {

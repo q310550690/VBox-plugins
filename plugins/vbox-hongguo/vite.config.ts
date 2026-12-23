@@ -4,6 +4,12 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig({
   base: './',
   plugins: [vue()],
+  server: {
+    // 固定使用不常见的端口，避免与其它 Vite 项目默认的 5173 冲突
+    host: '127.0.0.1',
+    port: 15273,
+    strictPort: true,
+  },
   build: {
     outDir: 'dist',
     assetsDir: 'assets',

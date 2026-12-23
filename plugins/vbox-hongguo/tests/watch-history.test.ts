@@ -11,6 +11,7 @@ import type { HttpFn, HttpResult } from '../src/protocol/types'
 import { resetRecommendIdentity } from '../src/services/recommend'
 import {
   WATCH_STORAGE_KEY,
+  getEpisodeProgressMap,
   getLocalWatchRecord,
   normalizeWatchRecord,
   persistWatchRecord,
@@ -180,6 +181,40 @@ async function main(): Promise<void> {
       positionSec: 12,
     })
     assert.equal(calls.length, 0)
+  })
+
+  await test('keeps per-episode progress map while saving the latest watch node', async () => {
+    installStorage()
+    resetWatchCaches()
+    const base = {
+      seriesId: '7719437243676363801',
+      seriesTitle: '重生后我成了首富',
+      cover: 'https://p3-novel.byteimg.com/cover1.jpg',
+      episodeCount: 60,
+    }
+    await saveWatchRecord({
+      ...base,
+      episodeId: '7698308076092279832',
+      episodeIndex: 0,
+      positionMs: 30000,
+      durationMs: 95000,
+      updatedAt: 1766000001000,
+    })
+    await saveWatchRecord({
+      ...base,
+      episodeId: '7698308076092279833',
+      episodeIndex: 1,
+      positionMs: 12000,
+      durationMs: 88000,
+      updatedAt: 1766000002000,
+    })
+    const map = await getEpisodeProgressMap('7719437243676363801')
+    assert.equal(Object.keys(map).length, 2)
+    assert.equal(map['7698308076092279832'].positionMs, 30000)
+    assert.equal(map['7698308076092279833'].durationMs, 88000)
+    const latest = await getLocalWatchRecord('7719437243676363801')
+    assert.equal(latest?.episodeId, '7698308076092279833')
+    assert.equal(latest?.episodes?.['7698308076092279832']?.positionMs, 30000)
   })
 
   await test('falls back to cloud history when no local node exists', async () => {

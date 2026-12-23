@@ -7,13 +7,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
+import EpisodeSheet from '../components/EpisodeSheet.vue'
 import CoverWall from '../components/immersive/CoverWall.vue'
 import FeedMetaPanel from '../components/immersive/FeedMetaPanel.vue'
 import FeedTopBar from '../components/immersive/FeedTopBar.vue'
 import ImmersiveActionRail from '../components/immersive/ImmersiveActionRail.vue'
 import MediaCover from '../components/MediaCover.vue'
 import type { DanmakuItem, Episode, FeedCard, FeedTab, VideoDetail } from '../api/types'
-import { formatDuration, friendlyError } from '../format'
+import { formatDuration, formatSpeed, friendlyError } from '../format'
 import type { HttpFn, PlaybackOption } from '../protocol/types'
 import { createResolver, type Resolver } from '../protocol/resolver'
 import {
@@ -34,10 +35,12 @@ import {
   type FeedRequestState,
 } from '../services/recommend'
 import {
+  getEpisodeProgressMap,
   getLatestWatchRecord,
   persistWatchRecord,
   pickResumeEpisode,
   resolveResumePoint,
+  type EpisodeProgress,
 } from '../services/watch-history'
 import { createVboxHttp, getVbox } from '../vbox-client'
 
@@ -73,8 +76,10 @@ const props = withDefaults(
     initialTab?: string
     requestKey?: string
     pageActive?: boolean
+    /** 独立插件窗口：从共享存储恢复主窗口接力过来的播放状态 */
+    handoff?: boolean
   }>(),
-  { playId: '', playVid: '', playStart: '', initialTab: '', requestKey: '', pageActive: true },
+  { playId: '', playVid: '', playStart: '', initialTab: '', requestKey: '', pageActive: true, handoff: false },
 )
 
 const TABS: TabDescriptor[] = [
@@ -112,6 +117,11 @@ const caps = {
     !!vbox?.danmaku &&
     typeof vbox.danmaku.mount === 'function',
   auth: available && supports('auth.login') && !!vbox?.auth,
+  systemClock:
+    available &&
+    supports('system.clock') &&
+    !!vbox?.system &&
+    typeof vbox.system.clock === 'function',
 }
 
 const http: HttpFn | null = vbox && caps.net ? createVboxHttp(vbox) : null
@@ -845,12 +855,67 @@ const FEED_STORAGE_KEY = 'hongguo.feed.v1'
 let prefsSaveTimer: ReturnType<typeof setTimeout> | null = null
 let feedPersistTimer: ReturnType<typeof setTimeout> | null = null
 
-/** 宿主控制栏显隐由宿主实时事件同步，避免插件自己的计时器与宿主不同步 */
+/** 宿主控制条显隐由宿主实时事件同步，避免插件自己的计时器与宿主不同步 */
 const controlsVisible = ref(false)
+let stopControlsVisibility: (() => void) | null = null
 
-function onHostControlsVisible(event: Event): void {
+function setControlsVisible(visible: boolean): void {
+  controlsVisible.value = Boolean(visible)
+}
+
+/** 旧宿主兼容：官方 onVisibility 缺失时退回 SDK 派发的窗口事件 */
+function onLegacyControlsVisible(event: Event): void {
   const detail = (event as CustomEvent<{ visible?: boolean }>).detail
-  controlsVisible.value = Boolean(detail?.visible)
+  setControlsVisible(Boolean(detail?.visible))
+}
+
+/* ---------------- player HUD: host clock + buffer speed ---------------- */
+
+/** 右上角播放信息 HUD：宿主本地时间 + 当前缓冲/下载速度（与 VBox 点播顶部一致） */
+const clockText = ref('')
+const bufferSpeedBps = ref(0)
+const speedText = computed(() => formatSpeed(bufferSpeedBps.value))
+let hudClockTimer: ReturnType<typeof setInterval> | null = null
+let hudClockPending = false
+
+function localClockText(): string {
+  const now = new Date()
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+}
+
+async function refreshHudClock(): Promise<void> {
+  if (hudClockPending || disposed) return
+  hudClockPending = true
+  try {
+    const host = vbox
+    if (caps.systemClock && host?.system && typeof host.system.clock === 'function') {
+      const result = await host.system.clock()
+      if (disposed) return
+      if (result && typeof result.time === 'string' && /^\d{2}:\d{2}:\d{2}$/.test(result.time)) {
+        clockText.value = result.time
+        return
+      }
+    }
+    clockText.value = localClockText()
+  } catch {
+    if (!disposed) clockText.value = localClockText()
+  } finally {
+    hudClockPending = false
+  }
+}
+
+function stopHudClock(): void {
+  if (hudClockTimer !== null) {
+    clearInterval(hudClockTimer)
+    hudClockTimer = null
+  }
+}
+
+function startHudClock(): void {
+  if (hudClockTimer !== null) return
+  void refreshHudClock()
+  hudClockTimer = setInterval(() => void refreshHudClock(), 1000)
 }
 
 const videoOpening = computed(
@@ -1014,6 +1079,79 @@ function onCommentSent(): void {
 /* ---------------- comments / host controls ---------------- */
 
 const commentsOpen = ref(false)
+const episodesOpen = ref(false)
+const detailMode = ref(false)
+const episodeProgress = ref<Record<string, EpisodeProgress>>({})
+const episodesAvailable = computed(() => episodes.value.length > 0)
+const sheetProgress = computed<Record<string, EpisodeProgress>>(() => {
+  const map: Record<string, EpisodeProgress> = { ...episodeProgress.value }
+  const ep = currentEpisode.value
+  if (ep && currentEpisodeIndex.value >= 0 && currentTime.value > 0) {
+    const total = duration.value || currentOption.value?.Duration || ep.duration || 0
+    map[ep.vid] = {
+      positionMs: Math.max(0, Math.floor(currentTime.value * 1000)),
+      durationMs: Math.max(0, Math.floor(total * 1000)),
+      updatedAt: map[ep.vid]?.updatedAt || 0,
+    }
+  }
+  return map
+})
+let progressRefreshToken = 0
+
+async function refreshEpisodeProgress(): Promise<void> {
+  const seriesId = currentDetail.value?.series.id || currentCard.value?.id || ''
+  if (!seriesId) return
+  const token = ++progressRefreshToken
+  try {
+    const map = await getEpisodeProgressMap(seriesId)
+    if (disposed || token !== progressRefreshToken) return
+    if ((currentDetail.value?.series.id || currentCard.value?.id || '') !== seriesId) return
+    episodeProgress.value = { ...map }
+  } catch {
+    // 本地观看进度读取失败时选集仍可打开，仅不显示进度条
+  }
+}
+
+function openEpisodeSheet(): void {
+  if (!episodes.value.length) {
+    toast('该短剧暂无可播放的分集', 'info')
+    return
+  }
+  commentsOpen.value = false
+  if (detailPullActive) resetDetailPullState()
+  episodesOpen.value = true
+  void refreshEpisodeProgress()
+  syncPlayerControls()
+}
+
+function closeEpisodeSheet(): void {
+  if (!episodesOpen.value) return
+  episodesOpen.value = false
+  syncPlayerControls()
+  if (props.pageActive && feedVisible.value) void nextTick(() => restoreFeedFocus())
+}
+
+function selectEpisodeFromSheet(index: number): void {
+  if (index < 0 || index >= episodes.value.length) return
+  const same = index === currentEpisodeIndex.value
+  closeEpisodeSheet()
+  if (same) return
+  void switchEpisode(index)
+}
+
+function selectEpisodeFromStrip(index: number): void {
+  if (index < 0 || index >= episodes.value.length) return
+  if (index !== currentEpisodeIndex.value) void switchEpisode(index)
+  if (props.pageActive && feedVisible.value) void nextTick(() => restoreFeedFocus())
+}
+
+function onDetailMetaWheel(event: WheelEvent): void {
+  if (!detailMode.value || !event.deltaY) return
+  event.preventDefault()
+  if (Date.now() < wheelLockUntil) return
+  wheelLockUntil = Date.now() + 420
+  stepEpisodeByGesture(event.deltaY > 0 ? 1 : -1)
+}
 
 const CONTROL_BUTTONS: VBoxPlayerControlButton[] = [
   'prev',
@@ -1032,6 +1170,7 @@ const CONTROL_BUTTONS: VBoxPlayerControlButton[] = [
 ]
 
 function openComments(): void {
+  episodesOpen.value = false
   commentsOpen.value = true
 }
 
@@ -1062,6 +1201,7 @@ function controlQualities(): Array<{ id: string; label: string; detail?: string 
 function buildControlsPatch(): VBoxPlayerControlsOptions {
   return {
     episodes: controlEpisodes(),
+    episodesExternal: true,
     activeEpisode: currentEpisodeIndex.value,
     qualities: controlQualities(),
     activeQuality: currentOption.value?.URL || '',
@@ -1078,7 +1218,8 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     miniProgress: miniProgressEnabled.value,
     introSec: introSec.value,
     outroSec: outroSec.value,
-    hidden: !props.pageActive || !feedVisible.value || commentsOpen.value,
+    hidden: !props.pageActive || !feedVisible.value || commentsOpen.value || episodesOpen.value,
+    loading: detailLoading.value || episodeLoading.value || playState.value === 'opening',
   }
 }
 
@@ -1148,6 +1289,9 @@ function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
       break
     case 'select-episode':
       if (typeof action.index === 'number') selectEpisode(action.index)
+      break
+    case 'episodes':
+      openEpisodeSheet()
       break
     case 'toggle-loop':
       toggleLoopEpisode()
@@ -1285,7 +1429,7 @@ function toSdkDanmakuItem(item: DanmakuItem): VBoxDanmakuItem {
 }
 
 function danmakuVisible(): boolean {
-  return props.pageActive && danmakuEnabled.value && !commentsOpen.value
+  return props.pageActive && danmakuEnabled.value && !commentsOpen.value && !episodesOpen.value
 }
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -1458,7 +1602,7 @@ watch(
   { deep: false },
 )
 
-watch([danmakuEnabled, commentsOpen, () => props.pageActive], () => {
+watch([danmakuEnabled, commentsOpen, episodesOpen, () => props.pageActive], () => {
   syncDanmakuSettings()
 })
 
@@ -1495,6 +1639,10 @@ watch(
     introSec.value,
     outroSec.value,
     commentsOpen.value,
+    episodesOpen.value,
+    detailLoading.value,
+    episodeLoading.value,
+    playState.value,
   ] as const,
   () => syncPlayerControls(),
 )
@@ -1509,6 +1657,15 @@ function persistCurrent(): void {
   const total = duration.value || currentOption.value?.Duration || ep.duration || 0
   if (time <= 0) return
   persistWatchRecord(http, detail, currentEpisodeIndex.value, ep.vid, time, total, loggedIn.value)
+  episodeProgress.value = {
+    ...episodeProgress.value,
+    [ep.vid]: {
+      positionMs: Math.max(0, Math.floor(time * 1000)),
+      durationMs: Math.max(0, Math.floor(total * 1000)),
+      updatedAt: Date.now(),
+    },
+  }
+  scheduleHandoffSave(120)
 }
 
 let lastSaveAt = 0
@@ -1608,6 +1765,7 @@ async function stopPlayback(clear = true): Promise<void> {
     currentTime.value = 0
     duration.value = 0
     progressPercent.value = 0
+    bufferSpeedBps.value = 0
     resetDanmaku()
   }
 }
@@ -1641,6 +1799,7 @@ async function startEpisode(
   currentTime.value = effectiveStart > 0 ? effectiveStart : 0
   duration.value = ep.duration || 0
   progressPercent.value = 0
+  bufferSpeedBps.value = 0
   try {
     const options =
       cachedOptions && cachedOptions.length ? cachedOptions : await getOptions(ep.vid)
@@ -1775,6 +1934,7 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, option: PlaybackOption, 
     handle.on('state', (state) => {
       if (token !== playToken || rawHandle !== handle) return
       playState.value = state
+      if (state !== 'playing' && state !== 'opening') bufferSpeedBps.value = 0
       if (state === 'paused') persistCurrent()
       if (state === 'playing' && playError.value) playError.value = ''
     }),
@@ -1783,6 +1943,9 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, option: PlaybackOption, 
     handle.on('progress', (progress) => {
       if (token !== playToken || rawHandle !== handle) return
       currentTime.value = Math.max(0, Number(progress.time) || 0)
+      if (typeof progress.bufferSpeedBps === 'number' && Number.isFinite(progress.bufferSpeedBps)) {
+        bufferSpeedBps.value = Math.max(0, progress.bufferSpeedBps)
+      }
       if (progress.duration && progress.duration > 0) duration.value = progress.duration
       else if (!duration.value && option.Duration > 0) duration.value = option.Duration
       const total = duration.value || option.Duration || 0
@@ -1793,6 +1956,7 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, option: PlaybackOption, 
             ? Math.max(0, Math.min(100, (currentTime.value / total) * 100))
             : 0
       maybePersistProgress()
+      maybeSaveHandoffProgress()
       maybePrefetchNextEpisode()
       maybeLoadNextDanmaku()
       maybeTriggerOutro()
@@ -1958,6 +2122,8 @@ async function activateSlide(cardId: string): Promise<void> {
   currentTime.value = 0
   duration.value = 0
   progressPercent.value = 0
+  bufferSpeedBps.value = 0
+  episodeProgress.value = {}
   introSec.value = null
   outroSec.value = null
   outroFired = false
@@ -1971,6 +2137,7 @@ async function activateSlide(cardId: string): Promise<void> {
     if (disposed || token !== playToken || !feedVisible.value) return
     applyDetailToCard(card, detail)
     currentDetail.value = detail
+    void refreshEpisodeProgress()
     let epIndex = 0
     let startSec = 0
     const direct = pendingDirect && pendingDirect.id === card.id ? pendingDirect : null
@@ -2084,6 +2251,137 @@ function selectEpisode(index: number): void {
   void switchEpisode(index)
 }
 
+/* ---------------- episode detail mode ---------------- */
+
+const detailPull = ref(0)
+const detailBounce = ref<-1 | 0 | 1>(0)
+let detailBounceTimer: ReturnType<typeof setTimeout> | null = null
+let detailPullPointerId = -1
+let detailPullActive = false
+let detailPullStartY = 0
+let detailPullMoved = false
+let detailStepGuardUntil = 0
+const DETAIL_SWIPE_THRESHOLD_PX = 44
+const DETAIL_PULL_LIMIT_PX = 22
+const DETAIL_STEP_GUARD_MS = 380
+
+function resetDetailPullState(): void {
+  detailPullActive = false
+  detailPullMoved = false
+  detailPullPointerId = -1
+  detailPull.value = 0
+  feedViewport.value?.classList.remove('is-detail-pulling')
+}
+
+function bumpDetailEdge(direction: 1 | -1): void {
+  if (detailBounceTimer) {
+    clearTimeout(detailBounceTimer)
+    detailBounceTimer = null
+  }
+  detailBounce.value = 0
+  void nextTick(() => {
+    if (disposed) return
+    detailBounce.value = direction
+    detailBounceTimer = setTimeout(() => {
+      detailBounceTimer = null
+      detailBounce.value = 0
+    }, 240)
+  })
+}
+
+/** 详情模式上下手势：只切当前短剧的上一集/下一集，边界回弹并提示，不切别的剧。 */
+function stepEpisodeByGesture(direction: 1 | -1): boolean {
+  if (!detailMode.value || !episodes.value.length) return false
+  const index = currentEpisodeIndex.value
+  if (index < 0) return false
+  if (direction > 0) {
+    if (index >= episodes.value.length - 1) {
+      bumpDetailEdge(1)
+      toast('已经是最后一集', 'info')
+      return false
+    }
+  } else {
+    if (index <= 0) {
+      bumpDetailEdge(-1)
+      toast('已经是第一集', 'info')
+      return false
+    }
+  }
+  const now = Date.now()
+  if (now < detailStepGuardUntil) return false
+  detailStepGuardUntil = now + DETAIL_STEP_GUARD_MS
+  wheelLockUntil = Math.max(wheelLockUntil, now + DETAIL_STEP_GUARD_MS)
+  void switchEpisode(index + direction)
+  return true
+}
+
+function enterDetailMode(): void {
+  if (detailMode.value) return
+  if (!episodes.value.length) {
+    toast('分集信息加载中，请稍后再试', 'info')
+    return
+  }
+  detailMode.value = true
+  closeEpisodeSheet()
+  resetDetailPullState()
+  wheelLockUntil = Date.now() + 280
+  detailStepGuardUntil = Date.now() + 280
+  scrollToSlide(displayIndex.value, false)
+  void refreshEpisodeProgress()
+  if (props.pageActive && feedVisible.value) void nextTick(() => restoreFeedFocus())
+}
+
+function exitDetailMode(): void {
+  if (!detailMode.value) return
+  detailMode.value = false
+  resetDetailPullState()
+  if (detailBounceTimer) {
+    clearTimeout(detailBounceTimer)
+    detailBounceTimer = null
+  }
+  detailBounce.value = 0
+  wheelLockUntil = Date.now() + 320
+  void nextTick(() => restoreFeedFocus())
+}
+
+function toggleDetailMode(): void {
+  if (detailMode.value) exitDetailMode()
+  else enterDetailMode()
+}
+
+watch(
+  () => currentCard.value?.id || '',
+  () => {
+    if (detailMode.value) exitDetailMode()
+    if (episodesOpen.value) {
+      episodesOpen.value = false
+      syncPlayerControls()
+    }
+    detailStepGuardUntil = 0
+    episodeProgress.value = {}
+  },
+)
+
+watch(feedVisible, (visible) => {
+  if (visible) return
+  if (detailMode.value) exitDetailMode()
+  if (episodesOpen.value) {
+    episodesOpen.value = false
+    syncPlayerControls()
+  }
+})
+
+watch(
+  () => props.pageActive,
+  (active) => {
+    if (active) return
+    if (episodesOpen.value) {
+      episodesOpen.value = false
+      syncPlayerControls()
+    }
+  },
+)
+
 /* ---------------- vertical swipe feed ---------------- */
 
 const feedScrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
@@ -2126,7 +2424,7 @@ function setSlideIndex(index: number): void {
 
 function goToSlide(index: number): void {
   const queue = displayQueue.value
-  if (!queue.length) return
+  if (!queue.length || detailMode.value) return
   const target = Math.max(0, Math.min(queue.length - 1, index))
   wheelLockUntil = Date.now() + 460
   if (target >= queue.length - 2) void loadMore(activeTab.value)
@@ -2137,7 +2435,7 @@ function onFeedScroll(): void {
   if (scrollTimer) clearTimeout(scrollTimer)
   scrollTimer = setTimeout(() => {
     scrollTimer = null
-    if (disposed || dragging || !feedVisible.value) return
+    if (disposed || dragging || !feedVisible.value || detailMode.value) return
     const viewport = feedWrap()
     if (!viewport) return
     const index = Math.round(viewport.scrollTop / Math.max(1, viewport.clientHeight))
@@ -2151,6 +2449,11 @@ function onFeedWheel(event: WheelEvent): void {
   if (!feedVisible.value || !event.deltaY) return
   event.preventDefault()
   if (Date.now() < wheelLockUntil) return
+  if (detailMode.value) {
+    wheelLockUntil = Date.now() + 420
+    stepEpisodeByGesture(event.deltaY > 0 ? 1 : -1)
+    return
+  }
   const queue = displayQueue.value
   if (!queue.length) return
   const direction = event.deltaY > 0 ? 1 : -1
@@ -2164,6 +2467,28 @@ function onFeedWheel(event: WheelEvent): void {
 
 function onFeedKeydown(event: KeyboardEvent): void {
   if (!feedVisible.value) return
+  if (detailMode.value) {
+    if (event.key === 'ArrowDown' || event.key === 'PageDown') {
+      event.preventDefault()
+      if (!event.repeat) stepEpisodeByGesture(1)
+      return
+    }
+    if (event.key === 'ArrowUp' || event.key === 'PageUp') {
+      event.preventDefault()
+      if (!event.repeat) stepEpisodeByGesture(-1)
+      return
+    }
+    if (event.key === ' ') {
+      event.preventDefault()
+      void togglePlayback()
+      return
+    }
+    if (event.key === 'Escape' && !episodesOpen.value) {
+      event.preventDefault()
+      exitDetailMode()
+    }
+    return
+  }
   if (event.key === 'ArrowDown' || event.key === 'PageDown') {
     event.preventDefault()
     goToSlide(displayIndex.value + 1)
@@ -2176,8 +2501,33 @@ function onFeedKeydown(event: KeyboardEvent): void {
   }
 }
 
+function onDetailPointerDown(event: PointerEvent): void {
+  if (episodesOpen.value) return
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  if (!event.isPrimary) return
+  if (isInteractiveFeedTarget(event.target)) return
+  const content = feedViewport.value
+  if (!content) return
+  detailPullActive = true
+  detailPullMoved = false
+  detailPullPointerId = event.pointerId
+  detailPullStartY = event.clientY
+  detailPull.value = 0
+  content.classList.add('is-detail-pulling')
+  try {
+    content.setPointerCapture(event.pointerId)
+  } catch {
+    // Pointer capture unavailable.
+  }
+}
+
 function onFeedPointerDown(event: PointerEvent): void {
-  if (!feedVisible.value || event.pointerType !== 'mouse' || event.button !== 0) return
+  if (!feedVisible.value) return
+  if (detailMode.value) {
+    onDetailPointerDown(event)
+    return
+  }
+  if (event.pointerType !== 'mouse' || event.button !== 0) return
   const viewport = feedWrap()
   const content = feedViewport.value
   if (!viewport || !content) return
@@ -2196,6 +2546,16 @@ function onFeedPointerDown(event: PointerEvent): void {
 }
 
 function onFeedPointerMove(event: PointerEvent): void {
+  if (detailMode.value) {
+    if (!detailPullActive || event.pointerId !== detailPullPointerId) return
+    const deltaY = event.clientY - detailPullStartY
+    if (Math.abs(deltaY) > DRAG_CLICK_THRESHOLD_PX) detailPullMoved = true
+    detailPull.value = Math.max(
+      -DETAIL_PULL_LIMIT_PX,
+      Math.min(DETAIL_PULL_LIMIT_PX, -deltaY * 0.28),
+    )
+    return
+  }
   if (!dragging || event.pointerId !== dragPointerId) return
   const viewport = feedWrap()
   if (!viewport) return
@@ -2204,7 +2564,29 @@ function onFeedPointerMove(event: PointerEvent): void {
   viewport.scrollTop = dragStartScroll - deltaY
 }
 
-function onFeedPointerUp(): void {
+function onFeedPointerUp(event?: PointerEvent): void {
+  if (detailPullActive) {
+    const pointerId = detailPullPointerId
+    const content = feedViewport.value
+    const deltaY = event ? event.clientY - detailPullStartY : 0
+    const moved = detailPullMoved
+    const cancelled = !event || event.type === 'pointercancel'
+    detailPullActive = false
+    detailPullMoved = false
+    detailPullPointerId = -1
+    content?.classList.remove('is-detail-pulling')
+    detailPull.value = 0
+    try {
+      content?.releasePointerCapture(pointerId)
+    } catch {
+      // No capture to release.
+    }
+    if (moved) suppressFeedClickUntil = Date.now() + 260
+    if (!cancelled && moved && Math.abs(deltaY) >= DETAIL_SWIPE_THRESHOLD_PX) {
+      stepEpisodeByGesture(deltaY < 0 ? 1 : -1)
+    }
+    return
+  }
   if (!dragging) return
   const wasDrag = dragMoved
   dragging = false
@@ -2235,7 +2617,7 @@ function isInteractiveFeedTarget(target: EventTarget | null): boolean {
 
 /** 点击视频区域切换暂停/继续；拖拽滚动后的 click 不触发。 */
 function onFeedClick(event: MouseEvent): void {
-  if (!feedVisible.value || !props.pageActive || commentsOpen.value) return
+  if (!feedVisible.value || !props.pageActive || commentsOpen.value || episodesOpen.value) return
   if (event.button !== 0) return
   if (Date.now() < suppressFeedClickUntil) return
   if (isInteractiveFeedTarget(event.target)) return
@@ -2262,21 +2644,22 @@ function restoreFeedFocus(): void {
   }
 }
 
-watch(
-  () => [feedVisible.value, activeTab.value, currentCard.value?.id || ''] as const,
-  ([visible, , id]) => {
-    if (!props.pageActive) return
-    if (!visible) {
-      void stopPlayback(false)
-      return
-    }
-    if (!id) return
-    void nextTick(() => {
-      restoreFeedFocus()
-      void activateSlide(id)
-    })
-  },
-)
+  watch(
+    () => [feedVisible.value, activeTab.value, currentCard.value?.id || ''] as const,
+    ([visible, , id]) => {
+      if (!props.pageActive) return
+      if (applyingHandoff) return
+      if (!visible) {
+        void stopPlayback(false)
+        return
+      }
+      if (!id) return
+      void nextTick(() => {
+        restoreFeedFocus()
+        void activateSlide(id)
+      })
+    },
+  )
 
 watch(
   () => props.pageActive,
@@ -2356,7 +2739,248 @@ watch(
   },
 )
 
+/* ---------------- popup window handoff (same plugin storage) ---------------- */
+
+const HANDOFF_STORAGE_KEY = 'hongguo.handoff.v1'
+const HANDOFF_MAX_AGE_MS = 180_000
+
+interface HandoffSnapshot {
+  version: number
+  savedAt: number
+  activeTab: FeedTab
+  categoryPlaying: boolean
+  recommendIndex: number
+  tabItems: FeedCard[]
+  tabRequest: FeedRequestState | null
+  tabHasMore: boolean
+  tabPages: number
+  categoryQueue: FeedCard[]
+  categoryIndex: number
+  cardId: string
+  detail: VideoDetail | null
+  episodeIndex: number
+  timeSec: number
+  durationSec: number
+  detailMode: boolean
+}
+
+let applyingHandoff = false
+let handoffSaveTimer: ReturnType<typeof setTimeout> | null = null
+let handoffSaving = false
+let handoffLastSaveAt = 0
+
+function buildHandoffSnapshot(): HandoffSnapshot | null {
+  const card = currentCard.value
+  const detail = currentDetail.value
+  if (!card || !detail || currentEpisodeIndex.value < 0 || !detail.episodes.length) return null
+  const state16 = tabStates['16']
+  return {
+    version: 1,
+    savedAt: Date.now(),
+    activeTab: activeTab.value,
+    categoryPlaying: categoryPlaying.value,
+    recommendIndex: recommendIndex.value,
+    tabItems: state16.items.map((item) => ({ ...item })),
+    tabRequest: state16.request
+      ? {
+          ...state16.request,
+          flow: state16.request.flow ? { ...state16.request.flow } : null,
+          filterIds: [...state16.request.filterIds],
+        }
+      : null,
+    tabHasMore: state16.hasMore,
+    tabPages: state16.pages,
+    categoryQueue: categoryQueue.value.map((item) => ({ ...item })),
+    categoryIndex: categoryIndex.value,
+    cardId: card.id,
+    detail: JSON.parse(JSON.stringify(detail)) as VideoDetail,
+    episodeIndex: currentEpisodeIndex.value,
+    timeSec: Math.max(0, currentTime.value),
+    durationSec: Math.max(0, duration.value || currentOption.value?.Duration || 0),
+    detailMode: detailMode.value,
+  }
+}
+
+async function saveHandoffNow(): Promise<void> {
+  const storage = vbox?.storage
+  if (
+    !storage ||
+    typeof storage.set !== 'function' ||
+    handoffSaving ||
+    disposed ||
+    applyingHandoff
+  ) {
+    return
+  }
+  const snapshot = buildHandoffSnapshot()
+  if (!snapshot) return
+  handoffSaving = true
+  handoffLastSaveAt = Date.now()
+  try {
+    await storage.set(HANDOFF_STORAGE_KEY, JSON.parse(JSON.stringify(snapshot)))
+  } catch {
+    // 状态接力只是增强；存储失败不影响正常播放
+  } finally {
+    handoffSaving = false
+  }
+}
+
+function scheduleHandoffSave(delay = 300): void {
+  if (handoffSaveTimer) clearTimeout(handoffSaveTimer)
+  handoffSaveTimer = setTimeout(() => {
+    handoffSaveTimer = null
+    if (!disposed) void saveHandoffNow()
+  }, delay)
+}
+
+function maybeSaveHandoffProgress(): void {
+  if (handoffSaving || applyingHandoff) return
+  if (Date.now() - handoffLastSaveAt < 1000) return
+  void saveHandoffNow()
+}
+
+function parseHandoffSnapshot(raw: unknown): HandoffSnapshot | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  if (row.version !== 1) return null
+  const savedAt = Number(row.savedAt) || 0
+  const now = Date.now()
+  if (!savedAt || savedAt > now + 5000 || now - savedAt > HANDOFF_MAX_AGE_MS) return null
+  const detail = row.detail as VideoDetail | null
+  if (!detail || typeof detail !== 'object' || !detail.series?.id || !Array.isArray(detail.episodes)) {
+    return null
+  }
+  if (!detail.episodes.length) return null
+  const episodeIndex = Math.floor(Number(row.episodeIndex))
+  if (!Number.isFinite(episodeIndex) || episodeIndex < 0 || episodeIndex >= detail.episodes.length) {
+    return null
+  }
+  const rawTab = row.activeTab
+  const activeTabValue: FeedTab = rawTab === '16' || rawTab === '39' || rawTab === '36' ? rawTab : '16'
+  const parseCards = (value: unknown): FeedCard[] =>
+    Array.isArray(value)
+      ? value.map(normalizeStoredCard).filter((item): item is FeedCard => !!item)
+      : []
+  const tabItems = parseCards(row.tabItems)
+  const categoryQueue = parseCards(row.categoryQueue)
+  const queue = activeTabValue === '16' ? tabItems : categoryQueue
+  if (!queue.length) return null
+  const cardId = typeof row.cardId === 'string' ? row.cardId : ''
+  const detailCardId = String(detail.series.id || '')
+  if (cardId && detailCardId && cardId !== detailCardId) return null
+  let index =
+    activeTabValue === '16'
+      ? Math.floor(Number(row.recommendIndex))
+      : Math.floor(Number(row.categoryIndex))
+  if (!Number.isFinite(index)) index = 0
+  index = Math.max(0, Math.min(queue.length - 1, index))
+  if (detailCardId && queue[index]?.id !== detailCardId) {
+    const found = queue.findIndex((item) => item.id === detailCardId)
+    if (found >= 0) index = found
+    else return null
+  }
+  const recommendIndexValue =
+    activeTabValue === '16' ? index : Math.max(0, Math.floor(Number(row.recommendIndex) || 0))
+  const categoryIndexValue =
+    activeTabValue === '16' ? Math.max(0, Math.floor(Number(row.categoryIndex) || 0)) : index
+  return {
+    version: 1,
+    savedAt,
+    activeTab: activeTabValue,
+    categoryPlaying: row.categoryPlaying === true && categoryQueue.length > 0,
+    recommendIndex: Math.max(0, Math.min(Math.max(0, tabItems.length - 1), recommendIndexValue)),
+    tabItems,
+    tabRequest: normalizeStoredFeedRequest(row.tabRequest),
+    tabHasMore: row.tabHasMore !== false,
+    tabPages: Math.max(1, Math.floor(Number(row.tabPages) || 1)),
+    categoryQueue,
+    categoryIndex: categoryIndexValue,
+    cardId: detailCardId || cardId,
+    detail,
+    episodeIndex,
+    timeSec: Math.max(0, Number(row.timeSec) || 0),
+    durationSec: Math.max(0, Number(row.durationSec) || 0),
+    detailMode: row.detailMode === true,
+  }
+}
+
+async function restoreHandoffState(): Promise<boolean> {
+  const storage = vbox?.storage
+  if (!storage || typeof storage.get !== 'function') return false
+  let snapshot: HandoffSnapshot | null = null
+  try {
+    const raw = await storage.get<unknown>(HANDOFF_STORAGE_KEY)
+    if (disposed) return false
+    snapshot = parseHandoffSnapshot(raw)
+  } catch {
+    return false
+  }
+  if (!snapshot || !snapshot.detail) return false
+  applyingHandoff = true
+  try {
+    const state16 = tabStates['16']
+    state16.items = snapshot.tabItems
+    state16.request = snapshot.tabRequest
+    state16.hasMore = snapshot.tabHasMore
+    state16.pages = snapshot.tabPages
+    state16.loaded = snapshot.tabItems.length > 0
+    state16.loading = false
+    state16.loadingMore = false
+    state16.error = ''
+    state16.moreError = ''
+    state16.token += 1
+    categoryQueue.value = snapshot.categoryQueue
+    categoryIndex.value = snapshot.categoryIndex
+    categoryPlaying.value = snapshot.categoryPlaying
+    recommendIndex.value = snapshot.recommendIndex
+    activeTab.value = snapshot.activeTab
+    currentDetail.value = snapshot.detail
+    currentEpisodeIndex.value = snapshot.episodeIndex
+    detailMode.value = snapshot.detailMode
+    episodeProgress.value = {}
+    currentTime.value = snapshot.timeSec
+    duration.value = snapshot.durationSec
+    playState.value = 'opening'
+    initialOpening.value = false
+    firstActivationDone = true
+    const card = currentCard.value
+    if (card) applyDetailToCard(card, snapshot.detail)
+    void refreshEpisodeProgress()
+    await nextTick()
+  } finally {
+    applyingHandoff = false
+  }
+  if (disposed) return false
+  const token = ++playToken
+  await startEpisode(snapshot.episodeIndex, snapshot.timeSec, token)
+  if (!disposed && feedVisible.value) void nextTick(restoreFeedFocus)
+  return true
+}
+
+watch(
+  () => [
+    activeTab.value,
+    recommendIndex.value,
+    categoryIndex.value,
+    categoryPlaying.value,
+    currentCard.value?.id || '',
+    currentDetail.value?.series.id || '',
+    currentEpisodeIndex.value,
+    detailMode.value,
+  ] as const,
+  () => scheduleHandoffSave(260),
+)
+
 let disposed = false
+
+watch(
+  () => props.pageActive && feedVisible.value,
+  (active) => {
+    if (active) startHudClock()
+    else stopHudClock()
+  },
+  { immediate: true },
+)
 
 function onPageHide(): void {
   persistCurrent()
@@ -2381,6 +3005,14 @@ onMounted(() => {
     activeTab.value = '16'
   }
   void (async () => {
+    if (props.handoff) {
+      const restored = await restoreHandoffState()
+      if (disposed) return
+      if (restored) {
+        ensureTabLoaded(activeTab.value)
+        return
+      }
+    }
     if (!directPlay) {
       const restored = await restoreFeedState()
       if (disposed) return
@@ -2393,7 +3025,12 @@ onMounted(() => {
     if (activeTab.value === '16') ensureTabLoaded('16')
   })()
   void refreshAuth()
-  window.addEventListener('vbox:controls-visible', onHostControlsVisible)
+  const controlsApi = vbox?.player?.controls
+  if (controlsApi && typeof controlsApi.onVisibility === 'function') {
+    stopControlsVisibility = controlsApi.onVisibility(setControlsVisible)
+  } else {
+    window.addEventListener('vbox:controls-visible', onLegacyControlsVisible)
+  }
   if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide)
 })
 
@@ -2405,11 +3042,18 @@ onBeforeUnmount(() => {
   persistCurrent()
   persistFeedState()
   void savePreferences()
-  window.removeEventListener('vbox:controls-visible', onHostControlsVisible)
+  if (stopControlsVisibility) {
+    stopControlsVisibility()
+    stopControlsVisibility = null
+  }
+  window.removeEventListener('vbox:controls-visible', onLegacyControlsVisible)
   if (scrollTimer) clearTimeout(scrollTimer)
   if (bufferingOverlayTimer) clearTimeout(bufferingOverlayTimer)
   if (prefsSaveTimer) clearTimeout(prefsSaveTimer)
   if (feedPersistTimer) clearTimeout(feedPersistTimer)
+  if (detailBounceTimer) clearTimeout(detailBounceTimer)
+  if (handoffSaveTimer) clearTimeout(handoffSaveTimer)
+  stopHudClock()
   cancelNeighborPrefetch()
   if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide)
   void stopHandleOnly()
@@ -2425,7 +3069,12 @@ onBeforeUnmount(() => {
       'is-cover-view': !feedVisible,
       'is-ui-hidden': !controlsVisible && feedVisible,
       'is-video-opening': videoOpening && initialOpening,
+      'is-detail-mode': detailMode,
+      'is-detail-pulling': detailPullActive && detailPullMoved,
+      'is-detail-bounce-prev': detailBounce === -1,
+      'is-detail-bounce-next': detailBounce === 1,
     }"
+    :style="{ '--hg-detail-pull': `${detailPull}px` }"
   >
     <div v-if="!available" class="hg-no-host">
       <span class="hg-no-host-mark"><AppIcon name="clapperboard" :size="30" /></span>
@@ -2435,12 +3084,23 @@ onBeforeUnmount(() => {
 
     <template v-else>
       <FeedTopBar
+        data-vbox-controls-hover
         :active-tab="activeTab"
         :tabs="TABS"
+        :detail-mode="detailMode"
+        :series-title="currentSeriesTitle"
         @select="selectTab"
         @search="goSearch"
         @mine="goMine"
-      />
+        @exit-detail="exitDetailMode"
+      >
+        <template #hud>
+          <div v-if="feedVisible && detailMode" class="hg-player-hud" aria-hidden="true">
+            <span class="hg-player-hud-time">{{ clockText || '--:--:--' }}</span>
+            <span class="hg-player-hud-speed">↓ {{ speedText }}</span>
+          </div>
+        </template>
+      </FeedTopBar>
 
       <CoverWall
         v-if="!feedVisible"
@@ -2466,7 +3126,11 @@ onBeforeUnmount(() => {
             ref="feedViewport"
             class="hg-feed-viewport"
             tabindex="0"
-            aria-label="上下滑动切换推荐短剧，点击视频区域暂停或继续播放"
+            :aria-label="
+              detailMode
+                ? '上下滑动切换当前剧集，点击视频区域暂停或继续播放'
+                : '上下滑动切换推荐短剧，点击视频区域暂停或继续播放'
+            "
             @click="onFeedClick"
             @wheel="onFeedWheel"
             @keydown="onFeedKeydown"
@@ -2530,6 +3194,7 @@ onBeforeUnmount(() => {
 
         <template v-if="currentCard">
           <ImmersiveActionRail
+            data-vbox-controls-hover
             :liked="currentLiked"
             :favorited="currentFavorited"
             :danmaku-enabled="danmakuEnabled"
@@ -2546,11 +3211,20 @@ onBeforeUnmount(() => {
           />
 
           <FeedMetaPanel
+            data-vbox-controls-hover
             :title="currentDetail ? currentSeriesTitle : '正在加载短剧…'"
             :description="currentDetail ? currentDescription : '正在获取短剧信息与分集列表'"
             :tags="currentTags"
             :episode-number="currentEpisode ? currentEpisodeValueNumber() : 0"
             :episode-total="currentEpisode ? currentEpisodeTotal : 0"
+            :episodes-available="episodesAvailable"
+            :detail-mode="detailMode"
+            :episodes="episodes"
+            :active-episode-index="currentEpisodeIndex"
+            @open-episodes="openEpisodeSheet"
+            @detail-toggle="toggleDetailMode"
+            @select-episode="selectEpisodeFromStrip"
+            @wheel="onDetailMetaWheel"
           />
 
 
@@ -2572,10 +3246,14 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="hg-ghost-btn"
-                :disabled="displayIndex >= displayQueue.length - 1"
-                @click="goToSlide(displayIndex + 1)"
+                :disabled="
+                  detailMode
+                    ? currentEpisodeIndex >= episodes.length - 1
+                    : displayIndex >= displayQueue.length - 1
+                "
+                @click="detailMode ? stepEpisodeByGesture(1) : goToSlide(displayIndex + 1)"
               >
-                下一部
+                {{ detailMode ? '下一集' : '下一部' }}
               </button>
             </div>
           </div>
@@ -2613,6 +3291,19 @@ onBeforeUnmount(() => {
         @need-login="needLoginFromDrawer"
         @danmaku-sent="onDanmakuSent"
         @comment-sent="onCommentSent"
+      />
+
+      <EpisodeSheet
+        :open="episodesOpen"
+        :episodes="episodes"
+        :active-index="currentEpisodeIndex"
+        :series-title="currentSeriesTitle"
+        :series-cover="currentDetail?.series.cover || currentCard?.cover || ''"
+        :series-description="currentDescription"
+        :episode-count="currentEpisodeTotal"
+        :progress="sheetProgress"
+        @close="closeEpisodeSheet"
+        @select="selectEpisodeFromSheet"
       />
     </template>
   </section>

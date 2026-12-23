@@ -85,3 +85,5 @@ node scripts/update-index.mjs \
 - `sha256`：包的 SHA-256（VBox 下载后校验）
 - `size`：包大小（字节）
 - `permissions` / `net`：列表预览用，安装时仍以包内 `plugin.json` 为准
+- `order`：插件条目可选排序值（升序；缺省 `100`，同值保持索引中的先后顺序）
+- `icon`：插件条目可选图标 HTTPS 地址（建议 256×256 PNG / WebP / JPG），用于设置页插件列表展示
