@@ -4,11 +4,13 @@
 import { computed } from 'vue'
 import { ArrowLeftIcon } from '@solar-icons/vue/linear/arrow-left'
 import { ArrowRightIcon } from '@solar-icons/vue/linear/arrow-right'
+import { CalendarIcon } from '@solar-icons/vue/linear/calendar'
 import { ChatRoundLineIcon } from '@solar-icons/vue/linear/chat-round-line'
 import { ChatDotsIcon } from '@solar-icons/vue/linear/chat-dots'
 import { CheckCircleIcon } from '@solar-icons/vue/linear/check-circle'
 import { ClapperboardIcon } from '@solar-icons/vue/linear/clapperboard'
 import { CloseIcon } from '@solar-icons/vue/linear/close'
+import { CompassIcon } from '@solar-icons/vue/linear/compass'
 import { CopyIcon } from '@solar-icons/vue/linear/copy'
 import { DangerTriangleIcon } from '@solar-icons/vue/linear/danger-triangle'
 import { HeartIcon } from '@solar-icons/vue/linear/heart'
@@ -24,6 +26,7 @@ import { MenuDotsIcon } from '@solar-icons/vue/linear/menu-dots'
 import { PauseIcon } from '@solar-icons/vue/linear/pause'
 import { PlayIcon } from '@solar-icons/vue/linear/play'
 import { PlaylistIcon } from '@solar-icons/vue/linear/playlist'
+import { RankingIcon } from '@solar-icons/vue/linear/ranking'
 import { RefreshIcon } from '@solar-icons/vue/linear/refresh'
 import { RepeatIcon } from '@solar-icons/vue/linear/repeat'
 import { SkipNextIcon } from '@solar-icons/vue/linear/skip-next'
@@ -51,6 +54,9 @@ const props = withDefaults(
 const ICONS = {
   home: HomeIcon,
   search: MagnifierIcon,
+  compass: CompassIcon,
+  ranking: RankingIcon,
+  calendar: CalendarIcon,
   wand: MagicWandIcon,
   history: HistoryIcon,
   user: UserIcon,

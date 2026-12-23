@@ -17,7 +17,10 @@ withDefaults(
 
 const emit = defineEmits<{
   (e: 'select', tab: FeedTab): void
+  (e: 'ai'): void
   (e: 'search'): void
+  (e: 'discover'): void
+  (e: 'rank'): void
   (e: 'mine'): void
   (e: 'exitDetail'): void
 }>()
@@ -57,6 +60,17 @@ const emit = defineEmits<{
         >
           {{ tab.label }}
         </button>
+        <button
+          type="button"
+          role="tab"
+          class="hg-tab hg-tab--ai"
+          aria-selected="false"
+          aria-label="打开 AI 剧频道"
+          title="AI 剧频道"
+          @click="emit('ai')"
+        >
+          AI剧
+        </button>
       </nav>
 
       <div class="hg-top-actions vbox-toolbar" role="group" aria-label="快捷操作">
@@ -68,6 +82,24 @@ const emit = defineEmits<{
           @click="emit('search')"
         >
           <AppIcon name="search" :size="20" />
+        </button>
+        <button
+          type="button"
+          class="hg-top-icon-btn hg-discover-btn vbox-icon-btn"
+          aria-label="找剧筛选"
+          title="找剧"
+          @click="emit('discover')"
+        >
+          <AppIcon name="compass" :size="20" />
+        </button>
+        <button
+          type="button"
+          class="hg-top-icon-btn hg-rank-btn vbox-icon-btn"
+          aria-label="排行榜"
+          title="榜单"
+          @click="emit('rank')"
+        >
+          <AppIcon name="ranking" :size="20" />
         </button>
         <button
           type="button"

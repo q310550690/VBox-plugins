@@ -9,7 +9,8 @@ import PosterCard from '../components/PosterCard.vue'
 import type { SearchItem } from '../api/types'
 import { formatCount } from '../format'
 import { friendlyServiceError } from '../services/app-response'
-import { loadSearchPage, type SearchState } from '../services/search'
+import { loadRankPage } from '../services/rank'
+import { loadSearchPage, loadSearchSuggestions, searchTabType, type SearchState } from '../services/search'
 import { createVboxHttp, getVbox } from '../vbox-client'
 import type { HttpFn } from '../protocol/types'
 
@@ -21,7 +22,7 @@ const props = withDefaults(
   { initialQuery: '', requestKey: '' },
 )
 
-const HOT_KEYWORDS = [
+const DEFAULT_HOT_KEYWORDS = [
   '重生',
   '逆袭',
   '都市',
@@ -67,6 +68,9 @@ const error = ref('')
 const moreError = ref('')
 const formError = ref('')
 const searchHistory = ref<string[]>([])
+const hotKeywords = ref<string[]>([...DEFAULT_HOT_KEYWORDS])
+const suggestions = ref<string[]>([])
+const searchType = ref<'short' | 'comic'>('short')
 
 const canRefresh = computed(() => ready.value && !loading.value && !!activeQuery.value.trim())
 const resultStatusText = computed(() => {
@@ -85,6 +89,61 @@ const resultScrollRef = ref<{
 let disposed = false
 let requestToken = 0
 let lastAutoKey = ''
+let suggestionToken = 0
+let suggestionTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearSuggestions(): void {
+  suggestionToken += 1
+  if (suggestionTimer) {
+    clearTimeout(suggestionTimer)
+    suggestionTimer = null
+  }
+  suggestions.value = []
+}
+
+function scheduleSuggestions(value: string): void {
+  const keyword = value.trim()
+  if (!ready.value || !http || !keyword || keyword === activeQuery.value) {
+    clearSuggestions()
+    return
+  }
+  if (suggestionTimer) clearTimeout(suggestionTimer)
+  suggestionTimer = setTimeout(() => {
+    suggestionTimer = null
+    void fetchSuggestions(keyword)
+  }, 220)
+}
+
+async function fetchSuggestions(keyword: string): Promise<void> {
+  const client = http
+  if (!client || disposed) return
+  const token = ++suggestionToken
+  try {
+    const rows = await loadSearchSuggestions(client, keyword, Date.now())
+    if (disposed || token !== suggestionToken || query.value.trim() !== keyword) return
+    suggestions.value = rows.slice(0, 8)
+  } catch {
+    if (!disposed && token === suggestionToken && query.value.trim() === keyword) {
+      suggestions.value = []
+    }
+  }
+}
+
+async function loadHotKeywords(): Promise<void> {
+  const client = http
+  if (!client) return
+  try {
+    const page = await loadRankPage(client, 'all', 1)
+    if (disposed) return
+    const titles = page.items
+      .map((item) => item.title.trim())
+      .filter(Boolean)
+      .slice(0, 10)
+    if (titles.length) hotKeywords.value = titles
+  } catch {
+    // Keep the bundled fallback keywords when the public rank is unavailable.
+  }
+}
 
 function scrollResultTop(): void {
   void nextTick(() => resultScrollRef.value?.setScrollTop?.(0))
@@ -102,6 +161,7 @@ function onResultScroll(): void {
 
 function resetResults(): void {
   requestToken += 1
+  clearSuggestions()
   scrollResultTop()
   items.value = []
   state.value = null
@@ -183,6 +243,7 @@ async function runSearch(keyword: string): Promise<void> {
   const text = keyword.trim()
   if (!text) return
   rememberSearch(text)
+  clearSuggestions()
   const token = ++requestToken
   scrollResultTop()
   activeQuery.value = text
@@ -197,7 +258,13 @@ async function runSearch(keyword: string): Promise<void> {
   moreError.value = ''
   formError.value = ''
   try {
-    const result = await loadSearchPage(client, text, undefined, Date.now())
+    const result = await loadSearchPage(
+      client,
+      text,
+      undefined,
+      Date.now(),
+      searchTabType(searchType.value),
+    )
     if (disposed || token !== requestToken) return
     items.value = result.page.items
     state.value = result.state
@@ -266,6 +333,7 @@ function submitSearch(): void {
     return
   }
   if (loading.value) return
+  clearSuggestions()
   const target = `#/search?q=${encodeURIComponent(keyword)}`
   if (typeof location !== 'undefined' && location.hash !== target) {
     location.hash = target
@@ -277,6 +345,15 @@ function submitSearch(): void {
 function pickKeyword(keyword: string): void {
   query.value = keyword
   submitSearch()
+}
+
+function changeSearchType(kind: 'short' | 'comic'): void {
+  if (searchType.value === kind) return
+  searchType.value = kind
+  clearSuggestions()
+  if (activeQuery.value.trim()) {
+    void runSearch(activeQuery.value.trim())
+  }
 }
 
 function refreshSearch(): void {
@@ -356,8 +433,17 @@ watch(
   },
 )
 
+watch(query, (value) => {
+  if (value.trim() === activeQuery.value) {
+    clearSuggestions()
+    return
+  }
+  scheduleSuggestions(value)
+})
+
 onMounted(() => {
   void loadSearchHistory()
+  void loadHotKeywords()
   void nextTick(() => {
     if (disposed) return
     applyInitialQuery()
@@ -367,6 +453,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true
   requestToken += 1
+  clearSuggestions()
 })
 </script>
 
@@ -433,6 +520,43 @@ onBeforeUnmount(() => {
           </form>
         </section>
 
+        <div class="hg-search-types vbox-segmented" role="tablist" aria-label="搜索内容类型">
+          <button
+            type="button"
+            role="tab"
+            class="vbox-segmented__item"
+            :class="{ 'is-active': searchType === 'short' }"
+            :aria-selected="searchType === 'short'"
+            @click="changeSearchType('short')"
+          >
+            短剧
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="vbox-segmented__item"
+            :class="{ 'is-active': searchType === 'comic' }"
+            :aria-selected="searchType === 'comic'"
+            @click="changeSearchType('comic')"
+          >
+            漫剧
+          </button>
+        </div>
+
+        <section v-if="suggestions.length" class="hg-search-suggestions" aria-label="搜索联想">
+          <button
+            v-for="word in suggestions"
+            :key="word"
+            type="button"
+            class="hg-search-suggestion"
+            :title="word"
+            @click="pickKeyword(word)"
+          >
+            <AppIcon name="search" :size="13" />
+            <span class="hg-search-suggestion-text">{{ word }}</span>
+          </button>
+        </section>
+
         <section class="vbox-search-history" aria-labelledby="hg-search-history-title">
           <div class="vbox-search-panel-head">
             <h2 id="hg-search-history-title" class="vbox-search-panel-title">搜索历史</h2>
@@ -472,11 +596,11 @@ onBeforeUnmount(() => {
 
       <section class="vbox-search-hot" aria-labelledby="hg-search-hot-title">
         <div class="vbox-search-panel-head">
-          <h2 id="hg-search-hot-title" class="vbox-search-panel-title">热搜</h2>
+          <h2 id="hg-search-hot-title" class="vbox-search-panel-title">热门短剧</h2>
         </div>
         <div class="vbox-search-hot-tags">
           <button
-            v-for="(word, index) in HOT_KEYWORDS"
+            v-for="(word, index) in hotKeywords"
             :key="word"
             type="button"
             class="vbox-search-hot-tag"
@@ -569,7 +693,7 @@ onBeforeUnmount(() => {
             清空关键词
           </button>
           <button
-            v-for="word in HOT_KEYWORDS.slice(0, 3)"
+            v-for="word in hotKeywords.slice(0, 3)"
             :key="word"
             type="button"
             class="vbox-btn vbox-btn--sm"
@@ -640,3 +764,55 @@ onBeforeUnmount(() => {
     </section>
   </section>
 </template>
+
+<style scoped>
+.hg-search-types {
+  align-self: flex-start;
+  margin-top: var(--space-2);
+}
+
+.hg-search-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-card, var(--surface-2));
+}
+
+.hg-search-suggestion {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--text-regular, var(--text));
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.hg-search-suggestion:hover {
+  background: var(--surface-2, rgba(255, 255, 255, 0.06));
+  color: var(--text);
+}
+
+.hg-search-suggestion-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hg-search-suggestion .app-icon {
+  flex: none;
+  color: var(--text-faint, var(--text-muted));
+}
+</style>

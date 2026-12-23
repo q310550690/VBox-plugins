@@ -76,12 +76,114 @@ export interface SearchCursor {
   searchId: string
 }
 
+export type SearchContentKind = 'short' | 'comic'
+
 export interface SearchPage {
   items: SearchItem[]
   nextOffset: number
   passback: string
   searchId: string
   hasMore: boolean
+}
+
+export interface DiscoveryOption {
+  id: string
+  label: string
+}
+
+export interface DiscoveryGroup {
+  type: string
+  label: string
+  options: DiscoveryOption[]
+}
+
+export interface DiscoveryItem extends SeriesSummary {
+  vid: string
+  score: string
+  playCount: number
+}
+
+export interface DiscoveryCursor {
+  offset: number
+  sessionId: string
+  page: number
+}
+
+export interface DiscoveryPage {
+  items: DiscoveryItem[]
+  groups: DiscoveryGroup[]
+  next: DiscoveryCursor | null
+}
+
+export type RankBoardKey = 'all' | 'real' | 'comic' | 'ai' | 'subscribe'
+
+export interface RankItem extends SeriesSummary {
+  rank: number
+  heat: string
+  score: string
+  favorite: string
+  like: string
+  topics: string[]
+  statusTags: string[]
+  reservationOnly: boolean
+  expectedPublishText: string
+  subscribeText: string
+}
+
+export interface RankPage {
+  board: RankBoardKey
+  items: RankItem[]
+  page: number
+  totalPages: number
+  updatedText: string
+  hasMore: boolean
+}
+
+export type ActorRankBoardKey = 'drama_stars' | 'starlight'
+
+export interface ActorRankItem {
+  id: string
+  name: string
+  avatar: string
+  rank: number
+  heat: string
+  description: string
+}
+
+export interface ActorRankCursor {
+  offset: number
+  sessionId: string
+}
+
+export interface ActorRankPage {
+  board: ActorRankBoardKey
+  items: ActorRankItem[]
+  next: ActorRankCursor | null
+}
+
+export interface SeriesReviewItem {
+  id: string
+  author: string
+  text: string
+  /** Server timestamp in seconds; 0 when absent. */
+  createdAt: number
+  likes: number
+  score: number
+}
+
+export interface SeriesReviewPage {
+  items: SeriesReviewItem[]
+  total: number | null
+  averageScore: number
+  bookName: string
+  nextOffset: number
+  hasMore: boolean
+}
+
+export interface RelatedWorkItem extends SeriesSummary {
+  upcoming: boolean
+  season: string
+  seasonNumber: number
 }
 
 export interface Episode {

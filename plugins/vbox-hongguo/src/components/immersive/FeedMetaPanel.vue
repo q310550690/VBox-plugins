@@ -12,6 +12,10 @@ const props = withDefaults(
     title: string
     description: string
     tags: string[]
+    metaLine?: string
+    castLine?: string
+    following?: boolean
+    followAvailable?: boolean
     episodeNumber: number
     episodeTotal?: number
     episodesAvailable?: boolean
@@ -20,6 +24,10 @@ const props = withDefaults(
     activeEpisodeIndex?: number
   }>(),
   {
+    metaLine: '',
+    castLine: '',
+    following: false,
+    followAvailable: false,
     episodeTotal: 0,
     episodesAvailable: false,
     detailMode: false,
@@ -32,6 +40,9 @@ const emit = defineEmits<{
   (e: 'open-episodes'): void
   (e: 'detail-toggle'): void
   (e: 'select-episode', index: number): void
+  (e: 'open-related'): void
+  (e: 'open-reviews'): void
+  (e: 'toggle-follow'): void
 }>()
 
 const stripRef = ref<HTMLElement | null>(null)
@@ -150,6 +161,29 @@ watch(
       <p class="hg-desc">{{ description }}</p>
       <div v-if="tags.length" class="hg-tags">
         <span v-for="tag in tags" :key="tag">{{ tag }}</span>
+      </div>
+      <p v-if="detailMode && metaLine" class="hg-detail-facts">{{ metaLine }}</p>
+      <p v-if="detailMode && castLine" class="hg-detail-cast">{{ castLine }}</p>
+
+      <div v-if="detailMode" class="hg-detail-actions" role="group" aria-label="剧集操作">
+        <button type="button" class="hg-detail-action" @click="emit('open-related')">
+          <AppIcon name="list" :size="12" />
+          <span>相关作品</span>
+        </button>
+        <button type="button" class="hg-detail-action" @click="emit('open-reviews')">
+          <AppIcon name="message" :size="12" />
+          <span>剧评</span>
+        </button>
+        <button
+          v-if="followAvailable"
+          type="button"
+          class="hg-detail-action"
+          :class="{ 'is-active': following }"
+          @click="emit('toggle-follow')"
+        >
+          <AppIcon :name="following ? 'check' : 'star'" :size="12" />
+          <span>{{ following ? '已追更' : '追更' }}</span>
+        </button>
       </div>
 
       <div

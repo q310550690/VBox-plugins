@@ -1,19 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Search orchestration: signed App API search with unsigned web fallback,
 // preserving the upstream passback/search_id cursor for pagination.
-import { APP_HOST_A, PATHS, SEARCH_PAGE_SIZE, searchRequest } from '../api/endpoints'
-import { parseSearchPage } from '../api/normalize'
+import {
+  APP_HOST_A,
+  PATHS,
+  SEARCH_PAGE_SIZE,
+  appSearchSuggestRequest,
+  searchRequest,
+} from '../api/endpoints'
+import { parseSearchPage, parseSearchSuggestions } from '../api/normalize'
 import type { SearchCursor, SearchItem, SearchPage } from '../api/types'
 import { RECOMMEND_UNSIGNED_UA, signAppRequest } from '../protocol/recommend-sign'
 import type { HttpFn } from '../protocol/types'
 import { decodeAppRoot, serviceError, type ServiceError } from './app-response'
+import { signedAppJson } from './app-request'
 import { getRecommendIdentity } from './recommend'
 
 export const MAX_SEARCH_PAGES = 12
 export const MAX_SEARCH_QUERY_LENGTH = 200
+export const SEARCH_TAB_SHORT = '11'
+export const SEARCH_TAB_COMIC = '19'
+
+export function searchTabType(kind: string): string {
+  return kind === 'comic' ? SEARCH_TAB_COMIC : SEARCH_TAB_SHORT
+}
 
 export interface SearchState extends SearchCursor {
   query: string
+  tabType: string
   unsigned: boolean
   pageCount: number
   /** 已抓取但超出当前展示页的缓冲结果，下一页优先返回。 */
@@ -27,9 +41,10 @@ export interface SearchLoadResult {
   state: SearchState
 }
 
-export function createSearchState(query = ''): SearchState {
+export function createSearchState(query = '', tabType = SEARCH_TAB_SHORT): SearchState {
   return {
     query: query.trim(),
+    tabType: tabType === SEARCH_TAB_COMIC ? SEARCH_TAB_COMIC : SEARCH_TAB_SHORT,
     offset: 0,
     passback: '',
     searchId: '',
@@ -67,6 +82,7 @@ function queryParams(keyword: string, state: SearchState): Record<string, string
   return {
     query: keyword,
     tab_name: 'feed',
+    tab_type: state.tabType,
     search_source: '1',
     offset: String(offset),
     count: String(SEARCH_PAGE_SIZE),
@@ -91,7 +107,7 @@ async function requestSigned(
     now,
   )
   const result = await http('GET', signed.url, signed.headers, undefined, 12_000)
-  return parseSearchPage(decodeAppRoot(result, '搜索接口'))
+  return parseSearchPage(decodeAppRoot(result, '搜索接口'), state.tabType)
 }
 
 async function requestUnsigned(
@@ -99,11 +115,15 @@ async function requestUnsigned(
   keyword: string,
   state: SearchState,
 ): Promise<SearchPage> {
-  const spec = searchRequest(keyword, {
-    offset: state.offset,
-    passback: state.passback,
-    searchId: state.searchId,
-  })
+  const spec = searchRequest(
+    keyword,
+    {
+      offset: state.offset,
+      passback: state.passback,
+      searchId: state.searchId,
+    },
+    state.tabType,
+  )
   const result = await http(
     'GET',
     spec.url,
@@ -114,7 +134,20 @@ async function requestUnsigned(
     undefined,
     12_000,
   )
-  return parseSearchPage(decodeAppRoot(result, '搜索接口'))
+  return parseSearchPage(decodeAppRoot(result, '搜索接口'), state.tabType)
+}
+
+/** Signed App search-suggestion feed; UI debounces and treats failures as empty. */
+export async function loadSearchSuggestions(
+  http: HttpFn,
+  query: string,
+  now = Date.now(),
+): Promise<string[]> {
+  const keyword = String(query ?? '').trim()
+  if (!keyword) return []
+  if (keyword.length > MAX_SEARCH_QUERY_LENGTH) return []
+  const root = await signedAppJson(http, appSearchSuggestRequest(keyword), now, '搜索联想接口')
+  return parseSearchSuggestions(root)
 }
 
 function terminalHostFailure(error: unknown): boolean {
@@ -134,17 +167,22 @@ export async function loadSearchPage(
   query: string,
   state?: SearchState,
   now = Date.now(),
+  tabType = SEARCH_TAB_SHORT,
 ): Promise<SearchLoadResult> {
   const keyword = normalizeQuery(query)
+  const wantedTab =
+    state?.tabType ||
+    (tabType === SEARCH_TAB_COMIC || tabType === 'comic' ? SEARCH_TAB_COMIC : SEARCH_TAB_SHORT)
   const initial: SearchState = state
     ? {
-        ...createSearchState(keyword),
+        ...createSearchState(keyword, state.tabType),
         ...state,
         query: keyword,
+        tabType: wantedTab,
         pending: normalizePending(state.pending),
         apiHasMore: state.apiHasMore !== false,
       }
-    : createSearchState(keyword)
+    : createSearchState(keyword, wantedTab)
   const initialPending = normalizePending(initial.pending)
   if (initial.pageCount >= MAX_SEARCH_PAGES && initialPending.length === 0) {
     throw serviceError('已展示全部搜索结果，请更换关键词后重试。', { code: 'SEARCH_PAGE_LIMIT' })
@@ -171,6 +209,7 @@ export async function loadSearchPage(
     const beforeOffset = offset
     const cursor: SearchState = {
       query: keyword,
+      tabType: initial.tabType,
       offset,
       passback,
       searchId,
@@ -216,6 +255,7 @@ export async function loadSearchPage(
   const hasMore = pending.length > 0 || (apiHasMore && pageCount < MAX_SEARCH_PAGES)
   const nextState: SearchState = {
     query: keyword,
+    tabType: initial.tabType,
     offset,
     passback,
     searchId,
