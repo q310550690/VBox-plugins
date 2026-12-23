@@ -17,6 +17,7 @@ import { HistoryIcon } from '@solar-icons/vue/linear/history'
 import { HomeIcon } from '@solar-icons/vue/linear/home'
 import { InfoCircleIcon } from '@solar-icons/vue/linear/info-circle'
 import { LoaderIcon } from '@solar-icons/vue/linear/loader'
+import { LogoutIcon } from '@solar-icons/vue/linear/logout'
 import { MagicWandIcon } from '@solar-icons/vue/linear/magic-wand'
 import { MagnifierIcon } from '@solar-icons/vue/linear/magnifier'
 import { MenuDotsIcon } from '@solar-icons/vue/linear/menu-dots'
@@ -82,6 +83,7 @@ const ICONS = {
   loader: LoaderIcon,
   quality: HighQualityIcon,
   repeat: RepeatIcon,
+  logout: LogoutIcon,
 } as const
 
 const icon = computed(() => ICONS[props.name as keyof typeof ICONS] ?? InfoCircleIcon)

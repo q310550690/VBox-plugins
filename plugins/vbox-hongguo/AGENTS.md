@@ -6,12 +6,12 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 ## 必读
 
 - `src/docs/plugins/spec.md`（VBox 仓库内，插件规范，最高优先级）
-- `src/docs/plugins/vbox-api.d.ts`（唯一 API 类型来源，已复制到 `src/vbox-api.d.ts`）
-- `src/docs/plugins/manual.md`（Vite / 主题 / 播放 / 下载 / 存储示例）
-- `src/docs/plugins/ai-development.md`（完整开发规范与本文件模板）
+- `src/docs/plugins/vbox-api.d.ts`（唯一 API 类型来源，原样复制到 `src/vbox-api.d.ts`，不得手改）
+- `src/docs/plugins/manual.md`（Vite / 主题 / 播放 / 下载 / 存储示例；第 14 节为沉浸式播放插件实战经验）
+- `src/docs/plugins/ai-development.md`（完整开发规范、常见陷阱与本文件模板）
 - 本目录的 `THIRD_PARTY_NOTICES.md`（上游 GPL-3.0-only 来源与端口说明）
 
-如果这些文件不在仓库内，先向用户索要最新版本；不要凭记忆写 API。
+如果这些文件不在仓库内，先向用户索要最新版本；不要凭记忆写 API。当前宿主 SDK 为 **1.7.0**。
 
 ## 硬性规则
 
@@ -20,24 +20,59 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - 协议加密原语只用宿主注入的同步 `window.vbox.crypto`（经 `src/protocol/crypto.ts` 门面）：`Buffer`、哈希、AES-CBC、gzip、随机数、base64/hex、`parseExactJSON`。`src/` 中禁止再引入 `buffer` / `@noble/*` / `fflate`；它们仅可作为 `tests/node-host-crypto.ts` 的测试依赖。
 - 使用 `crypto` 能力前先用 `vbox.supports('crypto')` / `vbox.crypto` 判空；缺失时禁用解析并提示升级 VBox，不得静默退回 bundler 内加密库。
 - 不读取、写入或伪造 Cookie / 令牌 / 密码（仅由宿主 `vbox.auth` 管理隔离 Cookie 容器并按清单受控桥接），不绕过登录、验证码、风控、DRM 或付费墙；匿名设备注册仅用于普通匿名解析。
-- 下载只用 `vbox.download`；存储只用 `vbox.storage`（`hongguo.state.v1` 只保存视频 ID、模式、清晰度摘要等非敏感元数据，不保存播放地址或密钥；`hongguo.identity.v1` 只保存匿名设备注册返回的 `deviceID` / `installID` / `cdid` / `egdi` 以跨会话复用身份；`hongguo.watch.v1` 只保存观看节点：短剧 ID、标题、封面、分集 ID/下标、位置与时长，不保存任何 Cookie、登录令牌、播放地址或解密密钥）。
-- 宿主 SDK 已提供的 `media.image` / `media.stream`、`auth.openLogin/status/logout` 与清单 `auth.cookieBridge`、以及播放/下载的 CENC `decryptKey` 可直接使用；需要新能力时先在 VBox 宿主 SDK 补全并测试，不在插件中绕过。
+- 下载只用 `vbox.download`；存储只用 `vbox.storage`。`hongguo.state.v1` 只保存视频 ID、模式、清晰度摘要等非敏感元数据；`hongguo.identity.v1` 只保存匿名设备注册返回的 `deviceID` / `installID` / `cdid` / `egdi`；`hongguo.watch.v1` 只保存观看节点（短剧 ID、标题、封面、分集 ID/下标、位置与时长、分集进度）；`hongguo.handoff.v1` 只保存主窗口 → 独立窗口的状态接力快照；`hongguo.feed.v1` / `hongguo.prefs.v1` 只保存队列缓存与界面偏好。任何存储都**不保存**播放地址、解密密钥、Cookie、登录令牌或密码。
+- 宿主 SDK 已提供 `media.image` / `media.prefetch` / `media.stream`、`auth.openLogin/status/logout` 与清单 `auth.cookieBridge`、`files.pick*`、`player.tracks`、`history` / `favorites`（`library` 权限）、`system.clock` 以及播放/下载的 CENC `decryptKey`；需要新能力时先在 VBox 宿主 SDK 补全并测试，不在插件中绕过。
 - 不依赖 VBox 内部 CSS / 组件；UI 组件优先使用随包打包的 Element Plus（`src/main.ts` 引入 `element-plus/dist/index.css`，插件在 `:root` 用 VBox token 映射 `--el-*`），图标用自建内联 SVG（`src/components/AppIcon.vue`）；所有样式只用 VBox 主题 token（`--surface-*`、`--text-*`、`--accent*`、`--fs-*`、`--radius-*` 等），页面根节点保持透明，不使用远程字体 / CDN。
-- 清单权限最小化：`net`、`media`、`player`、`download`、`filters`、`storage`、`auth`；`net` 逐主机列出，禁止裸 `*` 宽泛通配，CDN 仅用必要的子域通配并写明理由。
-- 宿主 SDK 1.1.1 的 `player.surface` / `player.tracks` / `media.prefetch` / `files.pick` 已实现，但仍须先用 `vbox.supports()` 检测并准备降级；`player.embed` 不支持时降级为 `vbox.player.play(source)` 覆盖层播放。滤镜使用宿主 `vbox.filters`（`list/apply/clear`），需先检测能力与已安装滤镜包，缺失时显示空态，不伪造滤镜。`decryptKey` 随播放源或下载请求传给宿主，用于 CENC（AES-128-CTR）加密 MP4 的本地解密；不要宣称支持 HLS/DRM 加密流。
+- 清单权限最小化：`net`、`media`、`player`、`download`、`filters`、`storage`、`auth`、`library`；`net` 逐主机列出，禁止裸 `*` 宽泛通配，CDN 仅用必要的子域通配并写明理由。
+- 宿主能力（含 `player.embed` / `player.controls` / `danmaku` / `media.stream` / `system.clock` / `ui.kit`）仍一律先用 `vbox.supports()` 或方法存在性检测并准备降级；`player.embed` 不支持时降级为 `vbox.player.play(source)` 覆盖层播放。滤镜使用宿主 `vbox.filters`（`list/apply/clear`），需先检测能力与已安装滤镜包，缺失时显示空态，不伪造滤镜。`decryptKey` 随播放源或下载请求传给宿主，用于 CENC（AES-128-CTR）加密 MP4 的本地解密；不要宣称支持 HLS/DRM 加密流。
 - 使用 hash 路由与 `base: './'`；Vue 只用预编译 SFC（`<script setup lang="ts">`），不使用运行时模板编译。
 - 所有监听 / 定时器 / 观察者 / 播放句柄 / 下载订阅 / 滤镜会话在页面卸载时清理（`HomePage.vue` 与各页面 `onBeforeUnmount`）。
+- 不自行升级插件 `version`（当前 `1.0.1`）或发布包，除非用户明确要求。
 - 交付前运行 `npm test`、`npm run build`、`node tests/audit-dist.mjs`，并按 `ai-development.md` 第 5 节自查；`.vboxpkg` 只包含根目录 `plugin.json` 与 `dist/`，不包含测试、fixture、mock、源码或 source map。
 - 汇报时写明实际验证范围与未验证项（真实 VBox 宿主安装/运行）。
+
+## 本项目经验与约定（2026-12 更新）
+
+### 控制条与自绘 UI 显隐（最重要）
+
+- **不要自建控制条隐藏计时器**：控制条由宿主 `PluginPlayerControls` 渲染，只有真正播放（`playing` 且 `videoReady`、未暂停、未缓冲）后才会在鼠标空闲约 2.8 秒自动隐藏；加载、切集、暂停、缓冲、播完、悬停时保持可见。
+- `HomePage.vue` 调 `vbox.player.controls.mount()` 后同步声明式配置；切集/加载详情/解析片源期间 `buildControlsPatch()` 必须带 `loading: detailLoading || episodeLoading || playState === 'opening'`，开始播放后才关闭。切集先调用 `syncPlayerControls()` 让宿主重新显示控制条（即使此前已自动隐藏），再开始播放。
+- 自绘 UI（顶栏/左下信息与选集区/右侧互动栏）跟随宿主控制条显隐：用 `vbox.player.controls.onVisibility(...)`（旧宿主自动退回 `vbox:controls-visible` 事件）驱动 `HomePage` 的 `controlsVisible` → `.is-ui-hidden`。SDK 同时维护 `<html data-player-controls="visible|hidden">` 与 `data-player-fullscreen`。
+- 鼠标悬停暂停隐藏：在 `FeedTopBar` / `FeedMetaPanel` / `ImmersiveActionRail` 组件调用处加 `data-vbox-controls-hover` 属性，SDK 自动跟踪并更新 `hovering`；不要再写全局 `pointermove` + `getBoundingClientRect()` 矩形判断（旧实现已移除）。手动 `controls.update({ hovering })` 仍可用（与自动值取或）。
+- 打开评论抽屉 / 选集弹窗时通过 `hidden` 让出控制条，不要卸载控制条或销毁播放句柄。
+
+### 独立窗口状态接力
+
+- 侧栏弹窗按钮通过宿主 `pluginWindowOpen` 打开真正的独立 Tauri 窗口（`#/plugin-window/...`）；宿主在 iframe URL 上附加 `?vbox_window=popup`，插件用 `vbox.app.windowKind === 'popup'` 识别（同时兼容旧宿主 hash 里的 `?handoff=1`，见 `App.vue`）。
+- 独立窗口是新的 iframe 会话，不与主窗口共享内存，但共享同一插件的 `vbox.storage` 与 Cookie 容器。`HomePage.vue` 用 `hongguo.handoff.v1` 保存/恢复：
+  - 快照含 `version: 1`、`savedAt`、当前 tab/推荐或分类队列与下标、详情、集下标、进度、详情模式；
+  - 恢复校验版本、字段结构、队列/详情匹配、集下标范围，并拒绝超过 `HANDOFF_MAX_AGE_MS`（180s）的快照；
+  - 写入防抖（状态变化约 260ms、切集 120ms、播放进度每秒最多一次），失败静默降级；
+  - 恢复后 `startEpisode(episodeIndex, timeSec)` 从保存进度续播并设定 `detailMode`；失败则走普通本地恢复。
+- 历史和进度 key：`hongguo.state.v1`、`hongguo.identity.v1`、`hongguo.watch.v1`、`hongguo.feed.v1`、`hongguo.prefs.v1`、`hongguo.handoff.v1`。存储值必须 JSON 可序列化、带版本、裁剪体积；绝不存播放 URL/密钥/Cookie。
+- 主窗口多插件常驻（宿主按插件 key 保活最多 8 个 iframe）：切到其它插件只隐藏并暂停播放，不触发卸载；重要状态要在状态变化/暂停/`pagehide` 时保存，不能只依赖 `onBeforeUnmount`。切回后宿主恢复控制条显隐并续播；插件侧保持幂等（重新 `syncPlayerControls` / `syncDanmaku*`）。
+
+### 播放与 HUD
+
+- 内嵌播放用 `vbox.player.play(source, { element })`（`player.embed`），不支持时回退覆盖层；卡片切换前递增播放令牌并 `stop()` 旧句柄，忽略旧句柄迟到事件。
+- 详情页右上角 HUD：`vbox.system.clock()` 取宿主时间（缺失时回退 `Date`），`progress.bufferSpeedBps` 取网速（0 也显示 `0 KB/s`）；仅在详情模式且 feed 可见时显示，并跟随控制条显隐。
+- 详情模式选集条在进度条上方、宽 100%、无外层容器背景、按钮独立胶囊；首项为 `第N集 / 共M集` 按钮打开选集弹窗；滚轮悬停选集行时横向滚动；首尾集切换只回弹并提示 `已经是第一集` / `已经是最后一集`，不循环不换剧。
+- 观看记录：`src/services/watch-history.ts` 维护 `hongguo.watch.v1`（每集本地进度 + `Episode.description` 解析），云端 `vbox.history` 仅作最近节点同步（`library` 权限，失败静默降级）。
+
+### 开发与验证
+
+- 插件 Vite dev server：`http://127.0.0.1:15273`（`npm run dev`，端口已在 `vite.config.ts` 固定）；宿主 VBox：`npm run tauri`，前端 `http://localhost:1420`。开发者模式登记插件目录 + dev server 地址可走 HMR。
+- **Vite 可能缓存旧 CSS/JS transform**：改完样式/导入后若界面未更新，先重启插件 Vite 服务与 VBox 宿主，再做真实验证。
+- 修改 `src/vbox-api.d.ts` 时从 VBox 主仓 `src/docs/plugins/vbox-api.d.ts` 原样复制；新增 SDK 能力同时更新宿主 `src-tauri/src/plugin_sdk.js`、`SDK_VERSION`、`app_plugins.rs` 测试、`src/api/index.ts` 回退版本以及 `spec.md` / `manual.md` / `ai-development.md` / `README.md`。
+- 工作区存在 `.workbuddy/`（VBox）与 `.openidea/`（VBox-plugins）未跟踪目录，不要删除或提交。插件包 `vbox-hongguo-1.0.1.vboxpkg` 如需重打包仅在明确要求时执行。
 
 ## 本地命令
 
 ```powershell
-npm install
-npm test                    # 离线单测（经 Node 侧 vbox.crypto 注入；协议 23 项 + 适配/历史 9 项 + API 契约 10 项 + 推荐 6 项 + 搜索/详情 7 项 + 账号 5 项 + 观看历史 4 项 + 评论/弹幕 5 项 + 观看节点/续播 4 项，共 73 项，不访问网络）
+npm test                    # 离线单测（协议 23 项 + UI/适配 + API 契约 10 项 + 推荐 6 项 + 搜索/详情 8 项 + 账号 5 项 + 观看历史 4 项 + 评论/弹幕 5 项 + 观看节点/续播 5 项；全部离线，不访问网络）
 npm run build               # vue-tsc 类型检查 + Vite 构建到 dist/
 node tests/audit-dist.mjs   # 构建产物安全审计（禁用 API / 远程资源 / 绝对路径 / source map）
-npm run package             # 生成仅含 plugin.json + dist/ 的 vbox-hongguo-1.0.0.vboxpkg
+npm run package             # 生成仅含 plugin.json + dist/ 的 vbox-hongguo-1.0.1.vboxpkg
 npx tsx tests/live-probe.ts # 可选：真实上游接口探活，会访问公网并触发匿名注册，勿频繁运行
 ```
 
@@ -47,8 +82,8 @@ npx tsx tests/live-probe.ts # 可选：真实上游接口探活，会访问公�
 - `src/api/`：业务接口契约层（首页推荐 / 续刷、搜索、详情、账号、历史、收藏 / 点赞、评论 / 弹幕与写操作）；只构造请求描述与归一化解析，不直接发请求。
 - `src/services/`：`recommend.ts`（首页推荐编排与匿名身份持久化）、`search.ts` / `detail.ts`（搜索与剧集详情：签名请求、未签名回退、分页游标）、`account.ts`（账号资料 / 统计、收藏、点赞与写操作）、`app-request.ts`（App 端点签名请求公共封装）、`history-sync.ts`（云端观看历史与播放进度上报）、`watch-history.ts`（本地观看节点 `hongguo.watch.v1`、本地/云端续播节点解析与进度持久化）、`comments.ts` / `danmaku.ts`（分集评论 / 弹幕窗口与发布）、`app-response.ts`（响应校验与友好错误）。
 - `src/vbox-client.ts`：`window.vbox.net.request` → 协议层 `HttpFn` 适配器与错误码映射；`Buffer` 来自 `src/protocol/crypto.ts` 的宿主 SDK 门面。
-- `src/App.vue`：应用壳（hash 路由；`#/detail` / `#/play` 重定向到 `#/home?play=`；非首页页面提供返回栏）；`src/pages/HomePage.vue` 为沉浸式垂直视频流首页（顶部搜索 / 分类 tab / 我的、右侧互动栏、左下信息与选集、悬停控件条、评论/弹幕抽屉、滤镜面板、分类封面墙）；`src/components/` 含 `AppIcon` 内联 SVG、`MediaCover` 图片代理、`EpisodeSheet` 选集面板、`FilterPanel` 滤镜面板与 `CommentDrawer` 评论/弹幕抽屉。
+- `src/App.vue`：应用壳（hash 路由与 `handoff` 入口参数解析；`#/detail` / `#/play` 重定向到 `#/home?play=`；非首页页面提供返回栏）；`src/pages/HomePage.vue` 为沉浸式垂直视频流首页（推荐页上下滑/滚轮/拖拽/方向键切换推荐短剧；详情模式只切当前剧上一集/下一集；顶部/左下信息与选集、悬停控件、评论/弹幕抽屉、滤镜面板、分类封面墙、HUD 与控制条显隐同步）；`src/components/` 含 `AppIcon` 内联 SVG、`MediaCover` 图片代理、`EpisodeSheet` 选集面板、`CommentDrawer` 评论/弹幕抽屉、`immersive/FeedTopBar` / `FeedMetaPanel` / `ImmersiveActionRail` / `CoverWall`。
 - `src/styles.css` / `src/immersive.css` / `src/history.ts` / `src/format.ts`：VBox 主题 token 样式（含 Element Plus 变量映射）、沉浸式播放器与抽屉样式、本机历史与展示辅助。
-- `src/vbox-api.d.ts`：VBox SDK 类型声明（不可在此文件臆造 API）。
-- `tests/`：离线协议 / API 契约 / 推荐 / 搜索与详情 / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播服务测试（共 73 项）、`node-host-crypto.ts`（Node 侧 `vbox.crypto` 测试实现）、fixture（含 `fixtures/api/`）、可选真实探活、dist 审计脚本；不会进入 `.vboxpkg`。
+- `src/vbox-api.d.ts`：VBox SDK 类型声明副本（必须与宿主 `src/docs/plugins/vbox-api.d.ts` 保持一致，不可在此文件臆造 API）。
+- `tests/`：离线协议 / UI 与适配 / API 契约 / 推荐 / 搜索与详情 / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播服务测试、`node-host-crypto.ts`（Node 侧 `vbox.crypto` 测试实现）、fixture（含 `fixtures/api/`）、可选真实探活、dist 审计脚本；不会进入 `.vboxpkg`。
 - `plugin.json`：VBox 插件清单；`.vboxpkg` 根目录同时包含它和 `dist/`。

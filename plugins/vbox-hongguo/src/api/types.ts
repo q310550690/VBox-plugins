@@ -89,6 +89,8 @@ export interface Episode {
   /** 1-based episode index reported by the server. */
   index: number
   title: string
+  /** Optional per-episode synopsis; UI falls back to the series description. */
+  description?: string
   duration: number
   cover: string
   commentCount: number

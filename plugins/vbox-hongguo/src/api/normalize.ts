@@ -514,6 +514,10 @@ export function parseVideoDetail(rootJson: unknown, requestedSeriesId = ''): Vid
       vid,
       index: Math.max(0, Math.floor(num(ep.vid_index))),
       title: cleanText(title, 60),
+      description: cleanText(
+        firstTrimmed([ep], ['abstract', 'description', 'episode_desc', 'episode_intro', 'video_desc', 'intro']),
+        200,
+      ),
       duration: Math.max(0, num(ep.duration)),
       cover: safeImageUrl(firstTrimmed([ep], ['episode_cover', 'cover'])),
       commentCount: Math.max(0, Math.floor(num(ep.comment_count))),

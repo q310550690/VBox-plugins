@@ -117,7 +117,8 @@ const existing = pluginEntry.versions.findIndex((item) => item.version === manif
 if (existing >= 0) pluginEntry.versions[existing] = versionEntry
 else pluginEntry.versions.push(versionEntry)
 pluginEntry.versions.sort((a, b) => compareSemver(a.version, b.version))
-index.plugins.sort((a, b) => a.id.localeCompare(b.id))
+// 保留索引中现有插件顺序：排序由条目的 order 字段控制（缺省 100），
+// 新插件追加到末尾，不再按 id 重排。
 
 writeFileSync(INDEX_PATH, `${JSON.stringify(index, null, 2)}\n`)
 console.log(`updated ${INDEX_PATH}: ${manifest.id} v${manifest.version} sha256=${sha256} size=${size}`)

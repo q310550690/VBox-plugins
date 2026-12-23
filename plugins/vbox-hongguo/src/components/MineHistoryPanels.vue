@@ -397,12 +397,13 @@ onBeforeUnmount(() => {
         <button
           v-if="remoteLoggedIn"
           type="button"
-          class="vbox-btn vbox-btn--sm"
+          class="vbox-icon-btn vbox-icon-btn--soft"
           :disabled="remoteLoading"
+          aria-label="刷新云端观看记录"
+          title="刷新云端观看记录"
           @click="loadRemote(true)"
         >
-          <AppIcon name="refresh" :size="14" :class="{ 'hg-spin': remoteLoading }" />
-          <span>刷新</span>
+          <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': remoteLoading }" />
         </button>
       </div>
 

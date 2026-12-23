@@ -498,10 +498,30 @@ onBeforeUnmount(() => {
             aria-label="账号信息"
           >
             <div class="hg-account-popover-identity">
-              <h2 class="hg-profile-name">{{ profile?.nickname || '账号' }}</h2>
-              <p v-if="profile?.id" class="vbox-hint">
-                用户 ID <code class="mono">{{ profile.id }}</code>
-              </p>
+              <span class="hg-account-popover-avatar" aria-hidden="true">
+                <MediaCover
+                  :src="profile?.avatarUrl"
+                  alt=""
+                  ratio="1 / 1"
+                  icon="user"
+                  fill
+                />
+              </span>
+              <div class="hg-account-popover-info">
+                <div class="hg-account-popover-name-row">
+                  <h2 class="hg-profile-name" :title="profile?.nickname || '账号'">
+                    {{ profile?.nickname || '账号' }}
+                  </h2>
+                  <span class="hg-account-badge">
+                    <span class="hg-account-badge__dot" aria-hidden="true"></span>
+                    已登录
+                  </span>
+                </div>
+                <p v-if="profile?.id" class="hg-account-id">
+                  <span>用户 ID</span>
+                  <code>{{ profile.id }}</code>
+                </p>
+              </div>
             </div>
 
             <div class="hg-profile-stats hg-account-popover-stats" aria-label="账号统计">
@@ -511,9 +531,11 @@ onBeforeUnmount(() => {
                 class="hg-profile-stat"
                 :title="item.label"
               >
-                <AppIcon :name="item.icon" :size="14" />
+                <span class="hg-profile-stat__label">
+                  <AppIcon :name="item.icon" :size="13" aria-hidden="true" />
+                  {{ item.label }}
+                </span>
                 <strong class="hg-profile-stat__value">{{ statText(item.value) }}</strong>
-                <span class="hg-profile-stat__label">{{ item.label }}</span>
               </span>
             </div>
 
@@ -522,13 +544,15 @@ onBeforeUnmount(() => {
             <p v-if="error && !profile" class="vbox-hint" role="status">{{ error }}</p>
 
             <div class="hg-account-popover-actions">
+              <span class="hg-account-popover-footnote">退出后需重新登录</span>
               <button
                 type="button"
-                class="vbox-btn vbox-btn--danger"
+                class="hg-account-logout"
                 :disabled="loggingOut"
                 @click="logout"
               >
-                {{ loggingOut ? '正在退出…' : '退出登录' }}
+                <AppIcon name="logout" :size="14" aria-hidden="true" />
+                <span>{{ loggingOut ? '正在退出…' : '退出登录' }}</span>
               </button>
             </div>
           </div>

@@ -12,6 +12,21 @@ export function formatDuration(seconds: number): string {
   return hours > 0 ? `${hours}:${pad(minutes)}:${pad(secs)}` : `${minutes}:${pad(secs)}`
 }
 
+/** 字节/秒 → 速率文案（0 或非法值按 0 KB/s 展示） */
+export function formatSpeed(bps: number): string {
+  const value = Number(bps)
+  if (!Number.isFinite(value) || value <= 0) return '0 KB/s'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let scaled = value
+  let unit = 0
+  while (scaled >= 1024 && unit < units.length - 1) {
+    scaled /= 1024
+    unit += 1
+  }
+  const text = scaled >= 100 || unit === 0 ? scaled.toFixed(0) : scaled.toFixed(1)
+  return `${text} ${units[unit]}/s`
+}
+
 export function formatTime(timestamp: number): string {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return '—'
   const date = new Date(timestamp)

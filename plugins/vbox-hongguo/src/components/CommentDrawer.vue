@@ -417,17 +417,16 @@ onBeforeUnmount(() => {
           <form class="hg-comment-form" @submit.prevent="submitComment">
             <textarea
               v-model="commentText"
-              rows="2"
+              rows="1"
               maxlength="500"
               placeholder="说说你对这一集的看法…"
               aria-label="评论内容"
+              @keydown.enter.exact.prevent="submitComment"
             ></textarea>
-            <div class="hg-comment-form-row">
-              <span>{{ Array.from(commentText).length }}/500</span>
-              <button type="submit" class="hg-primary-btn" :disabled="publishing">
-                {{ publishing ? '发布中…' : '发布评论' }}
-              </button>
-            </div>
+            <span class="hg-comment-count">{{ Array.from(commentText).length }}/500</span>
+            <button type="submit" class="hg-primary-btn" :disabled="publishing">
+              {{ publishing ? '发布中…' : '发布评论' }}
+            </button>
           </form>
         </template>
       </template>
