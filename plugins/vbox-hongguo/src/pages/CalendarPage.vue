@@ -1,20 +1,27 @@
 <script setup lang="ts">
 // SPDX-License-Identifier: GPL-3.0-only
-// New-drama calendar, upcoming reservation board, local reservations and
-// followed-drama ("追更") updates.
+// New-drama date calendar, upcoming reservation board, local + cloud account
+// reservations and account-scoped followed-drama ("追更") updates.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import MediaCover from '../components/MediaCover.vue'
 import PosterCard from '../components/PosterCard.vue'
 import type {
-  DiscoveryCursor,
-  DiscoveryItem,
+  CloudReservation,
+  NewReleaseCursor,
+  NewReleaseItem,
   RankItem,
 } from '../api/types'
-import { formatCount, formatTime } from '../format'
+import { formatTime } from '../format'
+import { resolveViewer } from '../services/account'
 import { friendlyServiceError } from '../services/app-response'
-import { loadDiscoveryPage } from '../services/discover'
+import {
+  cancelCloudReservation,
+  loadCloudReservations,
+  setCloudReservation,
+} from '../services/cloud-reservations'
+import { loadNewReleases } from '../services/releases'
 import { loadRankPage } from '../services/rank'
 import {
   addReservation,
@@ -36,7 +43,6 @@ import { createVboxHttp, getVbox } from '../vbox-client'
 import type { HttpFn } from '../protocol/types'
 
 type CalendarTab = 'calendar' | 'upcoming' | 'reserved' | 'following'
-type CalendarGenre = 'short_play' | 'comic_series' | 'ai_series'
 
 const vbox = getVbox()
 const props = withDefaults(defineProps<{ initialTab?: string }>(), { initialTab: '' })
@@ -53,6 +59,7 @@ function supports(capability: string): boolean {
 const caps = {
   net: !!vbox && supports('net'),
   crypto: !!vbox && !!vbox.crypto && supports('crypto'),
+  auth: !!vbox && supports('auth.login') && !!vbox?.auth,
 }
 const http: HttpFn | null = vbox && caps.net ? createVboxHttp(vbox) : null
 const ready = computed(() => !!http)
@@ -67,21 +74,24 @@ function normalizeTab(raw: string): CalendarTab {
 }
 
 const activeTab = ref<CalendarTab>(normalizeTab(props.initialTab))
-const GENRES: Array<{ key: CalendarGenre; label: string }> = [
-  { key: 'short_play', label: '真人剧' },
-  { key: 'comic_series', label: '漫剧' },
-  { key: 'ai_series', label: 'AI剧' },
-]
+const loggedIn = ref(false)
+const viewerOwner = ref('guest')
 
-const calendarGenre = ref<CalendarGenre>('short_play')
-const calendarItems = ref<DiscoveryItem[]>([])
-const calendarCursor = ref<DiscoveryCursor | null>(null)
+/* ---------------- official new-release date calendar ---------------- */
+
+const calendarDate = ref('')
+const calendarDates = ref<string[]>([])
+const calendarCurrentDate = ref('')
+const calendarItems = ref<NewReleaseItem[]>([])
+const calendarCursor = ref<NewReleaseCursor | null>(null)
 const calendarLoading = ref(false)
 const calendarMore = ref(false)
 const calendarLoaded = ref(false)
 const calendarError = ref('')
 const calendarMoreError = ref('')
 let calendarToken = 0
+
+/* ---------------- upcoming reservation board ---------------- */
 
 const upcomingItems = ref<RankItem[]>([])
 const upcomingPage = ref(0)
@@ -93,11 +103,46 @@ const upcomingError = ref('')
 const upcomingMoreError = ref('')
 let upcomingToken = 0
 
-const reservedIds = ref<Set<string>>(new Set())
+/* ---------------- reservations (local + cloud account) ---------------- */
+
 const reservations = ref<ReservationEntry[]>([])
+const cloudReservations = ref<CloudReservation[]>([])
+const cloudLoading = ref(false)
+const cloudError = ref('')
+const cloudNotice = ref('')
 const reservedChecking = ref(false)
 const reservedNotice = ref('')
 let reservationsChecked = false
+
+const reservedIds = computed(() => {
+  const ids = new Set<string>()
+  for (const entry of reservations.value) ids.add(entry.id)
+  for (const entry of cloudReservations.value) {
+    if (entry.seriesId) ids.add(entry.seriesId)
+  }
+  return ids
+})
+
+const cloudMatchedKeys = computed(() => {
+  const matched = new Set<string>()
+  for (const cloud of cloudReservations.value) {
+    const localHit = reservations.value.some(
+      (entry) => entry.id === cloud.seriesId || entry.id === cloud.itemId,
+    )
+    if (localHit) matched.add(cloud.key)
+  }
+  return matched
+})
+
+const cloudOnlyReservations = computed(() =>
+  cloudReservations.value.filter((entry) => !cloudMatchedKeys.value.has(entry.key)),
+)
+
+const reservedCount = computed(
+  () => reservations.value.length + cloudOnlyReservations.value.length,
+)
+
+/* ---------------- following ---------------- */
 
 const following = ref<FollowingEntry[]>([])
 const followingLoading = ref(false)
@@ -129,33 +174,13 @@ function openSearch(title: string): void {
   }
 }
 
-async function loadReservationState(checkOnline = false): Promise<void> {
-  try {
-    if (checkOnline && http && !reservedChecking.value) {
-      reservedChecking.value = true
-      reservationsChecked = true
-      const result = await checkReservations(http, Date.now())
-      if (disposed) return
-      reservations.value = result.entries
-      reservedIds.value = new Set(result.entries.map((entry) => entry.id))
-      if (result.newlyOnline.length) {
-        reservedNotice.value = `有 ${result.newlyOnline.length} 部预约短剧已上线`
-        toast(reservedNotice.value, 'success')
-      }
-      return
-    }
-    const list = await loadReservations()
-    if (disposed) return
-    reservations.value = list
-    reservedIds.value = new Set(list.map((entry) => entry.id))
-  } catch {
-    // Local storage failure is non-fatal; the page still shows remote lists.
-  } finally {
-    if (!disposed) reservedChecking.value = false
-  }
+function errorText(failure: unknown, fallback: string): string {
+  return friendlyServiceError(failure, fallback)
 }
 
-async function loadCalendar(reset = true): Promise<void> {
+/* ---------------- new-release calendar loading ---------------- */
+
+async function loadCalendar(reset = true, date = calendarDate.value): Promise<void> {
   const client = http
   if (!client || !caps.crypto) {
     calendarError.value = '当前 VBox 缺少网络或加密能力，无法加载新剧日历。'
@@ -177,25 +202,23 @@ async function loadCalendar(reset = true): Promise<void> {
     calendarMoreError.value = ''
   }
   try {
-    const result = await loadDiscoveryPage(
+    const result = await loadNewReleases(
       client,
-      {
-        genre: calendarGenre.value,
-        online_time: 'days_14',
-        sort: 'online_time',
-      },
+      reset ? date : calendarCursor.value?.date || date,
       reset ? null : calendarCursor.value,
       Date.now(),
-      [],
     )
     if (disposed || token !== calendarToken) return
     if (reset) {
-      calendarItems.value = result.page.items
+      calendarItems.value = result.items
+      calendarDates.value = result.dates
+      calendarCurrentDate.value = result.currentDate
+      calendarDate.value = result.date || date
     } else {
-      const seen = new Set(calendarItems.value.map((item) => item.id))
-      for (const item of result.page.items) {
-        if (seen.has(item.id)) continue
-        seen.add(item.id)
+      const seen = new Set(calendarItems.value.map((item) => item.seriesId))
+      for (const item of result.items) {
+        if (seen.has(item.seriesId)) continue
+        seen.add(item.seriesId)
         calendarItems.value.push(item)
       }
     }
@@ -203,8 +226,8 @@ async function loadCalendar(reset = true): Promise<void> {
     calendarLoaded.value = true
   } catch (failure) {
     if (disposed || token !== calendarToken) return
-    if (reset) calendarError.value = friendlyServiceError(failure, '新剧日历加载失败，请稍后重试。')
-    else calendarMoreError.value = friendlyServiceError(failure, '加载更多失败，请稍后重试。')
+    if (reset) calendarError.value = errorText(failure, '新剧日历加载失败，请稍后重试。')
+    else calendarMoreError.value = errorText(failure, '加载更多失败，请稍后重试。')
     calendarLoaded.value = true
   } finally {
     if (!disposed && token === calendarToken) {
@@ -212,6 +235,49 @@ async function loadCalendar(reset = true): Promise<void> {
       calendarMore.value = false
     }
   }
+}
+
+function selectCalendarDate(date: string): void {
+  if (!date || date === calendarDate.value) return
+  calendarDate.value = date
+  void loadCalendar(true, date)
+}
+
+function calendarDateLabel(date: string): string {
+  if (!/^[0-9]{8}$/.test(date)) return date
+  const month = Number(date.slice(4, 6))
+  const day = Number(date.slice(6, 8))
+  return `${month}月${day}日`
+}
+
+function calendarDayTag(date: string): string {
+  const today = calendarCurrentDate.value
+  if (!today) return ''
+  if (date === today) return '今天'
+  if (date < today) return '往期'
+  return ''
+}
+
+function newReleaseBadge(item: NewReleaseItem): { text: string } | null {
+  if (item.online) return item.episodeCount > 0 ? { text: `全 ${item.episodeCount} 集` } : { text: '已上线' }
+  return { text: '待上线' }
+}
+
+function newReleaseSubtitle(item: NewReleaseItem): string {
+  const bits: string[] = []
+  if (item.heat) bits.push(item.heat)
+  if (item.categories.length) bits.push(item.categories.slice(0, 2).join(' · '))
+  if (item.online && item.episodeCount > 0) bits.push(`全 ${item.episodeCount} 集`)
+  return bits.join(' · ') || (item.online ? '已上线' : item.note || '待上线')
+}
+
+function newReleaseDescription(item: NewReleaseItem): string {
+  return item.description || item.note || item.categories.join(' · ') || (item.online ? '点击播放' : '点击预约')
+}
+
+function openCalendarItem(item: NewReleaseItem): void {
+  if (item.online) openPlay(item.seriesId)
+  else void toggleNewReleaseReserve(item)
 }
 
 async function loadUpcoming(reset = true): Promise<void> {
@@ -250,8 +316,8 @@ async function loadUpcoming(reset = true): Promise<void> {
     upcomingLoaded.value = true
   } catch (failure) {
     if (disposed || token !== upcomingToken) return
-    if (reset) upcomingError.value = friendlyServiceError(failure, '待播预约榜加载失败，请稍后重试。')
-    else upcomingMoreError.value = friendlyServiceError(failure, '加载更多失败，请稍后重试。')
+    if (reset) upcomingError.value = errorText(failure, '待播预约榜加载失败，请稍后重试。')
+    else upcomingMoreError.value = errorText(failure, '加载更多失败，请稍后重试。')
     upcomingLoaded.value = true
   } finally {
     if (!disposed && token === upcomingToken) {
@@ -261,12 +327,254 @@ async function loadUpcoming(reset = true): Promise<void> {
   }
 }
 
+/* ---------------- reservation state / cloud sync ---------------- */
+
+async function loadCloudList(showNotice = false): Promise<void> {
+  const client = http
+  if (!loggedIn.value || !client || !caps.crypto) {
+    cloudReservations.value = []
+    cloudError.value = ''
+    return
+  }
+  if (cloudLoading.value) return
+  cloudLoading.value = true
+  cloudError.value = ''
+  try {
+    const list = await loadCloudReservations(client, Date.now())
+    if (disposed) return
+    cloudReservations.value = list
+    if (showNotice) cloudNotice.value = `账号云端共 ${list.length} 条预约`
+  } catch (failure) {
+    if (!disposed) cloudError.value = errorText(failure, '账号预约同步失败，请稍后重试。')
+  } finally {
+    if (!disposed) cloudLoading.value = false
+  }
+}
+
+async function loadReservationState(checkOnline = false): Promise<void> {
+  try {
+    if (checkOnline && http && !reservedChecking.value) {
+      reservedChecking.value = true
+      reservationsChecked = true
+      const result = await checkReservations(http, Date.now())
+      if (disposed) return
+      reservations.value = result.entries
+      if (result.newlyOnline.length) {
+        reservedNotice.value = `有 ${result.newlyOnline.length} 部预约短剧已上线`
+        toast(reservedNotice.value, 'success')
+      }
+      if (loggedIn.value) void loadCloudList()
+      return
+    }
+    const list = await loadReservations()
+    if (disposed) return
+    reservations.value = list
+    reservationsChecked = true
+    if (loggedIn.value) void loadCloudList()
+  } catch {
+    // Local storage failure is non-fatal; the page still shows remote lists.
+  } finally {
+    if (!disposed) reservedChecking.value = false
+  }
+}
+
+async function refreshReserved(showToast = false): Promise<void> {
+  await loadReservationState(true)
+  if (loggedIn.value) {
+    await loadCloudList(showToast)
+    if (showToast && cloudNotice.value) toast(cloudNotice.value, 'success')
+  }
+}
+
+async function syncCloudAdd(seriesId: string): Promise<boolean> {
+  const client = http
+  if (!loggedIn.value || !client) return true
+  try {
+    await setCloudReservation(client, seriesId, true, Date.now())
+    await loadCloudList()
+    return true
+  } catch (failure) {
+    if (!disposed) {
+      toast(`云端预约未同步：${errorText(failure, '请稍后重试')}`, 'warning')
+    }
+    return false
+  }
+}
+
+async function syncCloudCancel(seriesId: string, fallbackItemId = ''): Promise<boolean> {
+  const client = http
+  if (!loggedIn.value || !client) return true
+  const match = cloudReservations.value.find(
+    (entry) =>
+      (entry.seriesId && entry.seriesId === seriesId) ||
+      (fallbackItemId && entry.itemId === fallbackItemId) ||
+      entry.key === seriesId,
+  )
+  try {
+    if (match) await cancelCloudReservation(client, match.itemId, match.online, Date.now())
+    else await setCloudReservation(client, seriesId || fallbackItemId, false, Date.now())
+    await loadCloudList()
+    return true
+  } catch (failure) {
+    if (!disposed) {
+      toast(`云端取消预约未同步：${errorText(failure, '请稍后重试')}`, 'warning')
+    }
+    return false
+  }
+}
+
+async function toggleUpcomingReservation(item: RankItem): Promise<void> {
+  if (reservedIds.value.has(item.id)) {
+    const cloudOk = await syncCloudCancel(item.id)
+    const list = await removeReservation(item.id)
+    if (disposed) return
+    reservations.value = list
+    toast(cloudOk ? '已取消预约' : '已取消本机预约', 'info')
+    return
+  }
+  const entry = reservationFromRankItem(item, Date.now())
+  if (!entry) {
+    toast('该作品暂不可预约', 'warning')
+    return
+  }
+  const cloudOk = await syncCloudAdd(item.id)
+  const list = await addReservation(entry, Date.now())
+  if (disposed) return
+  reservations.value = list
+  toast(
+    cloudOk
+      ? loggedIn.value
+        ? '已加入预约并同步账号'
+        : '已加入我的预约'
+      : '已加入本机预约（云端未同步）',
+    cloudOk ? 'success' : 'warning',
+  )
+}
+
+async function toggleNewReleaseReserve(item: NewReleaseItem): Promise<void> {
+  if (!item.seriesId) return
+  if (reservedIds.value.has(item.seriesId)) {
+    const cloudOk = await syncCloudCancel(item.seriesId)
+    const list = await removeReservation(item.seriesId)
+    if (disposed) return
+    reservations.value = list
+    toast(cloudOk ? '已取消预约' : '已取消本机预约', 'info')
+    return
+  }
+  const saved = await addReservation(
+    {
+      id: item.seriesId,
+      title: item.title,
+      cover: item.coverUrl,
+      description: item.description,
+      episodeCount: item.episodeCount,
+      releaseText: item.note || (item.heat ? `${item.heat} · 待上线` : '待上线'),
+    },
+    Date.now(),
+  )
+  if (disposed) return
+  reservations.value = saved
+  const cloudOk = await syncCloudAdd(item.seriesId)
+  if (disposed) return
+  toast(
+    cloudOk
+      ? loggedIn.value
+        ? '已预约并同步账号'
+        : '已加入我的预约'
+      : '已加入本机预约（云端未同步）',
+    cloudOk ? 'success' : 'warning',
+  )
+}
+
+async function openReservation(entry: ReservationEntry): Promise<void> {
+  if (entry.online || entry.episodeCount > 0) {
+    openPlay(entry.id)
+  } else {
+    try {
+      const result = await checkReservations(http, Date.now())
+      if (disposed) return
+      reservations.value = result.entries
+      const latest = result.entries.find((row) => row.id === entry.id)
+      if (latest?.online) {
+        openPlay(latest.id)
+        return
+      }
+    } catch {
+      // Fall through to searching the title.
+    }
+    openSearch(entry.title)
+  }
+}
+
+async function confirmCancel(message: string): Promise<boolean> {
+  const host = vbox
+  if (!host?.ui?.confirm) return true
+  try {
+    return await host.ui.confirm({
+      title: '取消预约',
+      message,
+      confirmText: '取消预约',
+      cancelText: '保留',
+      danger: true,
+    })
+  } catch {
+    return false
+  }
+}
+
+async function cancelReservation(entry: ReservationEntry): Promise<void> {
+  if (!(await confirmCancel(`确定要取消预约《${entry.title}》吗？`))) return
+  const cloudOk = await syncCloudCancel(entry.id)
+  const list = await removeReservation(entry.id)
+  if (disposed) return
+  reservations.value = list
+  toast(cloudOk ? '已取消预约' : '已取消本机预约', 'success')
+}
+
+async function cancelCloudEntry(entry: CloudReservation): Promise<void> {
+  const client = http
+  if (!client || !loggedIn.value) {
+    toast('请先登录后再管理账号云端预约', 'warning')
+    return
+  }
+  if (!(await confirmCancel(`确定要取消账号云端预约《${entry.title}》吗？`))) return
+  cloudLoading.value = true
+  cloudError.value = ''
+  try {
+    await cancelCloudReservation(client, entry.itemId, entry.online, Date.now())
+    if (disposed) return
+    cloudReservations.value = cloudReservations.value.filter((item) => item.key !== entry.key)
+    cloudLoading.value = false
+    toast('已取消云端预约', 'success')
+    await loadCloudList()
+  } catch (failure) {
+    if (!disposed) {
+      cloudError.value = errorText(failure, '取消云端预约失败，请稍后重试。')
+      toast(cloudError.value, 'error')
+    }
+  } finally {
+    if (!disposed) cloudLoading.value = false
+  }
+}
+
+function openCloudEntry(entry: CloudReservation): void {
+  if (entry.online && entry.seriesId) openPlay(entry.seriesId)
+  else openSearch(entry.title)
+}
+
+function openUpcoming(item: RankItem): void {
+  if (item.reservationOnly) openSearch(item.title)
+  else openPlay(item.id)
+}
+
+/* ---------------- following ---------------- */
+
 async function loadFollowingLocal(): Promise<void> {
   if (followingLoading.value) return
   followingLoading.value = true
   followingError.value = ''
   try {
-    const list = await loadFollowing()
+    const list = await loadFollowing(viewerOwner.value)
     if (!disposed) following.value = list
   } finally {
     if (!disposed) followingLoading.value = false
@@ -280,112 +588,27 @@ async function refreshFollowingList(showToast = true): Promise<void> {
   followingRefreshing.value = true
   followingError.value = ''
   try {
-    const result = await refreshFollowing(http, Date.now())
+    const result = await refreshFollowing(http, Date.now(), {
+      owner: viewerOwner.value,
+      loggedIn: loggedIn.value,
+    })
     if (disposed) return
     following.value = result.entries
     if (result.updatedIds.length) {
-      followingNotice.value = `有 ${result.updatedIds.length} 部追更短剧更新了`
+      followingNotice.value = `有 ${result.updatedIds.length} 部追更短剧更新了，已按观看记录自动标记已看进度`
       if (showToast) toast(followingNotice.value, 'success')
-    } else if (showToast) {
-      followingNotice.value = ''
+    } else {
+      followingNotice.value = loggedIn.value
+        ? '追更列表按账号保存在本机，已结合本机与云端观看记录自动更新已看进度'
+        : '追更列表按本机账号保存，已结合观看记录自动更新已看进度'
     }
   } catch (failure) {
     if (!disposed) {
-      followingError.value = friendlyServiceError(failure, '检查追更更新失败，请稍后重试。')
+      followingError.value = errorText(failure, '检查追更更新失败，请稍后重试。')
     }
   } finally {
     if (!disposed) followingRefreshing.value = false
   }
-}
-
-function switchTab(tab: CalendarTab): void {
-  activeTab.value = tab
-  if (tab === 'calendar' && !calendarLoaded.value && !calendarLoading.value) void loadCalendar(true)
-  if (tab === 'upcoming' && !upcomingLoaded.value && !upcomingLoading.value) void loadUpcoming(true)
-  if (tab === 'reserved' && !reservationsChecked) void loadReservationState(true)
-  if (tab === 'following') void refreshFollowingList(true)
-}
-
-function chooseCalendarGenre(genre: CalendarGenre): void {
-  if (calendarGenre.value === genre) return
-  calendarGenre.value = genre
-  void loadCalendar(true)
-}
-
-function openCalendarItem(item: DiscoveryItem): void {
-  openPlay(item.id)
-}
-
-function openUpcoming(item: RankItem): void {
-  if (item.reservationOnly) openSearch(item.title)
-  else openPlay(item.id)
-}
-
-async function toggleUpcomingReservation(item: RankItem): Promise<void> {
-  if (reservedIds.value.has(item.id)) {
-    const list = await removeReservation(item.id)
-    if (disposed) return
-    reservations.value = list
-    reservedIds.value = new Set(list.map((entry) => entry.id))
-    toast('已取消预约', 'info')
-    return
-  }
-  const entry = reservationFromRankItem(item, Date.now())
-  if (!entry) {
-    toast('该作品暂不可预约', 'warning')
-    return
-  }
-  const list = await addReservation(entry, Date.now())
-  if (disposed) return
-  reservations.value = list
-  reservedIds.value = new Set(list.map((entry) => entry.id))
-  toast('已加入我的预约', 'success')
-}
-
-async function openReservation(entry: ReservationEntry): Promise<void> {
-  if (entry.online || entry.episodeCount > 0) {
-    openPlay(entry.id)
-  } else {
-    // A locally reserved upcoming entry may need detail refresh first.
-    try {
-      const result = await checkReservations(http, Date.now())
-      if (disposed) return
-      reservations.value = result.entries
-      reservedIds.value = new Set(result.entries.map((row) => row.id))
-      const latest = result.entries.find((row) => row.id === entry.id)
-      if (latest?.online) {
-        openPlay(latest.id)
-        return
-      }
-    } catch {
-      // Fall through to searching the title.
-    }
-    openSearch(entry.title)
-  }
-}
-
-async function cancelReservation(entry: ReservationEntry): Promise<void> {
-  const host = vbox
-  if (host?.ui?.confirm) {
-    try {
-      const confirmed = await host.ui.confirm({
-        title: '取消预约',
-        message: `确定要取消预约《${entry.title}》吗？`,
-        confirmText: '取消预约',
-        cancelText: '保留',
-        danger: true,
-      })
-      if (!confirmed) return
-    } catch {
-      // Open confirm failure: keep the reservation.
-      return
-    }
-  }
-  const list = await removeReservation(entry.id)
-  if (disposed) return
-  reservations.value = list
-  reservedIds.value = new Set(list.map((row) => row.id))
-  toast('已取消预约', 'success')
 }
 
 function openFollowing(entry: FollowingEntry): void {
@@ -393,7 +616,7 @@ function openFollowing(entry: FollowingEntry): void {
 }
 
 async function markSeen(entry: FollowingEntry): Promise<void> {
-  const list = await markFollowingSeen(entry.seriesId, entry.latestCount)
+  const list = await markFollowingSeen(entry.seriesId, entry.latestCount, viewerOwner.value)
   if (disposed) return
   following.value = list
   followingNotice.value = ''
@@ -401,21 +624,27 @@ async function markSeen(entry: FollowingEntry): Promise<void> {
 }
 
 async function removeFollowing(entry: FollowingEntry): Promise<void> {
-  const list = await unfollowSeries(entry.seriesId)
+  const list = await unfollowSeries(entry.seriesId, viewerOwner.value)
   if (disposed) return
   following.value = list
   toast('已取消追更', 'info')
 }
 
-function upcomingSubtitle(item: RankItem): string {
-  return [item.expectedPublishText, item.subscribeText].filter(Boolean).join(' · ') || '待上线'
+/* ---------------- tab switching ---------------- */
+
+function switchTab(tab: CalendarTab): void {
+  activeTab.value = tab
+  if (tab === 'calendar' && !calendarLoaded.value && !calendarLoading.value) void loadCalendar(true)
+  if (tab === 'upcoming' && !upcomingLoaded.value && !upcomingLoading.value) void loadUpcoming(true)
+  if (tab === 'reserved') {
+    void loadReservationState(!reservationsChecked)
+    if (loggedIn.value) void loadCloudList()
+  }
+  if (tab === 'following') void refreshFollowingList(true)
 }
 
-function calendarSubtitle(item: DiscoveryItem): string {
-  const bits: string[] = []
-  if (item.episodeCount > 0) bits.push(`全 ${item.episodeCount} 集`)
-  if (item.playCount > 0) bits.push(`播放 ${formatCount(item.playCount)}`)
-  return bits.join(' · ') || '红果短剧'
+function upcomingSubtitle(item: RankItem): string {
+  return [item.expectedPublishText, item.subscribeText].filter(Boolean).join(' · ') || '待上线'
 }
 
 function onCalendarScroll(): void {
@@ -441,6 +670,25 @@ function onUpcomingScroll(): void {
   if (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 240) void loadUpcoming(false)
 }
 
+async function initAccount(): Promise<void> {
+  if (vbox && caps.auth) {
+    try {
+      const viewer = await resolveViewer(http, vbox.auth)
+      if (disposed) return
+      loggedIn.value = viewer.loggedIn
+      viewerOwner.value = viewer.owner
+    } catch {
+      if (disposed) return
+      loggedIn.value = false
+      viewerOwner.value = 'guest'
+    }
+  }
+  void loadReservationState(true)
+  if (activeTab.value === 'calendar') void loadCalendar(true)
+  else if (activeTab.value === 'upcoming') void loadUpcoming(true)
+  else if (activeTab.value === 'following') void refreshFollowingList(true)
+}
+
 watch(
   () => props.initialTab,
   (next) => {
@@ -450,11 +698,7 @@ watch(
 )
 
 onMounted(() => {
-  void loadReservationState(true)
-  if (activeTab.value === 'calendar') void loadCalendar(true)
-  else if (activeTab.value === 'upcoming') void loadUpcoming(true)
-  else if (activeTab.value === 'following') void refreshFollowingList(true)
-  else void loadFollowingLocal()
+  void initAccount()
 })
 
 onBeforeUnmount(() => {
@@ -505,7 +749,7 @@ onBeforeUnmount(() => {
           @click="switchTab('reserved')"
         >
           我的预约
-          <span v-if="reservations.length" class="hg-calendar-count">{{ reservations.length }}</span>
+          <span v-if="reservedCount" class="hg-calendar-count">{{ reservedCount }}</span>
         </button>
         <button
           type="button"
@@ -522,20 +766,9 @@ onBeforeUnmount(() => {
 
       <template v-if="activeTab === 'calendar'">
         <div class="hg-calendar-toolbar">
-          <div class="hg-calendar-genres" role="tablist" aria-label="新剧体裁">
-            <button
-              v-for="genre in GENRES"
-              :key="genre.key"
-              type="button"
-              role="tab"
-              class="hg-calendar-genre"
-              :class="{ 'is-active': calendarGenre === genre.key }"
-              :aria-selected="calendarGenre === genre.key"
-              @click="chooseCalendarGenre(genre.key)"
-            >
-              {{ genre.label }}
-            </button>
-          </div>
+          <p class="hg-calendar-hint">
+            红果官方上新日历，按日期查看已上线与待上线短剧；继续下滑加载更多。
+          </p>
           <button
             type="button"
             class="vbox-icon-btn vbox-icon-btn--soft"
@@ -547,7 +780,21 @@ onBeforeUnmount(() => {
             <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': calendarLoading }" />
           </button>
         </div>
-        <p class="hg-calendar-hint">近 14 天上新短剧，按最新上架排序；继续下滑加载更多。</p>
+        <div v-if="calendarDates.length" class="hg-calendar-dates" role="tablist" aria-label="上新日期">
+          <button
+            v-for="date in calendarDates"
+            :key="date"
+            type="button"
+            role="tab"
+            class="hg-calendar-date"
+            :class="{ 'is-active': date === calendarDate }"
+            :aria-selected="date === calendarDate"
+            @click="selectCalendarDate(date)"
+          >
+            <span>{{ calendarDateLabel(date) }}</span>
+            <small v-if="calendarDayTag(date)">{{ calendarDayTag(date) }}</small>
+          </button>
+        </div>
         <ElScrollbar ref="calendarScrollRef" class="hg-calendar-scroll" @scroll="onCalendarScroll">
           <div class="hg-calendar-body">
             <div v-if="!calendarReady" class="hg-calendar-state vbox-empty vbox-empty--plain" role="alert">
@@ -578,30 +825,42 @@ onBeforeUnmount(() => {
               <span class="vbox-empty__icon" aria-hidden="true">
                 <AppIcon name="calendar" :size="24" />
               </span>
-              <h2 class="vbox-empty__title">近 14 天暂无新剧数据</h2>
-              <p class="vbox-empty__desc">可以切换体裁或稍后刷新。</p>
+              <h2 class="vbox-empty__title">该日期暂无上新短剧</h2>
+              <p class="vbox-empty__desc">可以切换其他日期或稍后刷新。</p>
             </div>
             <template v-else-if="calendarItems.length">
               <div class="vbox-poster-grid">
                 <PosterCard
                   v-for="item in calendarItems"
-                  :key="item.id"
+                  :key="item.seriesId"
                   :title="item.title"
-                  :cover="item.cover"
-                  :badge="item.badge ? { text: item.badge } : null"
-                  :subtitle="calendarSubtitle(item)"
-                  :description="item.description || item.tags.join(' · ') || '点击播放'"
-                  :aria-label="`播放 ${item.title}`"
+                  :cover="item.coverUrl"
+                  :badge="newReleaseBadge(item)"
+                  :subtitle="newReleaseSubtitle(item)"
+                  :description="newReleaseDescription(item)"
+                  :aria-label="item.online ? `播放 ${item.title}` : `预约 ${item.title}`"
                   @open="openCalendarItem(item)"
                 >
                   <template #actions>
                     <button
+                      v-if="item.online"
                       type="button"
                       class="vbox-poster-card__action"
                       :aria-label="`播放 ${item.title}`"
                       @click.stop="openCalendarItem(item)"
                     >
                       <AppIcon name="play" :size="15" filled />
+                    </button>
+                    <button
+                      v-else
+                      type="button"
+                      class="vbox-poster-card__action"
+                      :class="{ 'is-active': reservedIds.has(item.seriesId) }"
+                      :aria-label="reservedIds.has(item.seriesId) ? `取消预约 ${item.title}` : `预约 ${item.title}`"
+                      :title="reservedIds.has(item.seriesId) ? '已预约，点击取消' : '预约'"
+                      @click.stop="toggleNewReleaseReserve(item)"
+                    >
+                      <AppIcon :name="reservedIds.has(item.seriesId) ? 'check' : 'star'" :size="15" />
                     </button>
                   </template>
                 </PosterCard>
@@ -714,17 +973,23 @@ onBeforeUnmount(() => {
       <template v-else-if="activeTab === 'reserved'">
         <div class="hg-calendar-toolbar">
           <p class="hg-calendar-hint">
-            {{ reservedNotice || '本机预约保存在 VBox 中，打开本页时会检查是否上线。' }}
+            {{
+              cloudError ||
+                reservedNotice ||
+                (loggedIn
+                  ? '已登录：本机预约与红果账号云端预约同步显示。'
+                  : '本机预约保存在 VBox 中；登录后可同步红果账号云端预约。')
+            }}
           </p>
           <button
             type="button"
             class="vbox-icon-btn vbox-icon-btn--soft"
-            :disabled="reservedChecking"
-            aria-label="检查预约上线"
-            title="检查上线"
-            @click="loadReservationState(true)"
+            :disabled="reservedChecking || cloudLoading"
+            aria-label="刷新预约与账号云端同步"
+            title="刷新并同步账号"
+            @click="refreshReserved(true)"
           >
-            <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': reservedChecking }" />
+            <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': reservedChecking || cloudLoading }" />
           </button>
         </div>
         <ElScrollbar class="hg-calendar-scroll">
@@ -733,40 +998,97 @@ onBeforeUnmount(() => {
               <AppIcon name="loader" :size="20" class="hg-spin" />
               <span>正在检查预约短剧是否上线…</span>
             </div>
-            <div v-else-if="!reservations.length" class="hg-calendar-state vbox-empty vbox-empty--plain">
-              <span class="vbox-empty__icon" aria-hidden="true">
-                <AppIcon name="star" :size="24" />
-              </span>
-              <h2 class="vbox-empty__title">还没有预约短剧</h2>
-              <p class="vbox-empty__desc">去预约榜或相关作品里预约想看的待播剧。</p>
-              <div class="vbox-empty__actions">
-                <button type="button" class="vbox-btn vbox-btn--primary" @click="switchTab('upcoming')">
-                  去预约榜
-                </button>
-              </div>
-            </div>
-            <div v-else class="hg-calendar-list">
-              <div v-for="entry in reservations" :key="entry.id" class="hg-calendar-row">
-                <span class="hg-calendar-cover">
-                  <MediaCover :src="entry.cover" :alt="`${entry.title} 封面`" fill icon="clapperboard" />
+            <template v-else>
+              <div v-if="!reservations.length && !cloudOnlyReservations.length" class="hg-calendar-state vbox-empty vbox-empty--plain">
+                <span class="vbox-empty__icon" aria-hidden="true">
+                  <AppIcon name="star" :size="24" />
                 </span>
-                <span class="hg-calendar-info">
-                  <span class="hg-calendar-row-title">{{ entry.title }}</span>
-                  <span class="hg-calendar-row-sub">
-                    {{ entry.online ? '已上线' : entry.releaseText || '待上线' }}
-                    <template v-if="entry.online && entry.episodeCount > 0"> · 全 {{ entry.episodeCount }} 集</template>
-                  </span>
-                </span>
-                <span class="hg-calendar-row-actions">
-                  <button type="button" class="vbox-btn vbox-btn--sm" @click="openReservation(entry)">
-                    {{ entry.online || entry.episodeCount > 0 ? '播放' : '查看' }}
+                <h2 class="vbox-empty__title">还没有预约短剧</h2>
+                <p class="vbox-empty__desc">去新剧日历或预约榜里预约想看的待播剧，登录后会自动同步账号云端预约。</p>
+                <div class="vbox-empty__actions">
+                  <button type="button" class="vbox-btn vbox-btn--primary" @click="switchTab('calendar')">
+                    看新剧日历
                   </button>
-                  <button type="button" class="vbox-btn vbox-btn--sm" @click="cancelReservation(entry)">
-                    取消
+                  <button type="button" class="vbox-btn" @click="switchTab('upcoming')">
+                    去预约榜
                   </button>
-                </span>
+                </div>
               </div>
-            </div>
+              <template v-else>
+                <div v-if="reservations.length" class="hg-calendar-list">
+                  <div v-for="entry in reservations" :key="`local-${entry.id}`" class="hg-calendar-row">
+                    <span class="hg-calendar-cover">
+                      <MediaCover :src="entry.cover" :alt="`${entry.title} 封面`" fill icon="clapperboard" />
+                    </span>
+                    <span class="hg-calendar-info">
+                      <span class="hg-calendar-row-title">
+                        {{ entry.title }}
+                        <span
+                          v-if="cloudReservations.some((c) => c.seriesId === entry.id || c.itemId === entry.id)"
+                          class="hg-calendar-new"
+                        >
+                          已同步账号
+                        </span>
+                      </span>
+                      <span class="hg-calendar-row-sub">
+                        {{ entry.online ? '已上线' : entry.releaseText || '待上线' }}
+                        <template v-if="entry.online && entry.episodeCount > 0"> · 全 {{ entry.episodeCount }} 集</template>
+                      </span>
+                    </span>
+                    <span class="hg-calendar-row-actions">
+                      <button type="button" class="vbox-btn vbox-btn--sm" @click="openReservation(entry)">
+                        {{ entry.online || entry.episodeCount > 0 ? '播放' : '查看' }}
+                      </button>
+                      <button type="button" class="vbox-btn vbox-btn--sm" @click="cancelReservation(entry)">
+                        取消
+                      </button>
+                    </span>
+                  </div>
+                </div>
+
+                <section v-if="cloudOnlyReservations.length" class="hg-calendar-cloud" aria-label="账号云端预约">
+                  <h3 class="hg-calendar-cloud-title">
+                    账号云端预约
+                    <small v-if="cloudLoading">同步中…</small>
+                  </h3>
+                  <div class="hg-calendar-list">
+                    <div
+                      v-for="entry in cloudOnlyReservations"
+                      :key="`cloud-${entry.key}`"
+                      class="hg-calendar-row"
+                    >
+                      <span class="hg-calendar-cover">
+                        <MediaCover :src="entry.cover" :alt="`${entry.title} 封面`" fill icon="clapperboard" />
+                      </span>
+                      <span class="hg-calendar-info">
+                        <span class="hg-calendar-row-title">
+                          {{ entry.title }}
+                          <span class="hg-calendar-cloud-tag">云端</span>
+                        </span>
+                        <span class="hg-calendar-row-sub">
+                          {{ entry.online ? '已上线' : entry.publishText || '待上线' }}
+                          <template v-if="entry.online && entry.episodeCount > 0"> · 全 {{ entry.episodeCount }} 集</template>
+                        </span>
+                      </span>
+                      <span class="hg-calendar-row-actions">
+                        <button type="button" class="vbox-btn vbox-btn--sm" @click="openCloudEntry(entry)">
+                          {{ entry.online && entry.seriesId ? '播放' : '查看' }}
+                        </button>
+                        <button type="button" class="vbox-btn vbox-btn--sm" @click="cancelCloudEntry(entry)">
+                          取消
+                        </button>
+                      </span>
+                    </div>
+                  </div>
+                </section>
+
+                <div v-if="cloudLoading" class="hg-calendar-state">
+                  <AppIcon name="loader" :size="16" class="hg-spin" />
+                  <span>正在同步账号云端预约…</span>
+                </div>
+                <p v-if="cloudError" class="hg-calendar-error" role="alert">{{ cloudError }}</p>
+              </template>
+            </template>
           </div>
         </ElScrollbar>
       </template>
@@ -774,7 +1096,12 @@ onBeforeUnmount(() => {
       <template v-else>
         <div class="hg-calendar-toolbar">
           <p class="hg-calendar-hint">
-            {{ followingNotice || '追更列表保存在本机，打开本页会检查是否有新集。' }}
+            {{
+              followingNotice ||
+              (loggedIn
+                ? '追更列表按账号保存在本机，并会自动结合本机与云端观看记录更新已看集数。'
+                : '追更列表按本机账号保存，会自动结合观看记录更新已看集数。')
+            }}
           </p>
           <button
             type="button"
@@ -791,7 +1118,7 @@ onBeforeUnmount(() => {
           <div class="hg-calendar-body">
             <div v-if="followingLoading || followingRefreshing" class="hg-calendar-state">
               <AppIcon name="loader" :size="20" class="hg-spin" />
-              <span>正在检查追更更新…</span>
+              <span>正在检查追更更新并同步已看进度…</span>
             </div>
             <div v-else-if="followingError" class="hg-calendar-state is-error" role="alert">
               <span>{{ followingError }}</span>
@@ -802,7 +1129,7 @@ onBeforeUnmount(() => {
                 <AppIcon name="repeat" :size="24" />
               </span>
               <h2 class="vbox-empty__title">还没有追更短剧</h2>
-              <p class="vbox-empty__desc">在播放页进入「剧集详情」点击「追更」，有新集时会在这里提示。</p>
+              <p class="vbox-empty__desc">在播放页进入「剧集详情」点击「追更」，有新集时会在这里提示，并按观看进度自动标记已看。</p>
             </div>
             <div v-else class="hg-calendar-list">
               <div v-for="entry in following" :key="entry.seriesId" class="hg-calendar-row">
@@ -912,29 +1239,46 @@ onBeforeUnmount(() => {
   min-height: 30px;
 }
 
-.hg-calendar-genres {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-pill, 999px);
-  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+.hg-calendar-dates {
+  display: flex;
+  flex: none;
+  gap: 5px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
 }
 
-.hg-calendar-genre {
-  height: 26px;
-  padding: 0 11px;
-  border: 0;
-  border-radius: var(--radius-pill, 999px);
-  background: transparent;
+.hg-calendar-dates::-webkit-scrollbar {
+  display: none;
+}
+
+.hg-calendar-date {
+  display: inline-flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 58px;
+  height: 42px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
+  line-height: 1.15;
   cursor: pointer;
 }
 
-.hg-calendar-genre.is-active {
+.hg-calendar-date small {
+  font-size: 9px;
+  font-weight: 500;
+  opacity: 0.76;
+}
+
+.hg-calendar-date.is-active {
+  border-color: transparent;
   background: var(--accent, #fff);
   color: var(--text-on-accent, #0b0f17);
 }
@@ -1047,7 +1391,8 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.hg-calendar-new {
+.hg-calendar-new,
+.hg-calendar-cloud-tag {
   flex: none;
   padding: 1px 6px;
   border-radius: 999px;
@@ -1055,6 +1400,27 @@ onBeforeUnmount(() => {
   color: var(--accent);
   font-size: 10px;
   font-weight: 700;
+}
+
+.hg-calendar-cloud {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hg-calendar-cloud-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.hg-calendar-cloud-title small {
+  font-weight: 500;
+  opacity: 0.8;
 }
 
 .hg-calendar-row-actions {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Shared helper for signed App API requests built from an ApiRequestSpec.
 import type { ApiRequestSpec } from '../api/types'
-import { Buffer, parseExactJSON } from '../protocol/crypto'
+import { Buffer, gzipSync, parseExactJSON } from '../protocol/crypto'
 import { signAppRequest } from '../protocol/recommend-sign'
 import type { HttpFn, HttpResult } from '../protocol/types'
 import { decodeAppRoot, serviceError, type ServiceError } from './app-response'
@@ -39,20 +39,23 @@ async function sendSignedApp(
     params[key] = value
   })
   const identity = await getRecommendIdentity(http)
+  const rawBody = spec.body ? Buffer.from(spec.body) : Buffer.alloc(0)
+  const wireBody = spec.bodyGzip && rawBody.length > 0 ? gzipSync(rawBody) : rawBody
   const signed = signAppRequest(
     `${parsed.origin}${parsed.pathname}`,
     identity,
     params,
-    spec.body || '',
+    wireBody,
     now,
   )
   const method = spec.method.toUpperCase()
-  const bodyBytes = spec.body ? Buffer.from(spec.body) : undefined
+  const bodyBytes = wireBody.length > 0 ? wireBody : undefined
   const extraHeaders: Record<string, string> = {}
   for (const [key, value] of Object.entries(spec.headers || {})) {
     if (key.toLowerCase() === 'content-type') continue
     extraHeaders[key] = value
   }
+  if (spec.bodyGzip && wireBody.length > 0) extraHeaders['Content-Encoding'] = 'gzip'
   const headers = { ...extraHeaders, ...signed.headers }
   return http(method, signed.url, headers, bodyBytes, REQUEST_TIMEOUT_MS)
 }

@@ -2,7 +2,7 @@
 // Normalized API models shared by the Hongguo app plugin pages and tests.
 // These types are intentionally independent from raw upstream JSON field names.
 
-export type FeedTab = '16' | '39' | '36'
+export type FeedTab = '16' | '39' | '36' | 'ai'
 
 export type ApiMethod = 'GET' | 'POST'
 
@@ -11,8 +11,10 @@ export interface ApiRequestSpec {
   method: ApiMethod
   url: string
   headers?: Record<string, string>
-  /** JSON string body for POST requests. */
+  /** JSON (or raw) string body for POST requests. */
   body?: string
+  /** Compress the request body with gzip and set Content-Encoding. */
+  bodyGzip?: boolean
 }
 
 export interface SeriesSummary {
@@ -164,10 +166,14 @@ export interface ActorRankPage {
 export interface SeriesReviewItem {
   id: string
   author: string
+  authorId?: string
+  avatarUrl?: string
   text: string
   /** Server timestamp in seconds; 0 when absent. */
   createdAt: number
   likes: number
+  replyCount: number
+  liked: boolean
   score: number
 }
 
@@ -184,6 +190,122 @@ export interface RelatedWorkItem extends SeriesSummary {
   upcoming: boolean
   season: string
   seasonNumber: number
+}
+
+export interface HotSearchTopic {
+  id: string
+  title: string
+  query: string
+  heat: string
+}
+
+export interface HotSearchItem {
+  position: number
+  seriesId: string
+  title: string
+  coverUrl: string
+  episodeCount: number
+  contentType: number
+  searchScore: string
+  heat: string
+  tag: string
+}
+
+export interface HotSearchBoard {
+  name: string
+  items: HotSearchItem[]
+  topics: HotSearchTopic[]
+}
+
+export interface HotSearchData {
+  guesses: HotSearchItem[]
+  boards: HotSearchBoard[]
+}
+
+export interface NewReleaseItem {
+  seriesId: string
+  title: string
+  description: string
+  coverUrl: string
+  episodeCount: number
+  online: boolean
+  publishAt: number
+  categories: string[]
+  heat: string
+  note: string
+}
+
+export interface NewReleaseCursor {
+  offset: number
+  sessionId: string
+  date: string
+}
+
+export interface NewReleasePage {
+  date: string
+  dates: string[]
+  currentDate: string
+  items: NewReleaseItem[]
+  next: NewReleaseCursor | null
+}
+
+export interface PersonProfile {
+  userId: string
+  name: string
+  description: string
+  avatarUrl: string
+  tags: string[]
+  labels: string[]
+  followers: number
+  likes: number
+}
+
+export interface PersonWork {
+  seriesId: string
+  title: string
+  description: string
+  coverUrl: string
+  episodeCount: number
+  tags: string[]
+  heat: number
+  plays: number
+}
+
+export interface PersonWorksCursor {
+  cursor: string
+  tab: number
+  sub: number
+}
+
+export interface PersonWorksPage {
+  items: PersonWork[]
+  hasMore: boolean
+  next: PersonWorksCursor | null
+}
+
+export interface CloudReservation {
+  /** seriesId when playable, or `reservation:<itemId>` for an unpublished flat item. */
+  key: string
+  seriesId: string
+  title: string
+  cover: string
+  description: string
+  online: boolean
+  publishAt: number
+  publishText: string
+  itemId: string
+  itemType: number | null
+  episodeCount: number
+}
+
+export interface SeriesReviewReply {
+  id: string
+  author: string
+  authorId?: string
+  text: string
+  createdAt: number
+  likes: number
+  replyTo?: string
 }
 
 export interface Episode {
@@ -266,6 +388,7 @@ export interface LikePage {
 export interface CommentItem {
   id: string
   author: string
+  authorId?: string
   avatarUrl: string
   text: string
   createdAt: number | null

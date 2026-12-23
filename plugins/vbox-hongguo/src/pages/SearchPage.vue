@@ -6,11 +6,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import PosterCard from '../components/PosterCard.vue'
-import type { SearchItem } from '../api/types'
+import type { HotSearchData, SearchItem } from '../api/types'
 import { formatCount } from '../format'
 import { friendlyServiceError } from '../services/app-response'
 import { loadRankPage } from '../services/rank'
-import { loadSearchPage, loadSearchSuggestions, searchTabType, type SearchState } from '../services/search'
+import { loadSearchPage, loadSearchSuggestions, SEARCH_TAB_SHORT, type SearchState } from '../services/search'
+import { loadHotSearch, loadSearchCues } from '../services/search-extras'
 import { createVboxHttp, getVbox } from '../vbox-client'
 import type { HttpFn } from '../protocol/types'
 
@@ -68,9 +69,56 @@ const error = ref('')
 const moreError = ref('')
 const formError = ref('')
 const searchHistory = ref<string[]>([])
-const hotKeywords = ref<string[]>([...DEFAULT_HOT_KEYWORDS])
+const fallbackHotKeywords = ref<string[]>([...DEFAULT_HOT_KEYWORDS])
+const hotSearch = ref<HotSearchData | null>(null)
+const searchCues = ref<string[]>([])
 const suggestions = ref<string[]>([])
-const searchType = ref<'short' | 'comic'>('short')
+const activeFilter = ref('')
+
+const FILTER_OPTIONS = [
+  { id: '', label: '全部' },
+  { id: 'content_type_short_play', label: '真人剧' },
+  { id: 'content_type_dynamic_comic', label: '漫剧' },
+  { id: 'content_type_ai_dynamic_comic', label: 'AI剧' },
+  { id: 'content_type_long_video', label: '影视剧' },
+  { id: 'search_range_unread', label: '未看过' },
+]
+
+const hotEntries = computed<Array<{ title: string; heat: string }>>(() => {
+  const data = hotSearch.value
+  if (!data) return []
+  const out: Array<{ title: string; heat: string }> = []
+  const seen = new Set<string>()
+  const push = (title: string, heat: string): void => {
+    const text = title.trim()
+    if (!text || seen.has(text)) return
+    seen.add(text)
+    out.push({ title: text, heat: heat.trim() })
+  }
+  for (const guess of data.guesses) push(guess.title, guess.heat || guess.searchScore)
+  const mainBoard = data.boards.find((board) => board.name.includes('热搜榜')) || data.boards.find((board) => board.items.length)
+  for (const item of mainBoard?.items || []) push(item.title, item.searchScore || item.heat)
+  for (const board of data.boards) {
+    for (const item of board.items) push(item.title, item.searchScore || item.heat)
+  }
+  return out.slice(0, 10)
+})
+const hotDisplayEntries = computed<Array<{ title: string; heat: string }>>(() =>
+  hotEntries.value.length
+    ? hotEntries.value
+    : fallbackHotKeywords.value.map((title) => ({ title, heat: '' })),
+)
+const hotKeywords = computed(() => hotDisplayEntries.value.map((entry) => entry.title))
+const hotTopics = computed(() =>
+  (hotSearch.value?.boards || [])
+    .flatMap((board) => board.topics.map((topic) => ({ board: board.name, ...topic })))
+    .slice(0, 8),
+)
+const searchPlaceholder = computed(() => {
+  if (!searchCues.value.length) return '输入片名 / 演员 / 关键词'
+  const hints = searchCues.value.slice(0, 4).join(' / ')
+  return `搜索提示：${hints}`
+})
 
 const canRefresh = computed(() => ready.value && !loading.value && !!activeQuery.value.trim())
 const resultStatusText = computed(() => {
@@ -121,7 +169,19 @@ async function fetchSuggestions(keyword: string): Promise<void> {
   try {
     const rows = await loadSearchSuggestions(client, keyword, Date.now())
     if (disposed || token !== suggestionToken || query.value.trim() !== keyword) return
-    suggestions.value = rows.slice(0, 8)
+    const merged: string[] = []
+    const seen = new Set<string>()
+    const push = (value: string): void => {
+      const text = value.trim()
+      if (!text || seen.has(text)) return
+      seen.add(text)
+      merged.push(text)
+    }
+    for (const row of rows) push(row)
+    for (const word of searchCues.value) {
+      if (word.includes(keyword) || keyword.includes(word)) push(word)
+    }
+    suggestions.value = merged.slice(0, 8)
   } catch {
     if (!disposed && token === suggestionToken && query.value.trim() === keyword) {
       suggestions.value = []
@@ -133,15 +193,31 @@ async function loadHotKeywords(): Promise<void> {
   const client = http
   if (!client) return
   try {
-    const page = await loadRankPage(client, 'all', 1)
-    if (disposed) return
-    const titles = page.items
-      .map((item) => item.title.trim())
-      .filter(Boolean)
-      .slice(0, 10)
-    if (titles.length) hotKeywords.value = titles
+    const data = await loadHotSearch(client, Date.now())
+    if (!disposed) hotSearch.value = data
   } catch {
-    // Keep the bundled fallback keywords when the public rank is unavailable.
+    try {
+      const page = await loadRankPage(client, 'all', 1)
+      if (disposed) return
+      const titles = page.items
+        .map((item) => item.title.trim())
+        .filter(Boolean)
+        .slice(0, 10)
+      if (titles.length) fallbackHotKeywords.value = titles
+    } catch {
+      // Keep the bundled fallback keywords when both official feeds are unavailable.
+    }
+  }
+}
+
+async function loadCues(): Promise<void> {
+  const client = http
+  if (!client) return
+  try {
+    const cues = await loadSearchCues(client, 20, Date.now())
+    if (!disposed && cues.length) searchCues.value = cues
+  } catch {
+    // Search cues are optional hints; failures keep the default placeholder.
   }
 }
 
@@ -263,7 +339,8 @@ async function runSearch(keyword: string): Promise<void> {
       text,
       undefined,
       Date.now(),
-      searchTabType(searchType.value),
+      SEARCH_TAB_SHORT,
+      activeFilter.value,
     )
     if (disposed || token !== requestToken) return
     items.value = result.page.items
@@ -347,9 +424,15 @@ function pickKeyword(keyword: string): void {
   submitSearch()
 }
 
-function changeSearchType(kind: 'short' | 'comic'): void {
-  if (searchType.value === kind) return
-  searchType.value = kind
+function fillKeyword(keyword: string): void {
+  query.value = keyword
+  formError.value = ''
+  clearSuggestions()
+}
+
+function changeSearchFilter(filter: string): void {
+  if (activeFilter.value === filter) return
+  activeFilter.value = filter
   clearSuggestions()
   if (activeQuery.value.trim()) {
     void runSearch(activeQuery.value.trim())
@@ -444,6 +527,7 @@ watch(query, (value) => {
 onMounted(() => {
   void loadSearchHistory()
   void loadHotKeywords()
+  void loadCues()
   void nextTick(() => {
     if (disposed) return
     applyInitialQuery()
@@ -489,7 +573,7 @@ onBeforeUnmount(() => {
                 autocomplete="off"
                 :maxlength="MAX_QUERY_LENGTH"
                 :disabled="!ready"
-                placeholder="输入片名 / 演员 / 关键词"
+                :placeholder="searchPlaceholder"
                 @input="clearFormError"
                 @keydown.escape.prevent="clearKeyword"
               />
@@ -520,26 +604,32 @@ onBeforeUnmount(() => {
           </form>
         </section>
 
-        <div class="hg-search-types vbox-segmented" role="tablist" aria-label="搜索内容类型">
+        <div class="hg-search-filters" role="tablist" aria-label="搜索内容类型与范围">
           <button
+            v-for="option in FILTER_OPTIONS"
+            :key="`filter-${option.id || 'all'}`"
             type="button"
             role="tab"
-            class="vbox-segmented__item"
-            :class="{ 'is-active': searchType === 'short' }"
-            :aria-selected="searchType === 'short'"
-            @click="changeSearchType('short')"
+            class="hg-search-filter"
+            :class="{ 'is-active': activeFilter === option.id }"
+            :aria-selected="activeFilter === option.id"
+            @click="changeSearchFilter(option.id)"
           >
-            短剧
+            {{ option.label }}
           </button>
+        </div>
+
+        <div v-if="searchCues.length" class="hg-search-cues" aria-label="搜索提示">
+          <span class="hg-search-cues-label">你可以搜</span>
           <button
+            v-for="word in searchCues.slice(0, 6)"
+            :key="`cue-${word}`"
             type="button"
-            role="tab"
-            class="vbox-segmented__item"
-            :class="{ 'is-active': searchType === 'comic' }"
-            :aria-selected="searchType === 'comic'"
-            @click="changeSearchType('comic')"
+            class="hg-search-cue"
+            :title="word"
+            @click="fillKeyword(word)"
           >
-            漫剧
+            {{ word }}
           </button>
         </div>
 
@@ -596,20 +686,37 @@ onBeforeUnmount(() => {
 
       <section class="vbox-search-hot" aria-labelledby="hg-search-hot-title">
         <div class="vbox-search-panel-head">
-          <h2 id="hg-search-hot-title" class="vbox-search-panel-title">热门短剧</h2>
+          <h2 id="hg-search-hot-title" class="vbox-search-panel-title">
+            {{ hotSearch ? '官方热搜' : '热门短剧' }}
+          </h2>
         </div>
         <div class="vbox-search-hot-tags">
           <button
-            v-for="(word, index) in hotKeywords"
-            :key="word"
+            v-for="(entry, index) in hotDisplayEntries"
+            :key="entry.title"
             type="button"
             class="vbox-search-hot-tag"
             :class="{ 'is-top': index < 3 }"
             :style="{ '--vbox-search-heat': heatColor(index) }"
-            @click="pickKeyword(word)"
+            @click="pickKeyword(entry.title)"
           >
             <span class="vbox-search-hot-rank">{{ index + 1 }}</span>
-            {{ word }}
+            <span class="hg-search-hot-word">{{ entry.title }}</span>
+            <small v-if="entry.heat" class="hg-search-hot-heat">{{ entry.heat }}</small>
+          </button>
+        </div>
+        <div v-if="hotTopics.length" class="hg-search-topics" aria-label="热点话题">
+          <button
+            v-for="topic in hotTopics"
+            :key="`topic-${topic.id || topic.title}`"
+            type="button"
+            class="hg-search-topic"
+            :title="`${topic.board} · ${topic.title}`"
+            @click="pickKeyword(topic.query || topic.title)"
+          >
+            <span class="hg-search-topic-tag">#</span>
+            <span class="hg-search-topic-text">{{ topic.title }}</span>
+            <small v-if="topic.heat">{{ topic.heat }}</small>
           </button>
         </div>
       </section>
@@ -766,9 +873,120 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.hg-search-types {
-  align-self: flex-start;
+.hg-search-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   margin-top: var(--space-2);
+}
+
+.hg-search-filter {
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.hg-search-filter.is-active {
+  border-color: transparent;
+  background: var(--accent, #fff);
+  color: var(--text-on-accent, #0b0f17);
+}
+
+.hg-search-cues {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--space-2);
+}
+
+.hg-search-cues-label {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.hg-search-cue {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border-light);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-regular, var(--text));
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.hg-search-cue:hover {
+  background: var(--surface-2, rgba(255, 255, 255, 0.06));
+}
+
+.hg-search-hot-word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hg-search-hot-heat {
+  flex: none;
+  color: var(--text-faint, var(--text-muted));
+  font-size: 10px;
+  opacity: 0.82;
+}
+
+.hg-search-topics {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.hg-search-topic {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hg-search-topic:hover {
+  background: var(--surface-2, rgba(255, 255, 255, 0.06));
+  color: var(--text);
+}
+
+.hg-search-topic-tag {
+  flex: none;
+  color: var(--danger, #ff6b6b);
+  font-weight: 700;
+}
+
+.hg-search-topic-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hg-search-topic small {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-faint, var(--text-muted));
+  font-size: 10px;
 }
 
 .hg-search-suggestions {

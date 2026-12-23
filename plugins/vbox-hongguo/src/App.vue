@@ -6,6 +6,7 @@ import { ElScrollbar } from 'element-plus'
 import AppIcon from './components/AppIcon.vue'
 import CalendarPage from './pages/CalendarPage.vue'
 import DiscoverPage from './pages/DiscoverPage.vue'
+import ActorPage from './pages/ActorPage.vue'
 import HomePage from './pages/HomePage.vue'
 import MinePage from './pages/MinePage.vue'
 import ParsePage from './pages/ParsePage.vue'
@@ -15,7 +16,7 @@ import { getVbox } from './vbox-client'
 
 const vbox = getVbox()
 
-type Route = 'home' | 'search' | 'parse' | 'mine' | 'discover' | 'rank' | 'calendar'
+type Route = 'home' | 'search' | 'parse' | 'mine' | 'discover' | 'rank' | 'calendar' | 'actor'
 
 interface LocationState {
   route: Route
@@ -63,7 +64,8 @@ function parseLocation(): LocationState {
   else if (path === 'discover' || path === 'category' || path === 'find') route = 'discover'
   else if (path === 'rank' || path === 'ranking' || path === 'ranks') route = 'rank'
   else if (path === 'calendar' || path === 'new' || path === 'upcoming') route = 'calendar'
-  const id = params.get('id') || ''
+  else if (path === 'actor' || path === 'celebrity' || path === 'person') route = 'actor'
+  const id = params.get('id') || params.get('userId') || ''
   const isLegacyDetail = path === 'detail' || path === 'play'
   return {
     route: isLegacyDetail ? 'home' : route,
@@ -94,6 +96,7 @@ const subpageTitle = computed(() => {
   if (current.value.route === 'discover') return '找剧'
   if (current.value.route === 'rank') return '榜单'
   if (current.value.route === 'calendar') return '新剧日历'
+  if (current.value.route === 'actor') return '演员主页'
   return ''
 })
 
@@ -103,7 +106,9 @@ function onHashChange(): void {
 
 function goBack(): void {
   if (typeof location === 'undefined') return
-  location.hash = current.value.route === 'parse' ? '#/mine' : '#/home'
+  if (current.value.route === 'parse') location.hash = '#/mine'
+  else if (current.value.route === 'actor') location.hash = '#/rank'
+  else location.hash = '#/home'
 }
 
 onMounted(() => {
@@ -176,7 +181,8 @@ onBeforeUnmount(() => {
             current.route === 'mine' ||
             current.route === 'discover' ||
             current.route === 'rank' ||
-            current.route === 'calendar'
+            current.route === 'calendar' ||
+            current.route === 'actor'
           "
           class="hg-subpage-fixed-body"
         >
@@ -188,6 +194,7 @@ onBeforeUnmount(() => {
           <MinePage v-else-if="current.route === 'mine'" />
           <DiscoverPage v-else-if="current.route === 'discover'" :initial-genre="current.genre" />
           <CalendarPage v-else-if="current.route === 'calendar'" :initial-tab="current.tab" />
+          <ActorPage v-else-if="current.route === 'actor'" :user-id="current.id" />
           <RankPage v-else />
         </div>
         <ElScrollbar v-else class="hg-subpage-body">

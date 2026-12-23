@@ -28,6 +28,8 @@ export function searchTabType(kind: string): string {
 export interface SearchState extends SearchCursor {
   query: string
   tabType: string
+  /** Upstream `selected_items` filter tokens (content types / unread range). */
+  selectedItems: string
   unsigned: boolean
   pageCount: number
   /** 已抓取但超出当前展示页的缓冲结果，下一页优先返回。 */
@@ -41,10 +43,15 @@ export interface SearchLoadResult {
   state: SearchState
 }
 
-export function createSearchState(query = '', tabType = SEARCH_TAB_SHORT): SearchState {
+export function createSearchState(
+  query = '',
+  tabType = SEARCH_TAB_SHORT,
+  selectedItems = '',
+): SearchState {
   return {
     query: query.trim(),
     tabType: tabType === SEARCH_TAB_COMIC ? SEARCH_TAB_COMIC : SEARCH_TAB_SHORT,
+    selectedItems: selectedItems.trim(),
     offset: 0,
     passback: '',
     searchId: '',
@@ -79,7 +86,7 @@ function normalizePending(raw: SearchItem[] | undefined): SearchItem[] {
 
 function queryParams(keyword: string, state: SearchState): Record<string, string> {
   const offset = Math.max(0, Math.floor(Number(state.offset) || 0))
-  return {
+  const params: Record<string, string> = {
     query: keyword,
     tab_name: 'feed',
     tab_type: state.tabType,
@@ -90,6 +97,8 @@ function queryParams(keyword: string, state: SearchState): Record<string, string
     passback: state.passback || '',
     search_id: state.searchId || '',
   }
+  if (state.selectedItems) params.selected_items = state.selectedItems
+  return params
 }
 
 async function requestSigned(
@@ -123,6 +132,7 @@ async function requestUnsigned(
       searchId: state.searchId,
     },
     state.tabType,
+    state.selectedItems,
   )
   const result = await http(
     'GET',
@@ -168,21 +178,24 @@ export async function loadSearchPage(
   state?: SearchState,
   now = Date.now(),
   tabType = SEARCH_TAB_SHORT,
+  selectedItems = '',
 ): Promise<SearchLoadResult> {
   const keyword = normalizeQuery(query)
   const wantedTab =
     state?.tabType ||
     (tabType === SEARCH_TAB_COMIC || tabType === 'comic' ? SEARCH_TAB_COMIC : SEARCH_TAB_SHORT)
+  const wantedSelected = (state?.selectedItems || selectedItems || '').trim()
   const initial: SearchState = state
     ? {
-        ...createSearchState(keyword, state.tabType),
+        ...createSearchState(keyword, state.tabType, state.selectedItems || wantedSelected),
         ...state,
         query: keyword,
         tabType: wantedTab,
+        selectedItems: wantedSelected,
         pending: normalizePending(state.pending),
         apiHasMore: state.apiHasMore !== false,
       }
-    : createSearchState(keyword, wantedTab)
+    : createSearchState(keyword, wantedTab, wantedSelected)
   const initialPending = normalizePending(initial.pending)
   if (initial.pageCount >= MAX_SEARCH_PAGES && initialPending.length === 0) {
     throw serviceError('已展示全部搜索结果，请更换关键词后重试。', { code: 'SEARCH_PAGE_LIMIT' })
@@ -210,6 +223,7 @@ export async function loadSearchPage(
     const cursor: SearchState = {
       query: keyword,
       tabType: initial.tabType,
+      selectedItems: initial.selectedItems,
       offset,
       passback,
       searchId,
@@ -256,6 +270,7 @@ export async function loadSearchPage(
   const nextState: SearchState = {
     query: keyword,
     tabType: initial.tabType,
+    selectedItems: initial.selectedItems,
     offset,
     passback,
     searchId,

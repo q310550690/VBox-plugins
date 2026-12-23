@@ -979,6 +979,8 @@ function parseCommentRow(row: Json, visibleOnly: boolean): CommentItem | null {
   const author =
     cleanText(firstTrimmed([base ?? {}, user ?? {}], ['user_name', 'screen_name', 'nickname']), 120) ||
     '红果用户'
+  const authorIdRaw = firstTrimmed([base ?? {}, user ?? {}], ['user_id', 'uid'])
+  const authorId = /^[1-9][0-9]{4,29}$/.test(authorIdRaw) ? authorIdRaw : undefined
   const createdRaw = Number(str(common.create_timestamp))
   const createdAt =
     Number.isFinite(createdRaw) && createdRaw >= 1 && createdRaw <= Number.MAX_SAFE_INTEGER / 1000
@@ -987,6 +989,7 @@ function parseCommentRow(row: Json, visibleOnly: boolean): CommentItem | null {
   return {
     id,
     author,
+    authorId,
     avatarUrl: pickAvatar([base ?? {}, user ?? {}], PROFILE_AVATAR_KEYS),
     text: text.slice(0, 2000),
     createdAt,
