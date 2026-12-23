@@ -4,15 +4,18 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElScrollbar } from 'element-plus'
 import AppIcon from './components/AppIcon.vue'
+import CalendarPage from './pages/CalendarPage.vue'
+import DiscoverPage from './pages/DiscoverPage.vue'
 import HomePage from './pages/HomePage.vue'
 import MinePage from './pages/MinePage.vue'
 import ParsePage from './pages/ParsePage.vue'
+import RankPage from './pages/RankPage.vue'
 import SearchPage from './pages/SearchPage.vue'
 import { getVbox } from './vbox-client'
 
 const vbox = getVbox()
 
-type Route = 'home' | 'search' | 'parse' | 'mine'
+type Route = 'home' | 'search' | 'parse' | 'mine' | 'discover' | 'rank' | 'calendar'
 
 interface LocationState {
   route: Route
@@ -26,6 +29,7 @@ interface LocationState {
   playVid: string
   playStart: string
   tab: string
+  genre: string
   handoff: boolean
 }
 
@@ -42,6 +46,7 @@ function parseLocation(): LocationState {
     playVid: '',
     playStart: '',
     tab: '',
+    genre: '',
     handoff: false,
   }
   if (typeof location === 'undefined') return empty
@@ -55,6 +60,9 @@ function parseLocation(): LocationState {
   else if (path === 'mine') route = 'mine'
   else if (path === 'history') route = 'mine'
   else if (path === 'parse') route = 'parse'
+  else if (path === 'discover' || path === 'category' || path === 'find') route = 'discover'
+  else if (path === 'rank' || path === 'ranking' || path === 'ranks') route = 'rank'
+  else if (path === 'calendar' || path === 'new' || path === 'upcoming') route = 'calendar'
   const id = params.get('id') || ''
   const isLegacyDetail = path === 'detail' || path === 'play'
   return {
@@ -71,6 +79,7 @@ function parseLocation(): LocationState {
     playVid: params.get('vid') || '',
     playStart: params.get('start') || '',
     tab: params.get('tab') || '',
+    genre: params.get('genre') || '',
     handoff: params.get('handoff') === '1' || vbox?.app?.windowKind === 'popup',
   }
 }
@@ -82,6 +91,9 @@ const subpageTitle = computed(() => {
   if (current.value.route === 'search') return '搜索短剧'
   if (current.value.route === 'mine') return '我的'
   if (current.value.route === 'parse') return '解析工具'
+  if (current.value.route === 'discover') return '找剧'
+  if (current.value.route === 'rank') return '榜单'
+  if (current.value.route === 'calendar') return '新剧日历'
   return ''
 })
 
@@ -159,7 +171,13 @@ onBeforeUnmount(() => {
           <div id="hg-subpage-actions" class="hg-subpage-actions"></div>
         </header>
         <div
-          v-if="current.route === 'search' || current.route === 'mine'"
+          v-if="
+            current.route === 'search' ||
+            current.route === 'mine' ||
+            current.route === 'discover' ||
+            current.route === 'rank' ||
+            current.route === 'calendar'
+          "
           class="hg-subpage-fixed-body"
         >
           <SearchPage
@@ -167,7 +185,10 @@ onBeforeUnmount(() => {
             :initial-query="current.q"
             :request-key="current.key"
           />
-          <MinePage v-else />
+          <MinePage v-else-if="current.route === 'mine'" />
+          <DiscoverPage v-else-if="current.route === 'discover'" :initial-genre="current.genre" />
+          <CalendarPage v-else-if="current.route === 'calendar'" :initial-tab="current.tab" />
+          <RankPage v-else />
         </div>
         <ElScrollbar v-else class="hg-subpage-body">
           <div class="hg-subpage-body-inner">

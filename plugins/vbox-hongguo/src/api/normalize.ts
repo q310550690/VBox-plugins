@@ -453,12 +453,16 @@ function parseSearchCell(rawCell: unknown): SearchItem | null {
   }
 }
 
-export function parseSearchPage(rootJson: unknown): SearchPage {
+export function parseSearchPage(rootJson: unknown, tabType = ''): SearchPage {
   const root = asObject(rootJson)
   if (!root) return { items: [], nextOffset: 0, passback: '', searchId: '', hasMore: false }
   const tabs = asArray(root.search_tabs).map(asObject).filter((tab): tab is Json => !!tab)
   if (!tabs.length) return { items: [], nextOffset: 0, passback: '', searchId: '', hasMore: false }
-  const tab = tabs[0]
+  const wanted = tabType.trim()
+  const matched = wanted ? tabs.find((tab) => str(tab.tab_type) === wanted) : null
+  // Legacy fixtures omitted tab_type; keep the first tab as the default short-drama result.
+  const tab = matched ?? (!wanted || wanted === '11' ? tabs[0] : undefined)
+  if (!tab) return { items: [], nextOffset: 0, passback: '', searchId: '', hasMore: false }
   const cells = asArray(tab.data)
   const seen = new Set<string>()
   const items: SearchItem[] = []
@@ -476,6 +480,33 @@ export function parseSearchPage(rootJson: unknown): SearchPage {
     searchId: str(tab.search_id),
     hasMore: bool(tab.has_more, false) && cells.length > 0,
   }
+}
+
+/** Parse signed App search-suggestion payloads (fallback to v2 display names). */
+export function parseSearchSuggestions(rootJson: unknown): string[] {
+  const root = asObject(rootJson)
+  const data = asObject(root?.data)
+  if (!data) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (value: string): void => {
+    const text = value.trim()
+    if (!text || text.length > 80 || seen.has(text)) return
+    seen.add(text)
+    out.push(text)
+  }
+  for (const raw of asArray(data.query_result)) {
+    if (typeof raw === 'string') push(raw)
+    if (out.length >= 8) return out
+  }
+  for (const raw of asArray(data.query_result_v2)) {
+    const row = asObject(raw)
+    if (!row) continue
+    const words = asArray(row.display_words).find((value): value is string => typeof value === 'string')
+    push(words || str(row.name))
+    if (out.length >= 8) return out
+  }
+  return out
 }
 
 export function parseVideoDetail(rootJson: unknown, requestedSeriesId = ''): VideoDetail {

@@ -17,7 +17,9 @@ import type {
 
 export const APP_HOST_A = 'https://api5-normal-sinfonlinea.fqnovel.com'
 export const APP_HOST_B = 'https://api5-normal-sinfonlineb.fqnovel.com'
+export const APP_HOST_C = 'https://api5-normal-sinfonlinec.fqnovel.com'
 export const APP_HOST_HL = 'https://api5-normal-hl.fqnovel.com'
+export const APP_HOST_LF = 'https://api5-normal-lf.fqnovel.com'
 export const READING_HOST = 'https://reading.snssdk.com'
 export const WEB_HOST = 'https://hongguoduanju.com'
 export const LOGIN_URL = `${WEB_HOST}/`
@@ -29,6 +31,7 @@ export const PATHS = {
   searchTab: '/reading/bookapi/search/tab/v',
   searchSuggest: '/reading/bookapi/search/suggest/v',
   searchCue: '/reading/bookapi/search/cue/v',
+  discoveryLandpage: '/reading/distribution/category/landpage/v/',
   videoDetail: '/novel/player/multi_video_detail/v1',
   userInfo: '/reading/user/info/v1/',
   userBasicInfo: '/reading/user/basic_info/get/v1/',
@@ -42,6 +45,9 @@ export const PATHS = {
   favoriteUpdate: '/reading/bookapi/bookshelf/video/update/v',
   actionMget: '/reading/ugc/action/mget/v1/',
   seriesAction: '/novel/articleapi/do_action/v1/',
+  seriesReview: '/reading/ugc/novel_comment/book/v1/',
+  relatedWorks: '/reading/bookapi/plan/v:version/',
+  recommendStat: '/reading/distribution/recommend_stat/report/v1/',
   commentList: (episodeId: string) => `/novel/commentapi/comment/list/${episodeId}/v1/`,
   commentAdd: '/novel/commentapi/comment/add/v1/',
   replyAdd: '/novel/commentapi/reply/add/v1/',
@@ -185,21 +191,45 @@ export function feedCellRequest(
 
 export const SEARCH_PAGE_SIZE = 30
 
-export function searchRequest(query: string, cursor: Partial<SearchCursor> = {}): ApiRequestSpec {
+export function searchRequest(
+  query: string,
+  cursor: Partial<SearchCursor> = {},
+  tabType = '',
+): ApiRequestSpec {
+  const keyword = query.trim()
+  if (!keyword) throw new Error('搜索关键词不能为空')
+  const params: Record<string, string | number | boolean | undefined | null> = {
+    query: keyword,
+    tab_name: 'feed',
+    search_source: '1',
+    offset: String(Math.max(0, Math.floor(Number(cursor.offset) || 0))),
+    count: String(SEARCH_PAGE_SIZE),
+    use_correct: 'true',
+    passback: cursor.passback || '',
+    search_id: cursor.searchId || '',
+  }
+  if (tabType) params.tab_type = tabType
+  return {
+    method: 'GET',
+    url: joinUrl(READING_HOST, PATHS.searchTab, params),
+  }
+}
+
+export function appSearchSuggestRequest(query: string): ApiRequestSpec {
   const keyword = query.trim()
   if (!keyword) throw new Error('搜索关键词不能为空')
   return {
     method: 'GET',
-    url: joinUrl(READING_HOST, PATHS.searchTab, {
-      query: keyword,
-      tab_name: 'feed',
-      search_source: '1',
-      offset: String(Math.max(0, Math.floor(Number(cursor.offset) || 0))),
-      count: String(SEARCH_PAGE_SIZE),
-      use_correct: 'true',
-      passback: cursor.passback || '',
-      search_id: cursor.searchId || '',
-    }),
+    url: joinUrl(APP_HOST_A, PATHS.searchSuggest, { query: keyword }),
+  }
+}
+
+export function discoveryLandpageRequest(body: Record<string, unknown>): ApiRequestSpec {
+  return {
+    method: 'POST',
+    url: `${APP_HOST_B}${PATHS.discoveryLandpage}`,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: jsonBody(body),
   }
 }
 
@@ -355,6 +385,110 @@ export function multiDetailRequest(seriesIds: string[]): ApiRequestSpec {
   return {
     method: 'GET',
     url: joinUrl(APP_HOST_A, PATHS.multiDetail, { book_id: ids.join(','), book_type: '2' }),
+  }
+}
+
+export function actorRankRequest(
+  selector: string,
+  cursor?: { offset: number; sessionId: string },
+): ApiRequestSpec {
+  const boardSelector = String(selector || '').trim()
+  if (!/^ranklist_[a-z0-9_]{1,60}$/.test(boardSelector)) throw new Error('演员榜类型无效')
+  const offset = Math.max(0, Math.floor(Number(cursor?.offset) || 0))
+  const query: Record<string, string | number> = {
+    cell_id: '7470092475068071998',
+    cell_sub_id: '0',
+    selected_items: 'ranklist_celebrity',
+    sub_selected_items: boardSelector,
+    tab_type: cursor ? '18' : '26',
+    client_req_type: '2',
+    client_template: '2',
+    category_id: '0',
+    gender: '2',
+    limit: '20',
+    offset,
+    session_id: cursor?.sessionId || '',
+    background_selected_items: '',
+    panel_selected_items: '',
+    filter_ids: '',
+    unlimited_selector_change_type: '0',
+  }
+  return { method: 'GET', url: joinUrl(APP_HOST_A, PATHS.feedCell, query) }
+}
+
+export function seriesReviewsRequest(seriesId: string, offset = 0, count = 20): ApiRequestSpec {
+  const id = requireNumericId(seriesId, '剧集编号', 6, 30)
+  const safeOffset = Math.max(0, Math.min(1_000_000, Math.floor(Number(offset) || 0)))
+  const safeCount = Math.max(1, Math.min(50, Math.floor(Number(count) || 20)))
+  return {
+    method: 'GET',
+    url: joinUrl(APP_HOST_A, PATHS.seriesReview, {
+      book_id: id,
+      group_id: id,
+      offset: safeOffset,
+      count: safeCount,
+      sort: '1',
+    }),
+  }
+}
+
+export function relatedWorksRequest(seriesId: string, host = APP_HOST_C): ApiRequestSpec {
+  const id = requireNumericId(seriesId, '剧集编号', 1, 30)
+  return {
+    method: 'GET',
+    url: joinUrl(host, PATHS.relatedWorks, {
+      scene: '10',
+      from: 'detail_page_more_related',
+      book_id: id,
+      new_search_middle_page: 'false',
+      bookstore_tab_type: '0',
+      query_history_removed: 'false',
+      user_is_login: '0',
+      bookstore_tab: '0',
+      search_middle_page_version: '0',
+      pad_column_detail: '0',
+      hot_word_exchange: 'false',
+      device_level: '3',
+      limit: '0',
+      offset: '0',
+      is_horizontal_screen: 'false',
+      reader_single_col_from_ip_strategy: 'false',
+    }),
+  }
+}
+
+export function recommendStatRequest(
+  card: {
+    id: string
+    groupId?: string
+    recommendInfo?: string
+    contentType?: number
+    showType?: number
+  },
+  now = Date.now(),
+): ApiRequestSpec {
+  const groupId = String(card.groupId || card.id || '').trim()
+  if (!/^[1-9][0-9]{0,29}$/.test(groupId)) throw new Error('推荐卡片编号无效')
+  const contentType = Number.isFinite(card.contentType) && (card.contentType || 0) > 0 ? Number(card.contentType) : 1
+  const showType = Number.isFinite(card.showType) && (card.showType || 0) > 0 ? Number(card.showType) : 1
+  return {
+    method: 'POST',
+    url: `${APP_HOST_A}${PATHS.recommendStat}`,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: jsonBody({
+      scene: 1,
+      stat_data: [
+        {
+          recommend_info: String(card.recommendInfo || ''),
+          group_id: groupId,
+          candidate_data_type: 9,
+          content_type: contentType,
+          show_type: showType,
+          stat_item_type: 1,
+          client_time: Math.floor(now),
+        },
+      ],
+    }),
   }
 }
 

@@ -201,7 +201,7 @@ body {
 
 /* 视频信息流覆盖层：深色半透明按钮与文字（封面墙模式直接使用 SDK UI Kit 的 .vbox-icon-btn / .vbox-segmented） */
 .hg-home:not(.is-cover-view) .hg-top-actions {
-  gap: 8px;
+  gap: 6px;
   padding: 0;
   background: transparent;
   box-shadow: none;
@@ -240,6 +240,54 @@ body {
 
 .hg-top-actions {
   flex: none;
+}
+
+.hg-continue-bar {
+  position: absolute;
+  top: 64px;
+  left: 18px;
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(72vw, 440px);
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(8, 12, 18, 0.46);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 12px;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  transition: opacity 0.2s ease, background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.hg-continue-bar:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(8, 12, 18, 0.62);
+  color: #fff;
+}
+
+.hg-continue-bar-text {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hg-continue-bar-sub {
+  flex: none;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.hg-home.is-ui-hidden .hg-continue-bar {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .hg-home:not(.is-cover-view) .hg-tabs {
@@ -932,6 +980,58 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   font-size: 10.5px;
   line-height: 1.5;
   text-shadow: none;
+}
+
+.hg-detail-facts,
+.hg-detail-cast {
+  margin: 0;
+  max-width: 640px;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 11px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
+}
+
+.hg-detail-cast {
+  color: rgba(255, 255, 255, 0.46);
+}
+
+.hg-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.hg-detail-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(8, 12, 18, 0.36);
+  color: rgba(255, 255, 255, 0.76);
+  font-size: 11px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.hg-detail-action:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(8, 12, 18, 0.52);
+  color: #fff;
+}
+
+.hg-detail-action.is-active {
+  border-color: color-mix(in srgb, var(--accent, #8ab4ff) 55%, transparent);
+  background: color-mix(in srgb, var(--accent, #8ab4ff) 20%, rgba(8, 12, 18, 0.42));
+  color: color-mix(in srgb, var(--accent, #8ab4ff) 55%, #fff);
 }
 
 .hg-mini-progress {
@@ -2437,13 +2537,19 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
     gap: 8px;
   }
 
+  .hg-continue-bar {
+    top: 56px;
+    left: 12px;
+    max-width: calc(100vw - 24px);
+  }
+
   .hg-home:not(.is-cover-view) .hg-top-icon-btn {
     width: 34px;
     height: 34px;
   }
 
   .hg-home:not(.is-cover-view) .hg-tabs {
-    gap: 16px;
+    gap: 12px;
   }
 
   .hg-home:not(.is-cover-view) .hg-tab {

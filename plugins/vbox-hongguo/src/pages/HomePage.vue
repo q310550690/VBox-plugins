@@ -7,14 +7,22 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
+import DetailExtrasSheet from '../components/DetailExtrasSheet.vue'
 import EpisodeSheet from '../components/EpisodeSheet.vue'
 import CoverWall from '../components/immersive/CoverWall.vue'
 import FeedMetaPanel from '../components/immersive/FeedMetaPanel.vue'
 import FeedTopBar from '../components/immersive/FeedTopBar.vue'
 import ImmersiveActionRail from '../components/immersive/ImmersiveActionRail.vue'
 import MediaCover from '../components/MediaCover.vue'
-import type { DanmakuItem, Episode, FeedCard, FeedTab, VideoDetail } from '../api/types'
-import { formatDuration, formatSpeed, friendlyError } from '../format'
+import type {
+  DanmakuItem,
+  Episode,
+  FeedCard,
+  FeedTab,
+  RelatedWorkItem,
+  VideoDetail,
+} from '../api/types'
+import { formatCount, formatDuration, formatSpeed, friendlyError } from '../format'
 import type { HttpFn, PlaybackOption } from '../protocol/types'
 import { createResolver, type Resolver } from '../protocol/resolver'
 import {
@@ -34,6 +42,15 @@ import {
   loadFeedMore,
   type FeedRequestState,
 } from '../services/recommend'
+import { reportFeedImpression } from '../services/recommend-report'
+import {
+  followingInputFromDetail,
+  followSeries,
+  isFollowingSeries,
+  loadFollowing,
+  unfollowSeries,
+  type FollowingEntry,
+} from '../services/following'
 import {
   getEpisodeProgressMap,
   getLatestWatchRecord,
@@ -41,6 +58,7 @@ import {
   pickResumeEpisode,
   resolveResumePoint,
   type EpisodeProgress,
+  type WatchRecord,
 } from '../services/watch-history'
 import { createVboxHttp, getVbox } from '../vbox-client'
 
@@ -747,6 +765,18 @@ function goMine(): void {
   if (typeof location !== 'undefined') location.hash = '#/mine'
 }
 
+function goDiscover(): void {
+  if (typeof location !== 'undefined') location.hash = '#/discover'
+}
+
+function goRank(): void {
+  if (typeof location !== 'undefined') location.hash = '#/rank'
+}
+
+function goAi(): void {
+  if (typeof location !== 'undefined') location.hash = '#/discover?genre=ai_series'
+}
+
 async function refreshRecommendFeed(): Promise<void> {
   const state = tabStates['16']
   const hadPlayback = !!(currentCard.value || rawHandle || currentDetail.value)
@@ -943,8 +973,84 @@ const currentDescription = computed(
 )
 const currentTags = computed(() => {
   const tags = currentDetail.value?.series.tags || currentCard.value?.tags || []
-  return tags.slice(0, 4)
+  const merged = tags.slice(0, 4)
+  const categories = currentDetail.value?.categories || []
+  for (const category of categories) {
+    if (merged.includes(category)) continue
+    if (merged.length >= 5) break
+    merged.push(category)
+  }
+  return merged
 })
+
+const currentMetaLine = computed(() => {
+  const detail = currentDetail.value
+  if (!detail) return ''
+  const bits: string[] = []
+  if (detail.status) bits.push(detail.status)
+  const categories = detail.categories.slice(0, 3)
+  if (categories.length) bits.push(categories.join(' / '))
+  if (detail.playCount > 0) bits.push(`播放 ${formatCount(detail.playCount)}`)
+  if (detail.followedCount > 0) bits.push(`追剧 ${formatCount(detail.followedCount)}`)
+  return bits.join(' · ')
+})
+
+const currentCastLine = computed(() => {
+  const list = currentDetail.value?.celebrities || []
+  return list
+    .slice(0, 6)
+    .map((person) => `${person.name}${person.role ? `（${person.role}）` : ''}`)
+    .join(' · ')
+})
+
+const extrasOpen = ref(false)
+const extrasTab = ref<'related' | 'reviews'>('related')
+const followingEntries = ref<FollowingEntry[]>([])
+const followBusy = ref(false)
+const latestResume = ref<WatchRecord | null>(null)
+let continueRefreshTimer: ReturnType<typeof setTimeout> | null = null
+
+const currentFollowed = computed(
+  () => !!currentDetail.value && isFollowingSeries(followingEntries.value, currentDetail.value.series.id),
+)
+const currentFollowAvailable = computed(() => {
+  const detail = currentDetail.value
+  if (!detail) return false
+  return detail.episodes.length > 0 || (detail.series.episodeCount || 0) > 0
+})
+const showContinueBar = computed(() => {
+  const record = latestResume.value
+  if (!record || !record.seriesId || detailMode.value) return false
+  if (currentDetail.value?.series.id === record.seriesId) return false
+  if (props.playId && props.playId === record.seriesId) return false
+  return true
+})
+
+async function refreshFollowingState(): Promise<void> {
+  try {
+    const list = await loadFollowing()
+    if (!disposed) followingEntries.value = list
+  } catch {
+    // Local follow list failure must not affect playback.
+  }
+}
+
+async function refreshContinueWatching(): Promise<void> {
+  try {
+    const latest = await getLatestWatchRecord()
+    if (!disposed) latestResume.value = latest
+  } catch {
+    if (!disposed) latestResume.value = null
+  }
+}
+
+function scheduleContinueRefresh(delay = 800): void {
+  if (continueRefreshTimer) clearTimeout(continueRefreshTimer)
+  continueRefreshTimer = setTimeout(() => {
+    continueRefreshTimer = null
+    if (!disposed) void refreshContinueWatching()
+  }, delay)
+}
 function currentEpisodeValueNumber(): number {
   const ep = currentEpisode.value
   if (!ep) return 1
@@ -1118,6 +1224,7 @@ function openEpisodeSheet(): void {
     return
   }
   commentsOpen.value = false
+  extrasOpen.value = false
   if (detailPullActive) resetDetailPullState()
   episodesOpen.value = true
   void refreshEpisodeProgress()
@@ -1171,7 +1278,59 @@ const CONTROL_BUTTONS: VBoxPlayerControlButton[] = [
 
 function openComments(): void {
   episodesOpen.value = false
+  extrasOpen.value = false
   commentsOpen.value = true
+}
+
+function openExtras(tab: 'related' | 'reviews'): void {
+  episodesOpen.value = false
+  commentsOpen.value = false
+  extrasTab.value = tab
+  extrasOpen.value = true
+}
+
+function closeExtras(): void {
+  extrasOpen.value = false
+}
+
+async function toggleFollow(): Promise<void> {
+  const detail = currentDetail.value
+  if (!detail || followBusy.value) return
+  const id = detail.series.id
+  const remove = isFollowingSeries(followingEntries.value, id)
+  followBusy.value = true
+  try {
+    const list = remove
+      ? await unfollowSeries(id)
+      : await followSeries(followingInputFromDetail(detail), Date.now())
+    if (disposed) return
+    followingEntries.value = list
+    toast(remove ? '已取消追更' : '已追更，有新集时会提示', 'success')
+  } catch {
+    if (!disposed) toast(remove ? '取消追更失败' : '追更失败，请稍后重试', 'error')
+  } finally {
+    if (!disposed) followBusy.value = false
+  }
+}
+
+function handleOpenRelated(item: RelatedWorkItem): void {
+  extrasOpen.value = false
+  if (typeof location === 'undefined') return
+  if (item.upcoming) {
+    location.hash = `#/search?q=${encodeURIComponent(item.title)}`
+  } else {
+    location.hash = `#/home?play=${encodeURIComponent(item.id)}`
+  }
+}
+
+function resumeLatest(): void {
+  const record = latestResume.value
+  if (!record || typeof location === 'undefined') return
+  const parts = [`play=${encodeURIComponent(record.seriesId)}`]
+  if (record.episodeId) parts.push(`vid=${encodeURIComponent(record.episodeId)}`)
+  const seconds = Math.floor(record.positionMs / 1000)
+  if (seconds > 0) parts.push(`start=${seconds}`)
+  location.hash = `#/home?${parts.join('&')}`
 }
 
 function needLoginFromDrawer(): void {
@@ -1218,7 +1377,7 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     miniProgress: miniProgressEnabled.value,
     introSec: introSec.value,
     outroSec: outroSec.value,
-    hidden: !props.pageActive || !feedVisible.value || commentsOpen.value || episodesOpen.value,
+    hidden: !props.pageActive || !feedVisible.value || commentsOpen.value || episodesOpen.value || extrasOpen.value,
     loading: detailLoading.value || episodeLoading.value || playState.value === 'opening',
   }
 }
@@ -1429,7 +1588,7 @@ function toSdkDanmakuItem(item: DanmakuItem): VBoxDanmakuItem {
 }
 
 function danmakuVisible(): boolean {
-  return props.pageActive && danmakuEnabled.value && !commentsOpen.value && !episodesOpen.value
+  return props.pageActive && danmakuEnabled.value && !commentsOpen.value && !episodesOpen.value && !extrasOpen.value
 }
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -1602,7 +1761,7 @@ watch(
   { deep: false },
 )
 
-watch([danmakuEnabled, commentsOpen, episodesOpen, () => props.pageActive], () => {
+watch([danmakuEnabled, commentsOpen, episodesOpen, extrasOpen, () => props.pageActive], () => {
   syncDanmakuSettings()
 })
 
@@ -1640,6 +1799,7 @@ watch(
     outroSec.value,
     commentsOpen.value,
     episodesOpen.value,
+    extrasOpen.value,
     detailLoading.value,
     episodeLoading.value,
     playState.value,
@@ -1665,6 +1825,7 @@ function persistCurrent(): void {
       updatedAt: Date.now(),
     },
   }
+  scheduleContinueRefresh(900)
   scheduleHandoffSave(120)
 }
 
@@ -2135,6 +2296,9 @@ async function activateSlide(cardId: string): Promise<void> {
     }
     const detail = await getDetail(card.id)
     if (disposed || token !== playToken || !feedVisible.value) return
+    if (activeTab.value === '16' && http) {
+      void reportFeedImpression(http, card, Date.now())
+    }
     applyDetailToCard(card, detail)
     currentDetail.value = detail
     void refreshEpisodeProgress()
@@ -2353,8 +2517,9 @@ watch(
   () => currentCard.value?.id || '',
   () => {
     if (detailMode.value) exitDetailMode()
-    if (episodesOpen.value) {
+    if (episodesOpen.value || extrasOpen.value) {
       episodesOpen.value = false
+      extrasOpen.value = false
       syncPlayerControls()
     }
     detailStepGuardUntil = 0
@@ -2365,8 +2530,9 @@ watch(
 watch(feedVisible, (visible) => {
   if (visible) return
   if (detailMode.value) exitDetailMode()
-  if (episodesOpen.value) {
+  if (episodesOpen.value || extrasOpen.value) {
     episodesOpen.value = false
+    extrasOpen.value = false
     syncPlayerControls()
   }
 })
@@ -2375,8 +2541,9 @@ watch(
   () => props.pageActive,
   (active) => {
     if (active) return
-    if (episodesOpen.value) {
+    if (episodesOpen.value || extrasOpen.value) {
       episodesOpen.value = false
+      extrasOpen.value = false
       syncPlayerControls()
     }
   },
@@ -2446,6 +2613,7 @@ function onFeedScroll(): void {
 }
 
 function onFeedWheel(event: WheelEvent): void {
+  if (extrasOpen.value) return
   if (!feedVisible.value || !event.deltaY) return
   event.preventDefault()
   if (Date.now() < wheelLockUntil) return
@@ -2466,6 +2634,7 @@ function onFeedWheel(event: WheelEvent): void {
 }
 
 function onFeedKeydown(event: KeyboardEvent): void {
+  if (extrasOpen.value) return
   if (!feedVisible.value) return
   if (detailMode.value) {
     if (event.key === 'ArrowDown' || event.key === 'PageDown') {
@@ -2617,7 +2786,7 @@ function isInteractiveFeedTarget(target: EventTarget | null): boolean {
 
 /** 点击视频区域切换暂停/继续；拖拽滚动后的 click 不触发。 */
 function onFeedClick(event: MouseEvent): void {
-  if (!feedVisible.value || !props.pageActive || commentsOpen.value || episodesOpen.value) return
+  if (!feedVisible.value || !props.pageActive || commentsOpen.value || episodesOpen.value || extrasOpen.value) return
   if (event.button !== 0) return
   if (Date.now() < suppressFeedClickUntil) return
   if (isInteractiveFeedTarget(event.target)) return
@@ -2709,6 +2878,23 @@ watch(
 watch(recommendIndex, () => {
   if (activeTab.value === '16') schedulePersistFeedState()
 })
+
+watch(
+  () => props.pageActive,
+  (active) => {
+    if (active) {
+      void refreshFollowingState()
+      void refreshContinueWatching()
+    }
+  },
+)
+
+watch(
+  () => currentDetail.value?.series.id || '',
+  () => {
+    if (extrasOpen.value) extrasOpen.value = false
+  },
+)
 
 watch(
   () => props.playId,
@@ -3025,6 +3211,8 @@ onMounted(() => {
     if (activeTab.value === '16') ensureTabLoaded('16')
   })()
   void refreshAuth()
+  void refreshFollowingState()
+  void refreshContinueWatching()
   const controlsApi = vbox?.player?.controls
   if (controlsApi && typeof controlsApi.onVisibility === 'function') {
     stopControlsVisibility = controlsApi.onVisibility(setControlsVisible)
@@ -3053,6 +3241,10 @@ onBeforeUnmount(() => {
   if (feedPersistTimer) clearTimeout(feedPersistTimer)
   if (detailBounceTimer) clearTimeout(detailBounceTimer)
   if (handoffSaveTimer) clearTimeout(handoffSaveTimer)
+  if (continueRefreshTimer) {
+    clearTimeout(continueRefreshTimer)
+    continueRefreshTimer = null
+  }
   stopHudClock()
   cancelNeighborPrefetch()
   if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide)
@@ -3090,7 +3282,10 @@ onBeforeUnmount(() => {
         :detail-mode="detailMode"
         :series-title="currentSeriesTitle"
         @select="selectTab"
+        @ai="goAi"
         @search="goSearch"
+        @discover="goDiscover"
+        @rank="goRank"
         @mine="goMine"
         @exit-detail="exitDetailMode"
       >
@@ -3101,6 +3296,25 @@ onBeforeUnmount(() => {
           </div>
         </template>
       </FeedTopBar>
+
+      <button
+        v-if="showContinueBar && latestResume"
+        type="button"
+        class="hg-continue-bar"
+        data-vbox-controls-hover
+        :aria-label="`继续观看 ${latestResume.seriesTitle || '红果短剧'}`"
+        :title="`继续观看《${latestResume.seriesTitle || '红果短剧'}》`"
+        @click="resumeLatest"
+      >
+        <AppIcon name="history" :size="14" />
+        <span class="hg-continue-bar-text">
+          继续观看 · {{ latestResume.seriesTitle || '红果短剧' }}
+        </span>
+        <span class="hg-continue-bar-sub">
+          第 {{ latestResume.episodeIndex + 1 }} 集 ·
+          {{ formatDuration(Math.max(0, Math.floor(latestResume.positionMs / 1000))) }}
+        </span>
+      </button>
 
       <CoverWall
         v-if="!feedVisible"
@@ -3215,6 +3429,10 @@ onBeforeUnmount(() => {
             :title="currentDetail ? currentSeriesTitle : '正在加载短剧…'"
             :description="currentDetail ? currentDescription : '正在获取短剧信息与分集列表'"
             :tags="currentTags"
+            :meta-line="currentMetaLine"
+            :cast-line="currentCastLine"
+            :following="currentFollowed"
+            :follow-available="currentFollowAvailable"
             :episode-number="currentEpisode ? currentEpisodeValueNumber() : 0"
             :episode-total="currentEpisode ? currentEpisodeTotal : 0"
             :episodes-available="episodesAvailable"
@@ -3224,6 +3442,9 @@ onBeforeUnmount(() => {
             @open-episodes="openEpisodeSheet"
             @detail-toggle="toggleDetailMode"
             @select-episode="selectEpisodeFromStrip"
+            @open-related="openExtras('related')"
+            @open-reviews="openExtras('reviews')"
+            @toggle-follow="toggleFollow"
             @wheel="onDetailMetaWheel"
           />
 
@@ -3304,6 +3525,16 @@ onBeforeUnmount(() => {
         :progress="sheetProgress"
         @close="closeEpisodeSheet"
         @select="selectEpisodeFromSheet"
+      />
+
+      <DetailExtrasSheet
+        :open="extrasOpen"
+        :tab="extrasTab"
+        :http="http"
+        :series-id="currentDetail?.series.id || currentCard?.id || ''"
+        :series-title="currentSeriesTitle"
+        @close="closeExtras"
+        @open-related="handleOpenRelated"
       />
     </template>
   </section>

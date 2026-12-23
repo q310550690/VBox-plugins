@@ -7,7 +7,13 @@ import type { HttpFn, HttpResult } from '../protocol/types'
 import { decodeAppRoot, serviceError, type ServiceError } from './app-response'
 import { getRecommendIdentity } from './recommend'
 
-const APP_ORIGIN = 'https://api5-normal-sinfonlinea.fqnovel.com'
+const APP_ORIGINS = new Set([
+  'https://api5-normal-sinfonlinea.fqnovel.com',
+  'https://api5-normal-sinfonlineb.fqnovel.com',
+  'https://api5-normal-sinfonlinec.fqnovel.com',
+  'https://api5-normal-hl.fqnovel.com',
+  'https://api5-normal-lf.fqnovel.com',
+])
 const REQUEST_TIMEOUT_MS = 12_000
 
 export function terminalHostFailure(error: unknown): boolean {
@@ -27,14 +33,14 @@ async function sendSignedApp(
   } catch {
     throw serviceError(`${label}地址无效`)
   }
-  if (parsed.origin !== APP_ORIGIN) throw serviceError(`${label}地址不受支持`)
+  if (!APP_ORIGINS.has(parsed.origin)) throw serviceError(`${label}地址不受支持`)
   const params: Record<string, string> = {}
   parsed.searchParams.forEach((value, key) => {
     params[key] = value
   })
   const identity = await getRecommendIdentity(http)
   const signed = signAppRequest(
-    `${APP_ORIGIN}${parsed.pathname}`,
+    `${parsed.origin}${parsed.pathname}`,
     identity,
     params,
     spec.body || '',
