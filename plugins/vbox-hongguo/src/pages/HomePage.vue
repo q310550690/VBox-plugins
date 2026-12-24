@@ -25,7 +25,7 @@ import type {
   RelatedWorkItem,
   VideoDetail,
 } from '../api/types'
-import { formatCount, formatDuration, formatSpeed, friendlyError } from '../format'
+import { formatCount, formatDuration, formatHostError, formatSpeed, friendlyError } from '../format'
 import type { HttpFn, PlaybackOption } from '../protocol/types'
 import { createResolver, type Resolver } from '../protocol/resolver'
 import {
@@ -137,6 +137,11 @@ const caps = {
     supports('player.controls') &&
     !!vbox?.player?.controls &&
     typeof vbox.player.controls.mount === 'function',
+  download:
+    available &&
+    supports('download') &&
+    !!vbox?.download &&
+    typeof vbox.download.create === 'function',
   danmaku:
     available &&
     supports('danmaku') &&
@@ -834,6 +839,10 @@ function goDiscover(): void {
   if (typeof location !== 'undefined') location.hash = '#/discover'
 }
 
+function goCalendar(): void {
+  if (typeof location !== 'undefined') location.hash = '#/calendar'
+}
+
 function goRank(): void {
   if (typeof location !== 'undefined') location.hash = '#/rank'
 }
@@ -1070,6 +1079,12 @@ const followingEntries = ref<FollowingEntry[]>([])
 const followBusy = ref(false)
 const recentResume = ref<WatchRecord[]>([])
 let continueRefreshTimer: ReturnType<typeof setTimeout> | null = null
+const CONTINUE_AUTO_HIDE_MS = 5000
+const continueOpen = ref(false)
+let continueAutoShown = false
+let continueHideTimer: ReturnType<typeof setTimeout> | null = null
+let continueActivityBound = false
+let lastContinueActivityAt = 0
 
 const currentFollowed = computed(
   () => !!currentDetail.value && isFollowingSeries(followingEntries.value, currentDetail.value.series.id),
@@ -1091,7 +1106,81 @@ const displayResumeRecords = computed(() => {
     })
     .slice(0, 6)
 })
-const showContinueBar = computed(() => displayResumeRecords.value.length > 0)
+const hasContinueRecords = computed(() => displayResumeRecords.value.length > 0)
+const showContinueBar = computed(() => continueOpen.value && hasContinueRecords.value)
+
+function clearContinueHideTimer(): void {
+  if (continueHideTimer !== null) {
+    clearTimeout(continueHideTimer)
+    continueHideTimer = null
+  }
+}
+
+function scheduleContinueHide(delay = CONTINUE_AUTO_HIDE_MS): void {
+  clearContinueHideTimer()
+  continueHideTimer = setTimeout(() => {
+    continueHideTimer = null
+    continueOpen.value = false
+  }, delay)
+}
+
+function onContinueActivity(): void {
+  if (!continueOpen.value) return
+  const now = Date.now()
+  if (now - lastContinueActivityAt < 120) return
+  lastContinueActivityAt = now
+  scheduleContinueHide()
+}
+
+function bindContinueActivity(active: boolean): void {
+  if (typeof window === 'undefined' || active === continueActivityBound) return
+  continueActivityBound = active
+  if (active) {
+    window.addEventListener('pointermove', onContinueActivity, { passive: true })
+    window.addEventListener('pointerdown', onContinueActivity, { passive: true })
+    window.addEventListener('wheel', onContinueActivity, { passive: true })
+    window.addEventListener('keydown', onContinueActivity)
+    window.addEventListener('touchstart', onContinueActivity, { passive: true })
+  } else {
+    window.removeEventListener('pointermove', onContinueActivity)
+    window.removeEventListener('pointerdown', onContinueActivity)
+    window.removeEventListener('wheel', onContinueActivity)
+    window.removeEventListener('keydown', onContinueActivity)
+    window.removeEventListener('touchstart', onContinueActivity)
+  }
+}
+
+function hideContinueBar(): void {
+  clearContinueHideTimer()
+  continueOpen.value = false
+}
+
+function openContinueBar(): void {
+  if (!hasContinueRecords.value || detailMode.value) return
+  continueOpen.value = true
+  lastContinueActivityAt = 0
+  scheduleContinueHide()
+}
+
+function toggleContinueBar(): void {
+  if (continueOpen.value) {
+    hideContinueBar()
+    return
+  }
+  openContinueBar()
+}
+
+function maybeAutoShowContinue(): void {
+  if (continueAutoShown || !props.pageActive || detailMode.value) return
+  if (!hasContinueRecords.value) return
+  continueAutoShown = true
+  openContinueBar()
+}
+
+function onContinueResume(record: WatchRecord): void {
+  hideContinueBar()
+  resumeRecord(record)
+}
 
 async function refreshFollowingState(): Promise<void> {
   try {
@@ -1107,6 +1196,7 @@ async function refreshContinueWatching(): Promise<void> {
     const list = await getRecentWatchRecords(8)
     if (!disposed) {
       recentResume.value = list
+      maybeAutoShowContinue()
     }
   } catch {
     if (!disposed) {
@@ -1347,6 +1437,10 @@ const CONTROL_BUTTONS: VBoxPlayerControlButton[] = [
   'fullscreen',
 ]
 
+function controlButtons(): VBoxPlayerControlButton[] {
+  return caps.download ? [...CONTROL_BUTTONS, 'download'] : [...CONTROL_BUTTONS]
+}
+
 function openComments(): void {
   episodesOpen.value = false
   extrasOpen.value = false
@@ -1447,6 +1541,7 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     danmakuFontWeight: danmakuFontWeight.value,
     danmakuColor: danmakuColor.value,
     miniProgress: miniProgressEnabled.value,
+    downloadState: currentDownloadState.value,
     introSec: introSec.value,
     outroSec: outroSec.value,
     hidden: !props.pageActive || !feedVisible.value || commentsOpen.value || episodesOpen.value || extrasOpen.value,
@@ -1507,6 +1602,319 @@ function maybeTriggerOutro(): void {
   }
 }
 
+/* ---------------- 下载 ---------------- */
+
+const downloadTasks = ref<VBoxDownloadTask[]>([])
+let downloadBusy = false
+let downloadSubOff: (() => void) | null = null
+const downloadDanmakuCache = new Map<string, VBoxDanmakuItem[]>()
+
+/**
+ * 拉取一整集的弹幕（按 30 秒窗口翻页），用于随视频一起保存。
+ * 失败时返回空数组，不阻断下载本身。
+ */
+async function collectEpisodeDanmaku(
+  seriesId: string,
+  ep: Episode,
+): Promise<VBoxDanmakuItem[]> {
+  const cached = downloadDanmakuCache.get(ep.vid)
+  if (cached) return cached
+  const client = http
+  if (!client || !caps.crypto || !seriesId) return []
+  const durationMs = Math.max(0, Math.floor(Number(ep.duration || 0) * 1000))
+  if (!durationMs) return []
+  const collected = new Map<string, DanmakuItem>()
+  let startMs = 0
+  let cursor = ''
+  try {
+    for (let pageCount = 0; pageCount < 200; pageCount += 1) {
+      const page = await loadDanmakuWindow(
+        client,
+        seriesId,
+        ep.vid,
+        durationMs,
+        startMs,
+        cursor,
+        Date.now(),
+      )
+      for (const item of page.items) {
+        const key = item.id || `${item.offsetMs}:${item.text}`
+        if (!collected.has(key)) collected.set(key, item)
+      }
+      if (!page.hasMore || page.nextStartMs <= startMs || page.nextStartMs >= durationMs) break
+      startMs = page.nextStartMs
+      cursor = page.cursor
+    }
+  } catch {
+    // 弹幕接口失败：仍然下载视频，只是没有弹幕边车文件
+    return []
+  }
+  const items: VBoxDanmakuItem[] = Array.from(collected.values())
+    .sort((a, b) => a.offsetMs - b.offsetMs)
+    .slice(0, 20000)
+    .map((item) => ({ timeMs: Math.max(0, Math.floor(item.offsetMs)), text: item.text }))
+  downloadDanmakuCache.set(ep.vid, items)
+  return items
+}
+
+function canUseDownload(): boolean {
+  return caps.download && !!vbox?.download && typeof vbox.download.create === 'function'
+}
+
+function downloadEpisodeMeta(
+  detail: VideoDetail,
+  ep: Episode,
+  epIndex: number,
+): { title: string; seriesTitle: string; episodeTitle: string } {
+  const seriesTitle = (detail.series.title || '红果短剧').trim() || '红果短剧'
+  const number = ep.index > 0 ? ep.index : epIndex + 1
+  const episodeTitle = (ep.title || '').trim() || `第${number}集`
+  return {
+    title: `${seriesTitle} · ${episodeTitle}`,
+    seriesTitle,
+    episodeTitle,
+  }
+}
+
+function upsertDownloadTask(task: VBoxDownloadTask): void {
+  downloadTasks.value = [task, ...downloadTasks.value.filter((item) => item.id !== task.id)]
+}
+
+async function refreshDownloadTasks(): Promise<void> {
+  if (!caps.download || !vbox?.download || typeof vbox.download.list !== 'function') return
+  try {
+    const tasks = await vbox.download.list()
+    if (!disposed) downloadTasks.value = tasks
+  } catch {
+    // 下载任务列表读取失败不影响播放；事件到达后会继续更新
+  }
+}
+
+function subscribeDownloads(): void {
+  if (
+    !caps.download ||
+    !vbox?.download ||
+    typeof vbox.download.onChange !== 'function' ||
+    downloadSubOff
+  ) {
+    return
+  }
+  try {
+    downloadSubOff = vbox.download.onChange((task) => {
+      if (disposed) return
+      upsertDownloadTask(task)
+    })
+  } catch {
+    downloadSubOff = null
+  }
+  void refreshDownloadTasks()
+}
+
+function currentEpisodeDownloadTasks(): VBoxDownloadTask[] {
+  const detail = currentDetail.value
+  const ep = currentEpisode.value
+  if (!detail || !ep) return []
+  const meta = downloadEpisodeMeta(detail, ep, currentEpisodeIndex.value)
+  const url = currentOption.value?.URL || ''
+  return downloadTasks.value.filter(
+    (task) => task.title === meta.title || (url && task.url === url),
+  )
+}
+
+function currentEpisodeDownloadTask(): VBoxDownloadTask | null {
+  const tasks = currentEpisodeDownloadTasks()
+  return (
+    tasks.find((task) => task.status === 'downloading' || task.status === 'queued') ||
+    tasks.find((task) => task.status === 'paused') ||
+    null
+  )
+}
+
+const currentDownloadState = computed<'idle' | 'downloading' | 'paused'>(() => {
+  const tasks = currentEpisodeDownloadTasks()
+  if (tasks.some((task) => task.status === 'downloading' || task.status === 'queued')) {
+    return 'downloading'
+  }
+  if (tasks.some((task) => task.status === 'paused')) return 'paused'
+  return 'idle'
+})
+
+async function pauseCurrentEpisodeDownload(): Promise<void> {
+  if (!canUseDownload()) return
+  const task = currentEpisodeDownloadTask()
+  if (!task || task.status === 'paused') return
+  try {
+    await vbox!.download.pause(task.id)
+    toast('已暂停当前集下载', 'info')
+    await refreshDownloadTasks()
+  } catch (error) {
+    toast(`暂停下载失败：${formatHostError(error)}`, 'error')
+  }
+}
+
+async function resumeCurrentEpisodeDownload(): Promise<void> {
+  if (!canUseDownload()) return
+  const task = currentEpisodeDownloadTask()
+  if (!task || task.status !== 'paused') return
+  try {
+    await vbox!.download.resume(task.id)
+    toast('已继续当前集下载', 'success')
+    await refreshDownloadTasks()
+  } catch (error) {
+    toast(`继续下载失败：${formatHostError(error)}`, 'error')
+  }
+}
+
+function downloadEpisodeCover(detail: VideoDetail, ep: Episode): string | undefined {
+  const cover = (ep.cover || detail.series.cover || '').trim()
+  return cover || undefined
+}
+
+async function activeDownloadUrls(): Promise<Set<string>> {
+  const host = vbox
+  const urls = new Set<string>()
+  if (!host?.download) return urls
+  const tasks = await host.download.list()
+  for (const task of tasks) {
+    if (task.status === 'failed' || task.status === 'cancelled') continue
+    if (task.url) urls.add(task.url)
+  }
+  return urls
+}
+
+async function addEpisodeDownload(
+  detail: VideoDetail,
+  ep: Episode,
+  epIndex: number,
+  option: PlaybackOption,
+  existingUrls: Set<string>,
+): Promise<'added' | 'exists'> {
+  const host = vbox
+  if (!host?.download) throw new Error('当前 VBox 不支持下载能力')
+  if (!option.URL) throw new Error('未解析到可下载地址')
+  if (existingUrls.has(option.URL)) return 'exists'
+  const meta = downloadEpisodeMeta(detail, ep, epIndex)
+  const danmaku = await collectEpisodeDanmaku(detail.series.id, ep)
+  const task = await host.download.create({
+    url: option.URL,
+    title: meta.title,
+    seriesTitle: meta.seriesTitle,
+    episodeTitle: meta.episodeTitle,
+    cover: downloadEpisodeCover(detail, ep),
+    decryptKey: option.Key || undefined,
+    danmaku: danmaku.length ? danmaku : undefined,
+  })
+  upsertDownloadTask(task)
+  existingUrls.add(option.URL)
+  return 'added'
+}
+
+async function downloadCurrentEpisode(): Promise<void> {
+  if (!canUseDownload()) {
+    toast('当前 VBox 不支持下载能力', 'warning')
+    return
+  }
+  const detail = currentDetail.value
+  const ep = currentEpisode.value
+  if (!detail || !ep) {
+    toast('当前没有可下载的剧集', 'info')
+    return
+  }
+  if (downloadBusy) {
+    toast('正在处理下载任务，请稍候', 'info')
+    return
+  }
+  downloadBusy = true
+  try {
+    const existing = await activeDownloadUrls().catch(() => new Set<string>())
+    const options = await getOptions(ep.vid)
+    if (disposed) return
+    const option = chooseOption(options, currentOption.value?.Quality || preferredQuality.value)
+    const result = await addEpisodeDownload(
+      detail,
+      ep,
+      currentEpisodeIndex.value,
+      option,
+      existing,
+    )
+    if (result === 'exists') {
+      toast('该集已在下载队列中', 'info')
+    } else {
+      toast(
+        `已加入下载队列：${downloadEpisodeMeta(detail, ep, currentEpisodeIndex.value).title}`,
+        'success',
+      )
+    }
+  } catch (error) {
+    toast(`创建下载失败：${formatHostError(error)}`, 'error')
+  } finally {
+    downloadBusy = false
+  }
+}
+
+async function downloadAllEpisodes(): Promise<void> {
+  if (!canUseDownload()) {
+    toast('当前 VBox 不支持下载能力', 'warning')
+    return
+  }
+  const detail = currentDetail.value
+  const list = detail?.episodes || []
+  if (!detail || !list.length) {
+    toast('暂无可下载的分集', 'info')
+    return
+  }
+  if (downloadBusy) {
+    toast('正在处理下载任务，请稍候', 'info')
+    return
+  }
+  downloadBusy = true
+  try {
+    const existing = await activeDownloadUrls().catch(() => new Set<string>())
+    const preferred = currentOption.value?.Quality || preferredQuality.value
+    let added = 0
+    let exists = 0
+    let failed = 0
+    toast(`正在解析并加入 ${list.length} 集下载任务…`, 'info')
+    for (let i = 0; i < list.length; i += 1) {
+      if (disposed) break
+      const ep = list[i]
+      try {
+        if (!ep?.vid) {
+          failed += 1
+          continue
+        }
+        const options = await getOptions(ep.vid)
+        if (disposed) break
+        const option = chooseOption(options, preferred)
+        const result = await addEpisodeDownload(detail, ep, i, option, existing)
+        if (result === 'exists') exists += 1
+        else added += 1
+      } catch {
+        failed += 1
+      }
+    }
+    if (added > 0) {
+      const extras: string[] = []
+      if (exists > 0) extras.push(`${exists} 集已在队列`)
+      if (failed > 0) extras.push(`${failed} 集失败`)
+      toast(
+        `已加入 ${added} 集下载任务${extras.length ? `（${extras.join('，')}）` : ''}`,
+        failed > 0 ? 'warning' : 'success',
+      )
+    } else if (exists > 0) {
+      toast('所选分集已在下载队列中', 'info')
+    } else if (failed > 0) {
+      toast(`下载任务创建失败（${failed} 集）`, 'error')
+    } else {
+      toast('没有可加入下载的分集', 'warning')
+    }
+  } catch (error) {
+    toast(`下载全集失败：${formatHostError(error)}`, 'error')
+  } finally {
+    downloadBusy = false
+  }
+}
+
 function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
   switch (action.type) {
     case 'prev':
@@ -1523,6 +1931,18 @@ function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
       break
     case 'episodes':
       openEpisodeSheet()
+      break
+    case 'download-current':
+      void downloadCurrentEpisode()
+      break
+    case 'download-all':
+      void downloadAllEpisodes()
+      break
+    case 'download-pause':
+      void pauseCurrentEpisodeDownload()
+      break
+    case 'download-resume':
+      void resumeCurrentEpisodeDownload()
       break
     case 'toggle-loop':
       toggleLoopEpisode()
@@ -1613,8 +2033,17 @@ function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
 function mountPlayerControls(): void {
   if (!caps.controls || !vbox?.player?.controls) return
   const token = ++controlsMountToken
+  const buttons = controlButtons()
   void vbox.player.controls
-    .mount({ buttons: CONTROL_BUTTONS, ...buildControlsPatch() })
+    .mount({ buttons, ...buildControlsPatch() })
+    .catch((error) => {
+      if (!buttons.includes('download')) throw error
+      const record = (error || {}) as { message?: unknown; code?: unknown }
+      const text = `${String(record.message || '')} ${String(record.code || '')}`
+      // 旧宿主控制条按钮白名单没有 download：降级为不显示下载按钮，保证控制条仍可挂载
+      if (!/download|不支持的播放器控制按钮/i.test(text)) throw error
+      return vbox.player.controls.mount({ buttons: CONTROL_BUTTONS, ...buildControlsPatch() })
+    })
     .then((handle) => {
       if (disposed || token !== controlsMountToken) {
         void handle.destroy().catch(() => {})
@@ -1867,6 +2296,7 @@ watch(
     loopEpisode.value,
     danmakuEnabled.value,
     miniProgressEnabled.value,
+    currentDownloadState.value,
     introSec.value,
     outroSec.value,
     commentsOpen.value,
@@ -2951,12 +3381,25 @@ watch(recommendIndex, () => {
   if (activeTab.value === '16') schedulePersistFeedState()
 })
 
+watch(continueOpen, (open) => {
+  bindContinueActivity(open)
+  if (open) scheduleContinueHide()
+  else clearContinueHideTimer()
+})
+
+watch(hasContinueRecords, (has) => {
+  if (!has) hideContinueBar()
+})
+
 watch(
   () => props.pageActive,
   (active) => {
     if (active) {
       void refreshFollowingState()
       void refreshContinueWatching()
+      maybeAutoShowContinue()
+    } else {
+      hideContinueBar()
     }
   },
 )
@@ -3249,6 +3692,7 @@ function onPageHide(): void {
 onMounted(() => {
   disposed = false
   mountPlayerControls()
+  subscribeDownloads()
   mountDanmakuOverlay()
   void loadPreferences()
   const directPlay = !!props.playId
@@ -3299,6 +3743,14 @@ onBeforeUnmount(() => {
   disposed = true
   playToken += 1
   unmountPlayerControls()
+  if (downloadSubOff) {
+    try {
+      downloadSubOff()
+    } catch {
+      // Listener already detached.
+    }
+    downloadSubOff = null
+  }
   unmountDanmakuOverlay()
   persistCurrent()
   persistFeedState()
@@ -3318,6 +3770,8 @@ onBeforeUnmount(() => {
     clearTimeout(continueRefreshTimer)
     continueRefreshTimer = null
   }
+  clearContinueHideTimer()
+  bindContinueActivity(false)
   stopHudClock()
   cancelNeighborPrefetch()
   if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide)
@@ -3354,10 +3808,14 @@ onBeforeUnmount(() => {
         :tabs="TABS"
         :detail-mode="detailMode"
         :series-title="currentSeriesTitle"
+        :continue-available="hasContinueRecords"
+        :continue-open="showContinueBar"
         @select="selectTab"
         @search="goSearch"
+        @calendar="goCalendar"
         @discover="goDiscover"
         @rank="goRank"
+        @continue="toggleContinueBar"
         @mine="goMine"
         @exit-detail="exitDetailMode"
       >
@@ -3369,11 +3827,14 @@ onBeforeUnmount(() => {
         </template>
       </FeedTopBar>
 
-      <ContinueWatchingRail
-        v-if="showContinueBar"
-        :records="displayResumeRecords"
-        @resume="resumeRecord"
-      />
+      <Transition name="hg-continue-fade">
+        <ContinueWatchingRail
+          v-if="showContinueBar"
+          :records="displayResumeRecords"
+          @resume="onContinueResume"
+          @focusin="onContinueActivity"
+        />
+      </Transition>
 
       <CoverWall
         v-if="!feedVisible"

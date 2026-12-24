@@ -3,10 +3,11 @@
 // New-drama date calendar, upcoming reservation board, local + cloud account
 // reservations and account-scoped followed-drama ("追更") updates.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import MediaCover from '../components/MediaCover.vue'
 import PosterCard from '../components/PosterCard.vue'
+import PosterGridSkeleton from '../components/PosterGridSkeleton.vue'
+import { scrollPageToTop, usePageNearBottom } from '../composables/usePageScroll'
 import type {
   CloudReservation,
   NewReleaseCursor,
@@ -150,8 +151,11 @@ const followingRefreshing = ref(false)
 const followingError = ref('')
 const followingNotice = ref('')
 
-const calendarScrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
-const upcomingScrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
+const headerReady = ref(false)
+const dateOpen = ref(false)
+const calendarViewMonth = ref('')
+const dateSwitchRef = ref<HTMLElement | null>(null)
+const datePopoverRef = ref<HTMLElement | null>(null)
 let disposed = false
 
 function toast(message: string, type: VBoxToastType = 'info'): void {
@@ -238,9 +242,136 @@ async function loadCalendar(reset = true, date = calendarDate.value): Promise<vo
 }
 
 function selectCalendarDate(date: string): void {
+  dateOpen.value = false
   if (!date || date === calendarDate.value) return
   calendarDate.value = date
   void loadCalendar(true, date)
+}
+
+function shiftCalendarDate(date: string, delta: number): string {
+  if (!/^[0-9]{8}$/.test(date)) return ''
+  const year = Number(date.slice(0, 4))
+  const month = Number(date.slice(4, 6))
+  const day = Number(date.slice(6, 8))
+  const value = new Date(year, month - 1, day)
+  value.setDate(value.getDate() + delta)
+  const mm = String(value.getMonth() + 1).padStart(2, '0')
+  const dd = String(value.getDate()).padStart(2, '0')
+  return `${value.getFullYear()}${mm}${dd}`
+}
+
+const calendarDayOptions = computed(() => {
+  const centerDate = calendarDate.value
+  if (!/^[0-9]{8}$/.test(centerDate)) return []
+  return [-1, 0, 1]
+    .map((offset) => {
+      const date = shiftCalendarDate(centerDate, offset)
+      return {
+        date,
+        center: offset === 0,
+        dateLabel: calendarDateLabel(date),
+        available: calendarDates.value.includes(date) || date === centerDate,
+      }
+    })
+    .filter((item) => item.date)
+})
+
+function calendarMonthOf(date: string): string {
+  return /^[0-9]{8}$/.test(date) ? date.slice(0, 6) : ''
+}
+
+const calendarViewDate = computed(
+  () => calendarViewMonth.value || calendarMonthOf(calendarDate.value) || calendarMonthOf(calendarCurrentDate.value),
+)
+
+const calendarMonthTitle = computed(() => {
+  const month = calendarViewDate.value
+  if (!/^[0-9]{6}$/.test(month)) return ''
+  return `${Number(month.slice(0, 4))}年${Number(month.slice(4, 6))}月`
+})
+
+const availableDateSet = computed(() => new Set(calendarDates.value))
+
+const canPrevCalendarMonth = computed(() => {
+  const month = calendarViewDate.value
+  return Boolean(month && calendarDates.value.some((date) => date.slice(0, 6) < month))
+})
+
+const canNextCalendarMonth = computed(() => {
+  const month = calendarViewDate.value
+  return Boolean(month && calendarDates.value.some((date) => date.slice(0, 6) > month))
+})
+
+const calendarDays = computed(() => {
+  const month = calendarViewDate.value
+  if (!/^[0-9]{6}$/.test(month)) return []
+  const year = Number(month.slice(0, 4))
+  const monthIndex = Number(month.slice(4, 6)) - 1
+  const first = new Date(year, monthIndex, 1)
+  const offset = (first.getDay() + 6) % 7
+  const start = new Date(year, monthIndex, 1 - offset)
+  const cells: Array<{
+    date: string
+    day: number
+    inMonth: boolean
+    available: boolean
+    selected: boolean
+    today: boolean
+  }> = []
+  for (let index = 0; index < 42; index += 1) {
+    const value = new Date(start.getFullYear(), start.getMonth(), start.getDate() + index)
+    const y = value.getFullYear()
+    const m = String(value.getMonth() + 1).padStart(2, '0')
+    const d = String(value.getDate()).padStart(2, '0')
+    const date = `${y}${m}${d}`
+    const inMonth = value.getMonth() === monthIndex && value.getFullYear() === year
+    cells.push({
+      date,
+      day: value.getDate(),
+      inMonth,
+      available: availableDateSet.value.has(date),
+      selected: date === calendarDate.value,
+      today: date === calendarCurrentDate.value,
+    })
+  }
+  return cells
+})
+
+function shiftCalendarMonth(delta: number): void {
+  const month = calendarViewDate.value
+  if (!/^[0-9]{6}$/.test(month)) return
+  if (delta < 0 && !canPrevCalendarMonth.value) return
+  if (delta > 0 && !canNextCalendarMonth.value) return
+  const value = new Date(Number(month.slice(0, 4)), Number(month.slice(4, 6)) - 1 + delta, 1)
+  calendarViewMonth.value = `${value.getFullYear()}${String(value.getMonth() + 1).padStart(2, '0')}`
+}
+
+function closeDatePanel(): void {
+  dateOpen.value = false
+}
+
+function toggleDatePanel(): void {
+  if (!calendarDates.value.length) return
+  if (dateOpen.value) {
+    dateOpen.value = false
+    return
+  }
+  calendarViewMonth.value = calendarMonthOf(calendarDate.value) || calendarMonthOf(calendarCurrentDate.value)
+  dateOpen.value = true
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  if (!dateOpen.value) return
+  const target = event.target
+  if (!(target instanceof Node)) return
+  if (datePopoverRef.value?.contains(target)) return
+  if (dateSwitchRef.value?.contains(target)) return
+  if (target instanceof Element && target.closest('.hg-filter-scrim')) return
+  closeDatePanel()
+}
+
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && dateOpen.value) closeDatePanel()
 }
 
 function calendarDateLabel(date: string): string {
@@ -248,14 +379,6 @@ function calendarDateLabel(date: string): string {
   const month = Number(date.slice(4, 6))
   const day = Number(date.slice(6, 8))
   return `${month}月${day}日`
-}
-
-function calendarDayTag(date: string): string {
-  const today = calendarCurrentDate.value
-  if (!today) return ''
-  if (date === today) return '今天'
-  if (date < today) return '往期'
-  return ''
 }
 
 function newReleaseBadge(item: NewReleaseItem): { text: string } | null {
@@ -633,6 +756,10 @@ async function removeFollowing(entry: FollowingEntry): Promise<void> {
 /* ---------------- tab switching ---------------- */
 
 function switchTab(tab: CalendarTab): void {
+  if (tab !== activeTab.value) {
+    dateOpen.value = false
+    scrollPageToTop()
+  }
   activeTab.value = tab
   if (tab === 'calendar' && !calendarLoaded.value && !calendarLoading.value) void loadCalendar(true)
   if (tab === 'upcoming' && !upcomingLoaded.value && !upcomingLoading.value) void loadUpcoming(true)
@@ -643,32 +770,119 @@ function switchTab(tab: CalendarTab): void {
   if (tab === 'following') void refreshFollowingList(true)
 }
 
+const headerRefreshing = computed(() => {
+  if (activeTab.value === 'calendar') return calendarLoading.value
+  if (activeTab.value === 'upcoming') return upcomingLoading.value
+  if (activeTab.value === 'reserved') return reservedChecking.value || cloudLoading.value
+  return followingLoading.value || followingRefreshing.value
+})
+const headerRefreshLabel = computed(() => {
+  if (activeTab.value === 'upcoming') return '刷新预约榜'
+  if (activeTab.value === 'reserved') return '刷新预约与账号云端同步'
+  if (activeTab.value === 'following') return '检查追更更新'
+  return '刷新新剧日历'
+})
+
+const headerErrorText = computed(() => {
+  if (activeTab.value === 'calendar') return calendarError.value
+  if (activeTab.value === 'upcoming') return upcomingError.value
+  if (activeTab.value === 'reserved') return cloudError.value
+  return followingError.value
+})
+
+const headerStatusText = computed(() => {
+  if (activeTab.value === 'calendar') {
+    if (calendarLoading.value) return '正在加载新剧…'
+    if (calendarError.value) return '加载失败'
+    if (!calendarLoaded.value) return '新剧日历'
+    const more = calendarCursor.value ? ' · 继续下滑加载更多' : ''
+    return `已加载 ${calendarItems.value.length} 部${more}`
+  }
+  if (activeTab.value === 'upcoming') {
+    if (upcomingLoading.value) return '正在加载预约榜…'
+    if (upcomingError.value) return '加载失败'
+    if (!upcomingLoaded.value) return '红果官方预约榜'
+    const more = upcomingPage.value < upcomingTotalPages.value ? ' · 继续下滑加载更多' : ' · 已全部加载'
+    return `已加载 ${upcomingItems.value.length} 部${more}`
+  }
+  if (activeTab.value === 'reserved') {
+    if (reservedChecking.value || cloudLoading.value) return '正在同步预约…'
+    if (cloudError.value) return '同步失败'
+    return `已预约 ${reservedCount.value} 部`
+  }
+  if (followingLoading.value || followingRefreshing.value) return '正在检查追更更新…'
+  if (followingError.value) return '加载失败'
+  return `已追更 ${following.value.length} 部`
+})
+
+const headerStatusTitle = computed(() => {
+  if (activeTab.value === 'calendar') {
+    return calendarError.value || '红果官方上新日历，按日期查看已上线与待上线短剧；继续下滑加载更多。'
+  }
+  if (activeTab.value === 'upcoming') {
+    return upcomingError.value || '红果官方预约榜；继续下滑加载更多。'
+  }
+  if (activeTab.value === 'reserved') {
+    return (
+      cloudError.value ||
+      cloudNotice.value ||
+      reservedNotice.value ||
+      (loggedIn.value
+        ? '已登录：本机预约与红果账号云端预约同步显示。'
+        : '本机预约保存在 VBox 中；登录后可同步红果账号云端预约。')
+    )
+  }
+  return (
+    followingError.value ||
+    followingNotice.value ||
+    (loggedIn.value
+      ? '追更列表按账号保存在本机，并会自动结合本机与云端观看记录更新已看集数。'
+      : '追更列表按本机账号保存，会自动结合观看记录更新已看集数。')
+  )
+})
+
+function refreshActiveTab(): void {
+  dateOpen.value = false
+  if (activeTab.value === 'calendar') void loadCalendar(true)
+  else if (activeTab.value === 'upcoming') void loadUpcoming(true)
+  else if (activeTab.value === 'reserved') void refreshReserved(true)
+  else void refreshFollowingList(true)
+}
+
 function upcomingSubtitle(item: RankItem): string {
   return [item.expectedPublishText, item.subscribeText].filter(Boolean).join(' · ') || '待上线'
 }
 
-function onCalendarScroll(): void {
-  if (calendarLoading.value || calendarMore.value || !calendarCursor.value || calendarError.value || calendarMoreError.value) return
-  const wrap = calendarScrollRef.value?.wrapRef
-  if (!wrap) return
-  if (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 240) void loadCalendar(false)
-}
-
-function onUpcomingScroll(): void {
-  if (
-    upcomingLoading.value ||
-    upcomingMore.value ||
-    !upcomingLoaded.value ||
-    upcomingError.value ||
-    upcomingMoreError.value ||
-    upcomingPage.value >= upcomingTotalPages.value
-  ) {
-    return
-  }
-  const wrap = upcomingScrollRef.value?.wrapRef
-  if (!wrap) return
-  if (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 240) void loadUpcoming(false)
-}
+usePageNearBottom(
+  () => {
+    if (activeTab.value === 'calendar') {
+      if (
+        calendarLoading.value ||
+        calendarMore.value ||
+        !calendarCursor.value ||
+        calendarError.value ||
+        calendarMoreError.value
+      ) {
+        return
+      }
+      void loadCalendar(false)
+      return
+    }
+    if (activeTab.value !== 'upcoming') return
+    if (
+      upcomingLoading.value ||
+      upcomingMore.value ||
+      !upcomingLoaded.value ||
+      upcomingError.value ||
+      upcomingMoreError.value ||
+      upcomingPage.value >= upcomingTotalPages.value
+    ) {
+      return
+    }
+    void loadUpcoming(false)
+  },
+  { threshold: 240 },
+)
 
 async function initAccount(): Promise<void> {
   if (vbox && caps.auth) {
@@ -698,6 +912,9 @@ watch(
 )
 
 onMounted(() => {
+  headerReady.value = true
+  document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  document.addEventListener('keydown', onDocumentKeydown)
   void initAccount()
 })
 
@@ -705,6 +922,8 @@ onBeforeUnmount(() => {
   disposed = true
   calendarToken += 1
   upcomingToken += 1
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  document.removeEventListener('keydown', onDocumentKeydown)
 })
 </script>
 
@@ -719,83 +938,113 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else>
-      <div class="hg-calendar-tabs" role="tablist" aria-label="新剧日历分类">
-        <button
-          type="button"
-          role="tab"
-          class="hg-calendar-tab"
-          :class="{ 'is-active': activeTab === 'calendar' }"
-          :aria-selected="activeTab === 'calendar'"
-          @click="switchTab('calendar')"
+      <Teleport v-if="headerReady" to="#hg-subpage-tabs">
+        <div
+          class="hg-calendar-tabs vbox-segmented vbox-segmented--wrap"
+          role="tablist"
+          aria-label="新剧日历分类"
         >
-          新剧日历
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="hg-calendar-tab"
-          :class="{ 'is-active': activeTab === 'upcoming' }"
-          :aria-selected="activeTab === 'upcoming'"
-          @click="switchTab('upcoming')"
-        >
-          预约榜
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="hg-calendar-tab"
-          :class="{ 'is-active': activeTab === 'reserved' }"
-          :aria-selected="activeTab === 'reserved'"
-          @click="switchTab('reserved')"
-        >
-          我的预约
-          <span v-if="reservedCount" class="hg-calendar-count">{{ reservedCount }}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="hg-calendar-tab"
-          :class="{ 'is-active': activeTab === 'following' }"
-          :aria-selected="activeTab === 'following'"
-          @click="switchTab('following')"
-        >
-          我的追更
-          <span v-if="following.length" class="hg-calendar-count">{{ following.length }}</span>
-        </button>
-      </div>
-
-      <template v-if="activeTab === 'calendar'">
-        <div class="hg-calendar-toolbar">
-          <p class="hg-calendar-hint">
-            红果官方上新日历，按日期查看已上线与待上线短剧；继续下滑加载更多。
-          </p>
           <button
-            type="button"
-            class="vbox-icon-btn vbox-icon-btn--soft"
-            :disabled="calendarLoading"
-            aria-label="刷新新剧日历"
-            title="刷新"
-            @click="loadCalendar(true)"
-          >
-            <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': calendarLoading }" />
-          </button>
-        </div>
-        <div v-if="calendarDates.length" class="hg-calendar-dates" role="tablist" aria-label="上新日期">
-          <button
-            v-for="date in calendarDates"
-            :key="date"
             type="button"
             role="tab"
-            class="hg-calendar-date"
-            :class="{ 'is-active': date === calendarDate }"
-            :aria-selected="date === calendarDate"
-            @click="selectCalendarDate(date)"
+            class="vbox-segmented__item"
+            :class="{ 'is-active': activeTab === 'calendar' }"
+            :aria-selected="activeTab === 'calendar'"
+            @click="switchTab('calendar')"
           >
-            <span>{{ calendarDateLabel(date) }}</span>
-            <small v-if="calendarDayTag(date)">{{ calendarDayTag(date) }}</small>
+            新剧日历
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="vbox-segmented__item"
+            :class="{ 'is-active': activeTab === 'upcoming' }"
+            :aria-selected="activeTab === 'upcoming'"
+            @click="switchTab('upcoming')"
+          >
+            预约榜
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="vbox-segmented__item"
+            :class="{ 'is-active': activeTab === 'reserved' }"
+            :aria-selected="activeTab === 'reserved'"
+            @click="switchTab('reserved')"
+          >
+            我的预约
+            <span v-if="reservedCount" class="vbox-segmented__count">{{ reservedCount }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="vbox-segmented__item"
+            :class="{ 'is-active': activeTab === 'following' }"
+            :aria-selected="activeTab === 'following'"
+            @click="switchTab('following')"
+          >
+            我的追更
+            <span v-if="following.length" class="vbox-segmented__count">{{ following.length }}</span>
           </button>
         </div>
-        <ElScrollbar ref="calendarScrollRef" class="hg-calendar-scroll" @scroll="onCalendarScroll">
+      </Teleport>
+
+      <Teleport v-if="headerReady" to="#hg-subpage-actions">
+        <div class="vbox-toolbar hg-calendar-head-tools" role="status" aria-live="polite">
+          <span class="hg-calendar-status-meta" :title="headerStatusTitle">
+            <AppIcon v-if="headerRefreshing" name="loader" :size="12" class="hg-spin" />
+            <AppIcon v-else-if="headerErrorText" name="alert" :size="12" />
+            <AppIcon v-else name="check" :size="12" />
+            <span class="hg-calendar-status-text">{{ headerStatusText }}</span>
+          </span>
+          <span class="vbox-toolbar__sep" aria-hidden="true"></span>
+          <div
+            v-if="activeTab === 'calendar'"
+            ref="dateSwitchRef"
+            class="hg-calendar-day-switch"
+            role="group"
+            aria-label="切换上新日期"
+          >
+            <button
+              v-for="day in calendarDayOptions"
+              :key="day.date"
+              type="button"
+              class="hg-calendar-day-btn"
+              :class="{ 'is-active': day.center, 'is-center': day.center }"
+              :disabled="day.center ? !calendarDates.length : calendarLoading || !day.available"
+              :aria-pressed="day.center"
+              :aria-haspopup="day.center ? 'dialog' : undefined"
+              :aria-expanded="day.center ? dateOpen : undefined"
+              :aria-label="
+                day.center
+                  ? `选择日期（当前 ${day.dateLabel}）`
+                  : day.dateLabel
+              "
+              :title="
+                day.center
+                  ? `点击选择其他日期（当前 ${day.dateLabel}）`
+                  : day.dateLabel
+              "
+              @click="day.center ? toggleDatePanel() : selectCalendarDate(day.date)"
+            >
+              <span class="hg-calendar-day-num">{{ day.dateLabel }}</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            class="hg-calendar-head-refresh vbox-icon-btn"
+            :disabled="headerRefreshing"
+            :aria-label="headerRefreshLabel"
+            :title="headerRefreshLabel"
+            @click="refreshActiveTab"
+          >
+            <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': headerRefreshing }" />
+          </button>
+        </div>
+      </Teleport>
+
+      <template v-if="activeTab === 'calendar'">
+        <div class="hg-calendar-scroll">
           <div class="hg-calendar-body">
             <div v-if="!calendarReady" class="hg-calendar-state vbox-empty vbox-empty--plain" role="alert">
               <span class="vbox-empty__icon" aria-hidden="true">
@@ -804,13 +1053,7 @@ onBeforeUnmount(() => {
               <h2 class="vbox-empty__title">缺少加密能力</h2>
               <p class="vbox-empty__desc">新剧日历请求需要 vbox.crypto 签名。</p>
             </div>
-            <div v-else-if="calendarLoading" class="vbox-poster-grid" aria-busy="true">
-              <div v-for="n in 9" :key="n" class="vbox-poster-skeleton">
-                <div class="vbox-poster-skeleton__cover"></div>
-                <div class="vbox-poster-skeleton__line"></div>
-                <div class="vbox-poster-skeleton__line vbox-poster-skeleton__line--short"></div>
-              </div>
-            </div>
+            <PosterGridSkeleton v-else-if="calendarLoading" label="正在加载新剧日历" />
             <div v-else-if="calendarError" class="hg-calendar-state vbox-empty vbox-empty--plain" role="alert">
               <span class="vbox-empty__icon" aria-hidden="true">
                 <AppIcon name="alert" :size="24" />
@@ -880,34 +1123,13 @@ onBeforeUnmount(() => {
               </div>
             </template>
           </div>
-        </ElScrollbar>
+        </div>
       </template>
 
       <template v-else-if="activeTab === 'upcoming'">
-        <div class="hg-calendar-toolbar">
-          <p class="hg-calendar-hint">
-            红果官方预约榜；<button type="button" class="hg-text-btn" @click="openSearch('预约榜')">搜索预约剧</button>
-          </p>
-          <button
-            type="button"
-            class="vbox-icon-btn vbox-icon-btn--soft"
-            :disabled="upcomingLoading"
-            aria-label="刷新预约榜"
-            title="刷新"
-            @click="loadUpcoming(true)"
-          >
-            <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': upcomingLoading }" />
-          </button>
-        </div>
-        <ElScrollbar ref="upcomingScrollRef" class="hg-calendar-scroll" @scroll="onUpcomingScroll">
+        <div class="hg-calendar-scroll">
           <div class="hg-calendar-body">
-            <div v-if="upcomingLoading" class="vbox-poster-grid" aria-busy="true">
-              <div v-for="n in 9" :key="n" class="vbox-poster-skeleton">
-                <div class="vbox-poster-skeleton__cover"></div>
-                <div class="vbox-poster-skeleton__line"></div>
-                <div class="vbox-poster-skeleton__line vbox-poster-skeleton__line--short"></div>
-              </div>
-            </div>
+            <PosterGridSkeleton v-if="upcomingLoading" label="正在加载预约榜" />
             <div v-else-if="upcomingError" class="hg-calendar-state vbox-empty vbox-empty--plain" role="alert">
               <span class="vbox-empty__icon" aria-hidden="true">
                 <AppIcon name="alert" :size="24" />
@@ -967,32 +1189,11 @@ onBeforeUnmount(() => {
               </div>
             </template>
           </div>
-        </ElScrollbar>
+        </div>
       </template>
 
       <template v-else-if="activeTab === 'reserved'">
-        <div class="hg-calendar-toolbar">
-          <p class="hg-calendar-hint">
-            {{
-              cloudError ||
-                reservedNotice ||
-                (loggedIn
-                  ? '已登录：本机预约与红果账号云端预约同步显示。'
-                  : '本机预约保存在 VBox 中；登录后可同步红果账号云端预约。')
-            }}
-          </p>
-          <button
-            type="button"
-            class="vbox-icon-btn vbox-icon-btn--soft"
-            :disabled="reservedChecking || cloudLoading"
-            aria-label="刷新预约与账号云端同步"
-            title="刷新并同步账号"
-            @click="refreshReserved(true)"
-          >
-            <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': reservedChecking || cloudLoading }" />
-          </button>
-        </div>
-        <ElScrollbar class="hg-calendar-scroll">
+        <div class="hg-calendar-scroll">
           <div class="hg-calendar-body">
             <div v-if="reservedChecking" class="hg-calendar-state">
               <AppIcon name="loader" :size="20" class="hg-spin" />
@@ -1090,31 +1291,11 @@ onBeforeUnmount(() => {
               </template>
             </template>
           </div>
-        </ElScrollbar>
+        </div>
       </template>
 
       <template v-else>
-        <div class="hg-calendar-toolbar">
-          <p class="hg-calendar-hint">
-            {{
-              followingNotice ||
-              (loggedIn
-                ? '追更列表按账号保存在本机，并会自动结合本机与云端观看记录更新已看集数。'
-                : '追更列表按本机账号保存，会自动结合观看记录更新已看集数。')
-            }}
-          </p>
-          <button
-            type="button"
-            class="vbox-icon-btn vbox-icon-btn--soft"
-            :disabled="followingRefreshing"
-            aria-label="检查追更更新"
-            title="检查更新"
-            @click="refreshFollowingList(true)"
-          >
-            <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': followingRefreshing }" />
-          </button>
-        </div>
-        <ElScrollbar class="hg-calendar-scroll">
+        <div class="hg-calendar-scroll">
           <div class="hg-calendar-body">
             <div v-if="followingLoading || followingRefreshing" class="hg-calendar-state">
               <AppIcon name="loader" :size="20" class="hg-spin" />
@@ -1167,20 +1348,90 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-        </ElScrollbar>
+        </div>
       </template>
+
+      <button
+        v-if="dateOpen"
+        type="button"
+        class="hg-filter-scrim"
+        tabindex="-1"
+        aria-label="关闭日期选择"
+        @click="closeDatePanel"
+      ></button>
+
+      <Transition name="hg-filter-pop">
+        <div
+          v-if="dateOpen"
+          id="hg-calendar-date-popover"
+          ref="datePopoverRef"
+          class="hg-filter-panel hg-calendar-panel"
+          role="dialog"
+          aria-label="选择上新日期"
+        >
+          <div class="hg-calendar-head">
+            <button
+              type="button"
+              class="hg-calendar-nav"
+              :disabled="!canPrevCalendarMonth"
+              aria-label="上个月"
+              title="上个月"
+              @click="shiftCalendarMonth(-1)"
+            >
+              <AppIcon name="arrowLeft" :size="15" />
+            </button>
+            <h3 class="hg-calendar-month">{{ calendarMonthTitle }}</h3>
+            <button
+              type="button"
+              class="hg-calendar-nav"
+              :disabled="!canNextCalendarMonth"
+              aria-label="下个月"
+              title="下个月"
+              @click="shiftCalendarMonth(1)"
+            >
+              <AppIcon name="arrowRight" :size="15" />
+            </button>
+          </div>
+          <div class="hg-calendar-weekdays" aria-hidden="true">
+            <span v-for="label in ['一', '二', '三', '四', '五', '六', '日']" :key="label">
+              {{ label }}
+            </span>
+          </div>
+          <div class="hg-calendar-grid" role="grid" :aria-label="calendarMonthTitle">
+            <button
+              v-for="cell in calendarDays"
+              :key="cell.date"
+              type="button"
+              class="hg-calendar-cell"
+              :class="{
+                'is-outside': !cell.inMonth,
+                'is-active': cell.selected,
+                'is-today': cell.today,
+              }"
+              :disabled="!cell.inMonth || !cell.available"
+              :aria-label="calendarDateLabel(cell.date)"
+              :aria-pressed="cell.selected"
+              :title="calendarDateLabel(cell.date)"
+              @click="selectCalendarDate(cell.date)"
+            >
+              <span>{{ cell.day }}</span>
+              <i v-if="cell.today" class="hg-calendar-today-dot" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </Transition>
     </template>
   </section>
 </template>
 
 <style scoped>
 .hg-calendar-page {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-height: 0;
-  height: 100%;
   width: 100%;
 }
 
@@ -1190,97 +1441,218 @@ onBeforeUnmount(() => {
 }
 
 .hg-calendar-tabs {
-  display: flex;
-  flex: none;
+  max-width: 100%;
   flex-wrap: wrap;
-  gap: 6px;
 }
 
-.hg-calendar-tab {
+.hg-calendar-head-tools {
+  padding-left: var(--space-2);
+}
+
+.hg-calendar-status-meta {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-pill, 999px);
-  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  gap: var(--space-1);
+  min-width: 0;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hg-calendar-status-meta > :first-child {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.hg-calendar-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hg-calendar-day-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: calc(var(--space-1) / 2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+
+.hg-calendar-day-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(var(--space-6) * 2);
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color 0.2s var(--ease, ease),
+    color 0.2s var(--ease, ease),
+    opacity 0.2s var(--ease, ease),
+    box-shadow 0.2s var(--ease, ease),
+    transform 0.2s var(--ease, ease);
 }
 
-.hg-calendar-tab.is-active {
-  border-color: transparent;
-  background: var(--accent, #fff);
-  color: var(--text-on-accent, #0b0f17);
+.hg-calendar-day-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
 }
 
-.hg-calendar-count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: color-mix(in srgb, currentColor 18%, transparent);
-  font-size: 11px;
+.hg-calendar-day-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.hg-calendar-day-btn.is-active {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+
+.hg-calendar-day-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.hg-calendar-day-num {
+  display: inline-block;
   line-height: 1;
 }
 
-.hg-calendar-toolbar {
+.hg-calendar-panel {
+  width: min(336px, 100%);
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+
+.hg-calendar-head {
   display: flex;
-  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: 30px;
 }
 
-.hg-calendar-dates {
-  display: flex;
-  flex: none;
-  gap: 5px;
-  overflow-x: auto;
-  padding-bottom: 2px;
-  scrollbar-width: none;
+.hg-calendar-month {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: 650;
+  line-height: 1.2;
 }
 
-.hg-calendar-dates::-webkit-scrollbar {
-  display: none;
+.hg-calendar-nav {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-regular);
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    opacity 0.14s ease,
+    transform 0.14s ease;
 }
 
-.hg-calendar-date {
+.hg-calendar-nav:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.hg-calendar-nav:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.hg-calendar-nav:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.hg-calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--space-1);
+  color: var(--text-faint);
+  font-size: calc(var(--fs-meta) * 0.9);
+  text-align: center;
+}
+
+.hg-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+.hg-calendar-cell {
+  position: relative;
   display: inline-flex;
-  flex: none;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-width: 58px;
-  height: 42px;
-  padding: 2px 8px;
-  border: 1px solid var(--border-light);
-  border-radius: 10px;
-  background: var(--surface-2, rgba(255, 255, 255, 0.04));
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.15;
+  gap: calc(var(--space-1) / 4);
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-regular);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    opacity 0.14s ease,
+    transform 0.14s ease;
 }
 
-.hg-calendar-date small {
-  font-size: 9px;
-  font-weight: 500;
-  opacity: 0.76;
+.hg-calendar-cell:hover:not(:disabled):not(.is-active) {
+  background: var(--surface-2);
+  color: var(--text);
 }
 
-.hg-calendar-date.is-active {
-  border-color: transparent;
-  background: var(--accent, #fff);
-  color: var(--text-on-accent, #0b0f17);
+.hg-calendar-cell:active:not(:disabled) {
+  transform: scale(0.9);
+}
+
+.hg-calendar-cell.is-outside {
+  opacity: 0.28;
+}
+
+.hg-calendar-cell:disabled {
+  color: var(--text-faint);
+  opacity: 0.42;
+  cursor: default;
+}
+
+.hg-calendar-cell.is-active {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-weight: 700;
+}
+
+.hg-calendar-today-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.8;
 }
 
 .hg-calendar-hint {
@@ -1288,20 +1660,22 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   color: var(--text-muted);
-  font-size: var(--fs-meta, 12px);
+  font-size: var(--fs-meta);
   line-height: 1.4;
 }
 
 .hg-calendar-scroll {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
 }
 
 .hg-calendar-body {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-3);
-  min-height: 100%;
   padding-bottom: var(--space-4);
 }
 
@@ -1311,10 +1685,10 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 28px 12px;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-3);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 .hg-calendar-state.is-error {
@@ -1334,22 +1708,22 @@ onBeforeUnmount(() => {
 .hg-calendar-error {
   margin: 0;
   color: var(--danger, #ff6b6b);
-  font-size: var(--fs-meta, 12px);
+  font-size: var(--fs-meta);
 }
 
 .hg-calendar-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .hg-calendar-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px;
+  gap: var(--space-3);
+  padding: var(--space-2);
   border: 1px solid var(--border-light);
-  border-radius: var(--radius-lg, 12px);
+  border-radius: var(--radius-lg);
   background: var(--surface-card, var(--surface-2));
 }
 
@@ -1359,7 +1733,7 @@ onBeforeUnmount(() => {
   width: 44px;
   height: 60px;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--surface-inset);
 }
 
@@ -1367,17 +1741,17 @@ onBeforeUnmount(() => {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .hg-calendar-row-title {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   overflow: hidden;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1386,7 +1760,7 @@ onBeforeUnmount(() => {
 .hg-calendar-row-sub {
   overflow: hidden;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1394,27 +1768,27 @@ onBeforeUnmount(() => {
 .hg-calendar-new,
 .hg-calendar-cloud-tag {
   flex: none;
-  padding: 1px 6px;
-  border-radius: 999px;
+  padding: calc(var(--space-1) / 4) var(--space-2);
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.85);
   font-weight: 700;
 }
 
 .hg-calendar-cloud {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .hg-calendar-cloud-title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 4px 0 0;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 600;
 }
 
@@ -1427,10 +1801,26 @@ onBeforeUnmount(() => {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+
+@media (max-width: 760px) {
+  .hg-calendar-head-tools {
+    padding-left: var(--space-2);
+  }
+
+  .hg-calendar-status-meta {
+    font-size: calc(var(--fs-meta) * 0.95);
+  }
+
+  .hg-calendar-status-text {
+    max-width: 150px;
+  }
+}
+
+
 
 @media (max-width: 560px) {
   .hg-calendar-row {
@@ -1440,7 +1830,7 @@ onBeforeUnmount(() => {
   .hg-calendar-row-actions {
     width: 100%;
     justify-content: flex-start;
-    padding-left: 54px;
+    padding-left: calc(var(--space-6) * 2 - var(--space-2));
   }
 }
 </style>

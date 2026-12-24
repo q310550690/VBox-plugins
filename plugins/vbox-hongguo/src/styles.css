@@ -31,6 +31,33 @@ textarea {
   color: inherit;
 }
 
+/* 交互元素统一 hover / 选中过渡，组件自身 transition 可覆盖 */
+button,
+a,
+[role='button'],
+[role='tab'] {
+  transition:
+    background-color 0.2s var(--ease, ease),
+    color 0.2s var(--ease, ease),
+    border-color 0.2s var(--ease, ease),
+    box-shadow 0.2s var(--ease, ease),
+    opacity 0.2s var(--ease, ease),
+    transform 0.2s var(--ease, ease);
+}
+
+/* 分段 tab / 筛选胶囊按下时与按钮一致的缩小反馈（插件内覆盖宿主注入的 UI Kit） */
+.vbox-segmented__item {
+  transition:
+    background-color 0.16s var(--ease, ease),
+    color 0.16s var(--ease, ease),
+    box-shadow 0.16s var(--ease, ease),
+    transform 0.16s var(--ease, ease);
+}
+
+.vbox-segmented__item:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
 h1,
 h2,
 h3,
@@ -776,7 +803,7 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-2);
+  padding: var(--space-2);
   margin: 0 calc(var(--space-2) * -1);
   background: color-mix(in srgb, var(--overlay) 88%, transparent);
   border-bottom: 1px solid var(--border-light);
@@ -807,7 +834,7 @@ code {
 .shell-brand-text {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: calc(var(--space-1) / 4);
   min-width: 0;
   line-height: 1.25;
 }
@@ -828,8 +855,8 @@ code {
 .shell-nav {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 4px;
+  gap: calc(var(--space-1) / 2);
+  padding: var(--space-1);
   border-radius: var(--radius-pill);
   background: var(--surface-2);
   border: 1px solid var(--border-light);
@@ -840,7 +867,7 @@ code {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-2);
   min-height: 38px;
   padding: 0 var(--space-3);
   border-radius: var(--radius-pill);
@@ -879,7 +906,7 @@ code {
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
-  padding: var(--space-1) 2px 0;
+  padding: var(--space-1) calc(var(--space-1) / 2) 0;
   color: var(--text-faint);
   font-size: var(--fs-meta);
 }
@@ -921,7 +948,7 @@ code {
 
 .hg-shell .el-button--small {
   min-height: 30px;
-  padding: 0 10px;
+  padding: 0 var(--space-3);
   font-size: var(--fs-meta);
 }
 
@@ -940,7 +967,7 @@ code {
 
 .hg-shell .el-button .app-icon {
   flex: none;
-  margin-right: 6px;
+  margin-right: var(--space-2);
 }
 
 .hg-shell .el-button--primary .app-icon,
@@ -968,7 +995,7 @@ code {
 .hg-shell .el-alert__description {
   font-size: var(--fs-meta);
   line-height: 1.6;
-  margin: 2px 0 0;
+  margin: calc(var(--space-1) / 2) 0 0;
 }
 
 .hg-shell .el-empty {
@@ -988,7 +1015,7 @@ code {
 .eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--accent);
@@ -1017,11 +1044,11 @@ code {
 .feed-hero::after {
   content: '';
   position: absolute;
-  right: -46px;
-  bottom: -64px;
+  right: calc(var(--space-6) * -1.5);
+  bottom: calc(var(--space-6) * -2);
   width: 168px;
   height: 168px;
-  border-radius: 36px;
+  border-radius: calc(var(--radius-xl) * 2);
   border: 18px solid var(--accent-weak);
   transform: rotate(18deg);
   pointer-events: none;
@@ -1094,7 +1121,7 @@ code {
 
 .feed-tabs .el-tabs__active-bar {
   height: 3px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
 }
 
@@ -1152,7 +1179,7 @@ code {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .feed-title-row {
@@ -1268,7 +1295,7 @@ code {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .feed-skeleton-body .el-skeleton__item {
@@ -1390,17 +1417,17 @@ code {
   align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: 2px 2px var(--space-1);
+  padding: calc(var(--space-1) / 2) calc(var(--space-1) / 2) var(--space-1);
 }
 
 .parse-intro .eyebrow {
-  margin-bottom: 2px;
+  margin-bottom: calc(var(--space-1) / 2);
 }
 
 .inline-link-btn.el-button {
   min-height: 26px !important;
   height: 26px;
-  padding: 0 4px !important;
+  padding: 0 var(--space-1) !important;
   font-size: var(--fs-meta);
 }
 
@@ -1452,12 +1479,13 @@ code {
 
 @media (max-width: 760px) {
   .hg-shell {
-    padding: var(--space-2) var(--space-3) calc(88px + env(safe-area-inset-bottom, 0px));
+    padding: var(--space-2) var(--space-3)
+      calc(var(--space-6) * 2 + var(--space-5) + env(safe-area-inset-bottom, 0));
     gap: var(--space-2);
   }
 
   .shell-header {
-    padding: var(--space-2) 2px;
+    padding: var(--space-2) calc(var(--space-1) / 2);
     border-radius: 0;
     margin: 0 calc(var(--space-2) * -1);
     /* backdrop-filter creates a containing block, which would pin the fixed nav to the header. */
@@ -1477,9 +1505,9 @@ code {
     z-index: 60;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 2px;
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
-    border-radius: 18px 18px 0 0;
+    gap: calc(var(--space-1) / 2);
+    padding: var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom, 0));
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
     border: 1px solid var(--border-light);
     border-bottom: 0;
     background: color-mix(in srgb, var(--overlay) 94%, transparent);
@@ -1489,9 +1517,9 @@ code {
 
   .shell-nav-link {
     flex-direction: column;
-    gap: 2px;
+    gap: calc(var(--space-1) / 2);
     min-height: 50px;
-    padding: 6px 2px;
+    padding: var(--space-2) calc(var(--space-1) / 2);
     border-radius: var(--radius-md);
     font-size: var(--fs-meta);
     line-height: 1.2;
@@ -1516,8 +1544,8 @@ code {
   .feed-hero::after {
     width: 120px;
     height: 120px;
-    right: -34px;
-    bottom: -46px;
+    right: calc(var(--space-6) * -1);
+    bottom: calc(var(--space-6) * -1.5);
     border-width: 14px;
   }
 
@@ -1728,7 +1756,7 @@ code {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .search-title-row {
@@ -1845,7 +1873,7 @@ code {
 .detail-celebs {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   margin-top: var(--space-1);
 }
 
@@ -1916,7 +1944,7 @@ code {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(var(--space-1) / 2);
 }
 
 .episode-detail-title {
@@ -2172,7 +2200,7 @@ code {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .profile-name {
@@ -2208,7 +2236,7 @@ code {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: calc(var(--space-1) / 2);
   padding: var(--space-3) var(--space-2);
   border-radius: var(--radius-md);
   background: var(--surface-inset);
@@ -2239,8 +2267,8 @@ code {
   justify-content: center;
   min-width: 20px;
   height: 20px;
-  margin-left: 6px;
-  padding: 0 6px;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
   background: var(--surface-2);
   color: var(--text-muted);
@@ -2290,7 +2318,7 @@ code {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .mine-title-row {
@@ -2341,7 +2369,7 @@ code {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  margin-top: 2px;
+  margin-top: calc(var(--space-1) / 2);
 }
 
 .detail-reactions .el-button {
@@ -2485,11 +2513,11 @@ code {
 }
 
 .watch-main .progress-track {
-  margin-top: 2px;
+  margin-top: calc(var(--space-1) / 2);
 }
 
 .task-item .progress-track {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 
 .state-card.login-prompt {
@@ -2547,7 +2575,7 @@ code {
   position: absolute;
   transform: translateY(-50%);
   white-space: nowrap;
-  padding: 1px 6px;
+  padding: calc(var(--space-1) / 4) var(--space-2);
   border-radius: var(--radius-pill);
   font-size: var(--fs-meta);
   line-height: 1.5;
@@ -2684,7 +2712,7 @@ code {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .comment-head {
@@ -2712,7 +2740,7 @@ code {
 .comment-actions {
   display: flex;
   gap: var(--space-2);
-  margin-top: 2px;
+  margin-top: calc(var(--space-1) / 2);
 }
 
 .comment-actions .el-button {
@@ -2724,7 +2752,7 @@ code {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   justify-content: center;
 }
 

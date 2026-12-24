@@ -2,8 +2,8 @@
   "manifestVersion": 1,
   "id": "com.example.vbox-hongguo",
   "name": "红果短剧",
-  "version": "1.0.1",
-  "sdk": "^1.3.0",
+  "version": "1.0.2",
+  "sdk": "^1.7.0",
   "entry": "dist/index.html",
   "icon": "dist/icon.png",
   "dev": {

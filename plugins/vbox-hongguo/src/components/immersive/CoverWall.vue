@@ -5,6 +5,7 @@ import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElScrollbar } from 'element-plus'
 import AppIcon from '../AppIcon.vue'
 import PosterCard from '../PosterCard.vue'
+import PosterGridSkeleton from '../PosterGridSkeleton.vue'
 import type { FeedCard } from '../../api/types'
 
 const props = defineProps<{
@@ -79,17 +80,11 @@ onBeforeUnmount(() => {
   <section class="hg-cover-view">
     <ElScrollbar class="hg-cover-scroll">
       <div class="hg-cover-content">
-        <div
+        <PosterGridSkeleton
           v-if="loading && !items.length"
-          class="vbox-poster-grid hg-cover-grid hg-cover-loading"
-          aria-busy="true"
-        >
-          <div v-for="n in 8" :key="n" class="vbox-poster-skeleton">
-            <div class="vbox-poster-skeleton__cover"></div>
-            <div class="vbox-poster-skeleton__line"></div>
-            <div class="vbox-poster-skeleton__line vbox-poster-skeleton__line--short"></div>
-          </div>
-        </div>
+          class="hg-cover-grid hg-cover-loading"
+          label="正在加载分类短剧"
+        />
 
         <div v-else-if="error && !items.length" class="hg-cover-state" role="alert">
           <AppIcon name="alert" :size="28" />

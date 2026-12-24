@@ -237,7 +237,7 @@ function officialProto(
   }
   text(device, 22, values.os_version)
   sint(device, 23, 41)
-  sint(device, 24, 36)
+  sint(device, 24, Number(values.os_api) || 31)
   sint(device, 25, process.started)
   sint(device, 26, process.started)
   sint(device, 27, process.started)
@@ -277,7 +277,7 @@ function officialProto(
   text(p, 7, values.version_name)
   text(p, 8, 'v04.10.03-ml-android')
   sint(p, 9, 0x040a0300)
-  blob(p, 10, Buffer.from('4480000000000000', 'hex'))
+  blob(p, 10, Buffer.alloc(8))
   sint(p, 12, ts)
   blob(p, 13, hash)
   blob(p, 14, q.subarray(0, 6))
@@ -309,7 +309,8 @@ export function medusa(
   const key = sm3(Buffer.concat([keyBytes(), le32(n[1]), keyBytes()]))
   const high = (n[1] >>> 16) & 255
   const seed = le32(~(((high << 11) | (n[1] >>> 24)) ^ (high >>> 5) ^ high))
-  const flags = official ? Buffer.from('4480000000000000', 'hex') : Buffer.alloc(8)
+  // 2026-12-16 upstream rejects non-zero device flags with HTTP 200 + empty body.
+  const flags = Buffer.alloc(8)
   const transformed = Buffer.concat([flags, xmxor(message, key)]).reverse()
   for (let i = 0; i < transformed.length; i++) transformed[i] ^= seed[~i & 3]
   const check = (0x18000001 | ((q[0] & 63) << 14) | ((hash[0] & 63) << 8)) >>> 0

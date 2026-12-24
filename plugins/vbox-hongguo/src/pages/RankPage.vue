@@ -3,10 +3,11 @@
 // Hongguo rankings: four public drama boards, the upcoming/reservation board
 // and the App actor rankings (剧星榜 / 星光榜).
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import MediaCover from '../components/MediaCover.vue'
 import PosterCard from '../components/PosterCard.vue'
+import PosterGridSkeleton from '../components/PosterGridSkeleton.vue'
+import { scrollPageToTop, usePageNearBottom } from '../composables/usePageScroll'
 import { ACTOR_RANK_BOARDS, type ActorRankBoardDefinition } from '../api/actors'
 import { RANK_BOARDS, type RankBoardDefinition } from '../api/rank'
 import type {
@@ -70,7 +71,10 @@ const actorLoaded = ref(false)
 const actorError = ref('')
 const actorMoreError = ref('')
 
-const scrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
+const headerReady = ref(false)
+const topicOpen = ref(false)
+const topicBtnRef = ref<HTMLButtonElement | null>(null)
+const topicPopoverRef = ref<HTMLElement | null>(null)
 
 const isActorView = computed(() =>
   ACTOR_RANK_BOARDS.some((board) => board.key === activeTab.value),
@@ -91,6 +95,18 @@ const currentMoreError = computed(() =>
 const currentHasMore = computed(() =>
   isActorView.value ? Boolean(actorCursor.value) : hasMore.value,
 )
+
+const headerStatusText = computed(() => {
+  if (isLoading.value) return `正在加载${activeLabel.value}…`
+  if (currentError.value) return '加载失败'
+  if (!isLoaded.value) return isActorView.value ? '红果演员榜' : '红果热播榜单'
+  if (isActorView.value) {
+    return `已加载 ${actorItems.value.length} 位演员${actorCursor.value ? ' · 继续下滑加载更多' : ' · 已全部加载'}`
+  }
+  const prefix = selectedTopic.value ? `「${selectedTopic.value}」` : ''
+  const pages = !selectedTopic.value && totalPages.value > 0 ? ` / ${totalPages.value} 页` : ''
+  return `${prefix}已加载 ${visibleItems.value.length} 部${pages}`
+})
 
 const topics = computed(() => {
   const counts = new Map<string, number>()
@@ -114,6 +130,7 @@ const visibleItems = computed(() =>
 let disposed = false
 let requestToken = 0
 let actorToken = 0
+const ACTOR_FIRST_PAGE_SIZE = 40
 
 function badgeText(item: RankItem): string {
   if (item.reservationOnly) return '待播'
@@ -243,8 +260,24 @@ async function loadActorFirst(): Promise<void> {
   try {
     const result = await loadActorRankPage(client, activeTab.value, null, Date.now())
     if (disposed || token !== actorToken || !isActorView.value) return
-    actorItems.value = result.items
-    actorCursor.value = result.next
+    let collected = mergeActors([], result.items)
+    let cursor = result.next
+    while (cursor && collected.length < ACTOR_FIRST_PAGE_SIZE) {
+      try {
+        const next = await loadActorRankPage(client, activeTab.value, cursor, Date.now())
+        if (disposed || token !== actorToken || !isActorView.value) return
+        const merged = mergeActors(collected, next.items)
+        const grew = merged.length > collected.length
+        collected = merged
+        cursor = next.next
+        if (!grew || !next.items.length) break
+      } catch (failure) {
+        if (collected.length) break
+        throw failure
+      }
+    }
+    actorItems.value = collected
+    actorCursor.value = cursor
     actorLoaded.value = true
   } catch (failure) {
     if (disposed || token !== actorToken) return
@@ -279,6 +312,7 @@ async function loadActorMore(retry = false): Promise<void> {
 
 function loadFirst(): void {
   selectedTopic.value = ''
+  scrollPageToTop()
   if (isActorView.value) void loadActorFirst()
   else void loadDramaFirst()
 }
@@ -288,23 +322,56 @@ function loadMore(retry = false): void {
   else void loadDramaMore(retry)
 }
 
-function onScroll(): void {
-  if (isLoading.value || isLoadingMore.value || !isLoaded.value || currentError.value || currentMoreError.value) return
-  if (!currentHasMore.value) return
-  const wrap = scrollRef.value?.wrapRef
-  if (!wrap) return
-  if (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 260) {
+usePageNearBottom(
+  () => {
+    if (isLoading.value || isLoadingMore.value || !isLoaded.value || currentError.value || currentMoreError.value) return
+    if (!currentHasMore.value) return
     loadMore()
-  }
-}
+  },
+  { threshold: 260 },
+)
 
 function selectBoard(key: RankTabKey): void {
   if (key === activeTab.value) return
   activeTab.value = key
+  topicOpen.value = false
   loadFirst()
 }
 
+function closeTopicPanel(): void {
+  topicOpen.value = false
+}
+
+function toggleTopicPanel(): void {
+  topicOpen.value = !topicOpen.value
+}
+
+function chooseTopic(label: string): void {
+  selectedTopic.value = label
+}
+
+function resetTopics(): void {
+  selectedTopic.value = ''
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  if (!topicOpen.value) return
+  const target = event.target
+  if (!(target instanceof Node)) return
+  if (topicPopoverRef.value?.contains(target)) return
+  if (topicBtnRef.value?.contains(target)) return
+  if (target instanceof Element && target.closest('.hg-filter-scrim')) return
+  closeTopicPanel()
+}
+
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && topicOpen.value) closeTopicPanel()
+}
+
 onMounted(() => {
+  headerReady.value = true
+  document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  document.addEventListener('keydown', onDocumentKeydown)
   loadFirst()
 })
 
@@ -312,6 +379,8 @@ onBeforeUnmount(() => {
   disposed = true
   requestToken += 1
   actorToken += 1
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  document.removeEventListener('keydown', onDocumentKeydown)
 })
 </script>
 
@@ -326,82 +395,69 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else>
-      <div class="hg-rank-boards" role="tablist" aria-label="榜单类型">
-        <button
-          v-for="option in RANK_TABS"
-          :key="option.key"
-          type="button"
-          role="tab"
-          class="hg-rank-board"
-          :class="{ 'is-active': activeTab === option.key, 'is-actor': option.kind === 'actor' }"
-          :aria-selected="activeTab === option.key"
-          @click="selectBoard(option.key)"
+      <Teleport v-if="headerReady" to="#hg-subpage-tabs">
+        <div
+          class="hg-rank-boards vbox-segmented vbox-segmented--wrap"
+          role="tablist"
+          aria-label="榜单类型"
         >
-          {{ option.label }}
-        </button>
-      </div>
+          <button
+            v-for="option in RANK_TABS"
+            :key="option.key"
+            type="button"
+            role="tab"
+            class="hg-rank-board vbox-segmented__item"
+            :class="{ 'is-active': activeTab === option.key, 'is-actor': option.kind === 'actor' }"
+            :aria-selected="activeTab === option.key"
+            @click="selectBoard(option.key)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+      </Teleport>
 
-      <div class="hg-rank-meta">
-        <span class="hg-rank-updated">{{ updatedText || (isActorView ? `${activeLabel} · 演员榜` : `${activeLabel}榜单`) }}</span>
-        <button
-          type="button"
-          class="hg-rank-refresh vbox-icon-btn vbox-icon-btn--soft"
-          :disabled="isLoading"
-          aria-label="刷新榜单"
-          title="刷新榜单"
-          @click="loadFirst"
-        >
-          <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': isLoading }" />
-        </button>
-      </div>
+      <Teleport v-if="headerReady" to="#hg-subpage-actions">
+        <div class="vbox-toolbar hg-rank-head-tools" role="status" aria-live="polite">
+          <span class="hg-rank-status-meta" :title="updatedText || headerStatusText">
+            <AppIcon v-if="isLoading" name="loader" :size="12" class="hg-spin" />
+            <AppIcon v-else-if="currentError" name="alert" :size="12" />
+            <AppIcon v-else-if="isLoaded" name="check" :size="12" />
+            <AppIcon v-else name="info" :size="12" />
+            <span class="hg-rank-status-text">{{ headerStatusText }}</span>
+          </span>
+          <span class="vbox-toolbar__sep" aria-hidden="true"></span>
+          <button
+            v-if="!isActorView && topics.length"
+            ref="topicBtnRef"
+            type="button"
+            class="vbox-icon-btn hg-rank-filter-btn"
+            :class="{ 'is-active': topicOpen || selectedTopic }"
+            :aria-expanded="topicOpen"
+            aria-haspopup="dialog"
+            aria-controls="hg-rank-filter-popover"
+            :aria-label="selectedTopic ? `按题材筛选（已选 ${selectedTopic}）` : '按题材筛选'"
+            :title="selectedTopic ? `按题材筛选（已选 ${selectedTopic}）` : '按题材筛选'"
+            @click="toggleTopicPanel"
+          >
+            <AppIcon name="filter" :size="15" />
+            <span v-if="selectedTopic" class="hg-rank-filter-count">1</span>
+          </button>
+          <button
+            type="button"
+            class="vbox-icon-btn hg-rank-refresh"
+            :disabled="isLoading"
+            aria-label="刷新榜单"
+            title="刷新榜单"
+            @click="loadFirst"
+          >
+            <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': isLoading }" />
+          </button>
+        </div>
+      </Teleport>
 
-      <div v-if="!isActorView && topics.length" class="hg-rank-topics" role="group" aria-label="按题材筛选">
-        <button
-          type="button"
-          class="hg-rank-topic"
-          :class="{ 'is-active': !selectedTopic }"
-          @click="selectedTopic = ''"
-        >
-          全部
-        </button>
-        <button
-          v-for="topic in topics"
-          :key="topic.label"
-          type="button"
-          class="hg-rank-topic"
-          :class="{ 'is-active': selectedTopic === topic.label }"
-          @click="selectedTopic = selectedTopic === topic.label ? '' : topic.label"
-        >
-          {{ topic.label }}
-          <span class="hg-rank-topic-count">{{ topic.count }}</span>
-        </button>
-      </div>
-
-      <div class="hg-rank-status" role="status" aria-live="polite">
-        <span v-if="isLoading">正在加载{{ activeLabel }}…</span>
-        <span v-else-if="currentError">加载失败</span>
-        <span v-else-if="isLoaded">
-          <template v-if="isActorView">
-            已加载 {{ actorItems.length }} 位演员{{ actorCursor ? ' · 继续下滑加载更多' : ' · 已全部加载' }}
-          </template>
-          <template v-else>
-            {{ selectedTopic ? `「${selectedTopic}」` : '' }}已加载 {{ visibleItems.length }} 部
-            <template v-if="selectedTopic">（本榜已加载作品内筛选）</template>
-            <template v-else-if="totalPages > 0"> / {{ totalPages }} 页</template>
-          </template>
-        </span>
-        <span v-else>{{ isActorView ? '红果演员榜' : '红果热播榜单' }}</span>
-      </div>
-
-      <ElScrollbar ref="scrollRef" class="hg-rank-scroll" @scroll="onScroll">
+      <div class="hg-rank-scroll">
         <div class="hg-rank-body">
-          <div v-if="isLoading" class="vbox-poster-grid" aria-busy="true" aria-label="正在加载榜单">
-            <div v-for="n in 9" :key="n" class="vbox-poster-skeleton">
-              <div class="vbox-poster-skeleton__cover"></div>
-              <div class="vbox-poster-skeleton__line"></div>
-              <div class="vbox-poster-skeleton__line vbox-poster-skeleton__line--short"></div>
-            </div>
-          </div>
+          <PosterGridSkeleton v-if="isLoading" label="正在加载榜单" />
 
           <div v-else-if="currentError" class="hg-rank-state vbox-empty vbox-empty--plain" role="alert">
             <span class="vbox-empty__icon" aria-hidden="true">
@@ -536,19 +592,76 @@ onBeforeUnmount(() => {
             </template>
           </template>
         </div>
-      </ElScrollbar>
+      </div>
+
+      <button
+        v-if="topicOpen"
+        type="button"
+        class="hg-filter-scrim"
+        tabindex="-1"
+        aria-label="关闭题材筛选"
+        @click="closeTopicPanel"
+      ></button>
+
+      <Transition name="hg-filter-pop">
+        <div
+          v-if="topicOpen"
+          id="hg-rank-filter-popover"
+          ref="topicPopoverRef"
+          class="hg-filter-panel hg-rank-filter-panel"
+          role="dialog"
+          aria-label="按题材筛选"
+        >
+          <div class="hg-filter-scroll">
+            <section class="hg-filter-group">
+              <h3 class="hg-filter-group__title">按题材筛选</h3>
+              <div class="hg-filter-options" role="group" aria-label="题材">
+                <button
+                  type="button"
+                  class="hg-filter-chip"
+                  :class="{ 'is-active': !selectedTopic }"
+                  @click="resetTopics"
+                >
+                  全部
+                </button>
+                <button
+                  v-for="topic in topics"
+                  :key="topic.label"
+                  type="button"
+                  class="hg-filter-chip"
+                  :class="{ 'is-active': selectedTopic === topic.label }"
+                  @click="chooseTopic(topic.label)"
+                >
+                  {{ topic.label }}
+                  <span class="hg-rank-topic-count">{{ topic.count }}</span>
+                </button>
+              </div>
+            </section>
+          </div>
+          <div class="hg-filter-actions">
+            <button type="button" class="vbox-btn vbox-btn--sm" @click="resetTopics">重置</button>
+            <button
+              type="button"
+              class="vbox-btn vbox-btn--primary vbox-btn--sm"
+              @click="closeTopicPanel"
+            >
+              完成
+            </button>
+          </div>
+        </div>
+      </Transition>
     </template>
   </section>
 </template>
 
 <style scoped>
 .hg-rank-page {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-height: 0;
-  height: 100%;
   width: 100%;
 }
 
@@ -558,126 +671,90 @@ onBeforeUnmount(() => {
 }
 
 .hg-rank-boards {
-  display: flex;
-  flex: none;
   flex-wrap: wrap;
-  gap: 6px;
+  max-width: 100%;
 }
 
 .hg-rank-board {
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-pill, 999px);
-  background: var(--surface-2, rgba(255, 255, 255, 0.04));
-  color: var(--text-muted);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  flex: 0 0 auto;
 }
 
-.hg-rank-board:hover {
-  color: var(--text);
+.hg-rank-head-tools {
+  padding-left: var(--space-2);
 }
 
-.hg-rank-board.is-active {
-  border-color: transparent;
-  background: var(--accent, #fff);
-  color: var(--text-on-accent, #0b0f17);
+.hg-rank-filter-panel {
+  width: min(640px, 100%);
 }
 
-.hg-rank-board.is-actor {
-  border-style: dashed;
-}
-
-.hg-rank-meta {
-  display: flex;
-  flex: none;
+.hg-rank-status-meta {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-height: 28px;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.hg-rank-updated {
+.hg-rank-status-meta > :first-child {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.hg-rank-status-text {
   min-width: 0;
   overflow: hidden;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.hg-rank-filter-btn {
+  position: relative;
+}
+
+.hg-rank-filter-count {
+  position: absolute;
+  top: calc(var(--space-1) * -1);
+  right: calc(var(--space-1) * -1);
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--text-on-accent, #0b0f17);
+  font-size: calc(var(--fs-meta) * 0.85);
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 0 0 2px var(--surface-card);
+  pointer-events: none;
 }
 
 .hg-rank-refresh {
   flex: none;
 }
 
-.hg-rank-topics {
-  display: flex;
-  flex: none;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 2px;
-  scrollbar-width: none;
-}
-
-.hg-rank-topics::-webkit-scrollbar {
-  display: none;
-}
-
-.hg-rank-topic {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill, 999px);
-  background: var(--surface-2, rgba(255, 255, 255, 0.05));
-  color: var(--text-muted);
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
-}
-
-.hg-rank-topic:hover {
-  color: var(--text);
-}
-
-.hg-rank-topic.is-active {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: color-mix(in srgb, var(--accent) 78%, #fff);
-}
-
 .hg-rank-topic-count {
   color: var(--text-faint, var(--text-muted));
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
   opacity: 0.8;
 }
 
-.hg-rank-status {
-  flex: none;
-  color: var(--text-muted);
-  font-size: var(--fs-meta, 12px);
-  line-height: 1.4;
-}
-
 .hg-rank-scroll {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
 }
 
 .hg-rank-body {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-3);
-  min-height: 100%;
   padding-bottom: var(--space-4);
 }
 
@@ -696,7 +773,7 @@ onBeforeUnmount(() => {
 
 .hg-rank-hint {
   color: var(--text-faint, var(--text-muted));
-  font-size: var(--fs-meta, 12px);
+  font-size: var(--fs-meta);
 }
 
 .hg-rank-more-error {
@@ -706,13 +783,13 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   justify-content: center;
   color: var(--danger, #ff6b6b);
-  font-size: var(--fs-meta, 12px);
+  font-size: var(--fs-meta);
 }
 
 .hg-actor-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: var(--space-2);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--space-3);
 }
 
 .hg-actor-card {
@@ -720,11 +797,12 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
   min-width: 0;
-  padding: 12px 8px 10px;
+  min-height: calc(var(--space-6) * 6);
+  padding: var(--space-4) var(--space-3);
   border: 1px solid var(--border-light);
-  border-radius: var(--radius-lg, 12px);
+  border-radius: var(--radius-lg);
   background: var(--surface-card, var(--surface-2));
   color: var(--text);
   text-align: center;
@@ -739,20 +817,20 @@ onBeforeUnmount(() => {
 
 .hg-actor-rank {
   position: absolute;
-  top: 6px;
-  left: 8px;
-  padding: 1px 6px;
-  border-radius: 999px;
+  top: var(--space-2);
+  left: var(--space-2);
+  padding: calc(var(--space-1) / 4) var(--space-2);
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.85);
   font-weight: 700;
 }
 
 .hg-actor-avatar {
   display: block;
-  width: 56px;
-  height: 56px;
+  width: calc(var(--space-6) * 2);
+  height: calc(var(--space-6) * 2);
   overflow: hidden;
   border-radius: 50%;
   border: 1px solid var(--border-light);
@@ -763,7 +841,7 @@ onBeforeUnmount(() => {
   max-width: 100%;
   overflow: hidden;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -771,28 +849,48 @@ onBeforeUnmount(() => {
 
 .hg-actor-heat {
   color: var(--accent);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
 }
 
 .hg-actor-desc {
   display: -webkit-box;
   overflow: hidden;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
   line-height: 1.4;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 
-@media (max-width: 560px) {
-  .hg-rank-board {
-    height: 28px;
-    padding: 0 10px;
-    font-size: 12px;
+@media (max-width: 980px) {
+  .hg-actor-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .hg-rank-head-tools {
+    padding-left: var(--space-2);
   }
 
+  .hg-rank-status-meta {
+    font-size: calc(var(--fs-meta) * 0.95);
+  }
+
+  .hg-rank-status-text {
+    max-width: 150px;
+  }
+}
+
+@media (max-width: 640px) {
   .hg-actor-grid {
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 440px) {
+  .hg-actor-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

@@ -3,11 +3,11 @@
 // "Mine" page (M3): host-managed login window, profile/stats, favorites and
 // likes lists with pagination and unfavorite/unlike actions.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import MediaCover from '../components/MediaCover.vue'
 import MineHistoryPanels from '../components/MineHistoryPanels.vue'
 import PosterCard from '../components/PosterCard.vue'
+import { scrollPageToTop } from '../composables/usePageScroll'
 import { LOGIN_READY_COOKIE, LOGIN_URL } from '../api/endpoints'
 import type { FavoriteItem, LikeItem, UserProfile, UserStats } from '../api/types'
 import { formatCount, formatHostError, formatTime } from '../format'
@@ -70,10 +70,6 @@ const busyLike = ref('')
 type MineTab = 'favorites' | 'likes' | 'local' | 'remote'
 const activeTab = ref<MineTab>('favorites')
 const libraryCounts = reactive({ local: 0, remote: 0 })
-const tabScrollRef = ref<{
-  wrapRef?: HTMLElement
-  setScrollTop?: (value: number) => void
-} | null>(null)
 const accountMenuOpen = ref(false)
 const accountMenuRef = ref<HTMLElement | null>(null)
 // Teleport 目标在 App.vue 的子页头里；等本页挂载并插入文档后再传送，避免目标尚未入文档。
@@ -85,7 +81,7 @@ function onLibraryCounts(counts: { local: number; remote: number }): void {
 }
 
 watch(activeTab, () => {
-  void nextTick(() => tabScrollRef.value?.setScrollTop?.(0))
+  void nextTick(() => scrollPageToTop())
 })
 
 const statItems = computed(() => [
@@ -460,6 +456,7 @@ onBeforeUnmount(() => {
     <Teleport v-if="headerReady && loggedIn && !checking" to="#hg-subpage-actions">
       <div ref="accountMenuRef" class="hg-mine-head-menu">
         <div class="hg-mine-head-tools vbox-toolbar" role="group" aria-label="账号与工具">
+          <div id="hg-mine-head-actions" class="hg-mine-head-actions"></div>
           <button
             type="button"
             class="vbox-icon-btn"
@@ -622,8 +619,8 @@ onBeforeUnmount(() => {
     </Teleport>
 
     <template v-if="showProfile">
-      <section class="vbox-panel hg-mine-lists">
-        <ElScrollbar ref="tabScrollRef" class="hg-mine-tab-scroll">
+      <section class="hg-mine-lists">
+        <div class="hg-mine-tab-scroll">
           <div class="hg-mine-tab-body">
             <div
               v-if="activeTab === 'favorites'"
@@ -782,11 +779,11 @@ onBeforeUnmount(() => {
               @login="login"
             />
           </div>
-        </ElScrollbar>
+        </div>
       </section>
     </template>
 
-    <section v-else class="vbox-panel hg-mine-gate">
+    <section v-else class="hg-mine-gate">
       <div v-if="!caps.auth" class="vbox-empty vbox-empty--plain" role="status">
         <span class="vbox-empty__icon" aria-hidden="true">
           <AppIcon name="alert" :size="24" />

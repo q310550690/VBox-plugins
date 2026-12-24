@@ -13,6 +13,7 @@ import { CloseIcon } from '@solar-icons/vue/linear/close'
 import { CompassIcon } from '@solar-icons/vue/linear/compass'
 import { CopyIcon } from '@solar-icons/vue/linear/copy'
 import { DangerTriangleIcon } from '@solar-icons/vue/linear/danger-triangle'
+import { FlameIcon } from '@solar-icons/vue/linear/flame'
 import { HeartIcon } from '@solar-icons/vue/linear/heart'
 import { HighQualityIcon } from '@solar-icons/vue/linear/high-quality'
 import { HistoryIcon } from '@solar-icons/vue/linear/history'
@@ -65,6 +66,7 @@ const ICONS = {
   play: PlayIcon,
   pause: PauseIcon,
   heart: HeartIcon,
+  flame: FlameIcon,
   star: StarIcon,
   copy: CopyIcon,
   refresh: RefreshIcon,

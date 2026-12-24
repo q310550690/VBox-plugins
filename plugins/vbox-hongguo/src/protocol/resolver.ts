@@ -321,7 +321,7 @@ export function createResolver(http: HttpFn, config: ResolverOptions = {}): Reso
 
   function v5Request(
     request: NormalizedRequest,
-    d: { deviceID: string; installID: string; cdid: string },
+    d: { deviceID: string; installID: string; cdid: string; egdi?: string },
     alternate: boolean,
   ): Promise<PlaybackOption[]> {
     const built = v5.build(request.vid, request.content_type, d, Date.now(), alternate)

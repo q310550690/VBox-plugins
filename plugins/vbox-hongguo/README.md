@@ -26,7 +26,7 @@ VBox 应用型插件，插件 id：`com.example.vbox-hongguo`。提供与 VBox �
 - **我的（`#/mine`）**：宿主 `vbox.auth.status()` 登录态、`openLogin` 登录窗口、资料 / 统计、收藏 / 点赞列表与取消操作、退出登录；页面顶部提供「去首页看短剧 / 历史与下载 / 解析工具」次级入口，旧历史与解析工具不再占据主导航。
 - **历史与下载（`#/history`）**：本机解析历史（`hongguo.state.v1`）、云端观看记录（`read_progress/list` 失败回退 `read_history/list`，`multi-detail` 补全标题/封面，继续观看跳转 `#/home?play=<id>&vid=<vid>&start=<秒>` 从进度恢复）与 VBox 全局下载任务管理（暂停 / 继续 / 取消 / 重试）。
 - **解析工具（`#/parse`）**：保留按视频 ID 解析、清晰度模式（`default` / `auto` / `software`）、内容类型（默认 `1004`）、结果卡片与复制地址 / 密钥 / 信息 / 全部结果，以及 CENC 下载；仍可作为 `#/parse?vid=<id>&auto=1` 被次级入口调用。
-- **协议编排**：依次尝试 `videoTab`（官方 551 `player` 签名族：`x-argus` / `x-ladon` / `x-khronos` / `x-ss-req-ticket`）→ `mobileV5`（主 / 备 → `videoTab` 恢复）→ `legacy` → 注册单条 `registeredSingle` → `oldSingle`；所有 provider 共用同一份匿名设备身份（由 `getRecommendIdentity` 注册、缓存并持久化），不再重复注册或调用 `log.snssdk.com`。匿名设备注册遇到宿主旧匿名 Cookie 导致 0 ID 时带新 `iid` 重试一次（不清空用户登录 Cookie），匿名身份持久化到 `hongguo.identity.v1`（仅 `deviceID` / `installID` / `cdid` / `egdi`，不含 Cookie / 令牌 / 播放地址 / 密钥），总超时约 30 秒。
+- **协议编排**：`videoTab` 与 `mobileV5` 使用当前官方 v5/Medusa 签名族（`x-khronos` / `x-helios` / `x-medusa`，完整设备画像 + `klink_egdi`，干净 device flags；旧 Argus/Ladon 签名现在只返回 HTTP 200 空响应）依次解析；`videoTab` 失败时回退 `mobileV5`（主/备用主机与 `videoTab` 恢复），随后是 `legacy`、`registeredSingle`、`oldSingle`；所有 provider 共用同一份匿名设备身份（由 `getRecommendIdentity` 注册、缓存并持久化），不再重复注册或调用 `log.snssdk.com`。匿名设备注册遇到宿主旧匿名 Cookie 导致 0 ID 时携带 `iid` 重试一次（不清空用户登录 Cookie），匿名身份持久化到 `hongguo.identity.v1`（仅 `deviceID` / `installID` / `cdid` / `egdi`，不含 Cookie / 令牌 / 播放地址 / 密钥），总超时约 30 秒。
 - **播放与解密**：优先使用 `player.embed` 将 libmpv 画面嵌入 iframe 元素，DOM 浮层叠加在其上；宿主不支持 `player.embed` 时回退 `player.play(source)` 覆盖层播放。CENC 清晰度把解析出的 `Key` 作为 `decryptKey` 传给宿主，由宿主解密后播放 / 下载；不支持 HLS/DRM 加密流。
 - **降级**：缺失 `window.vbox` 时显示宿主说明页；缺少 `net` / `crypto` / `player` / `download` / `storage` / `auth` / `filters` / `library` 能力或旧宿主无新字段时禁用对应操作、回退事件/本地存储并提示；复制失败、存储配额不足、宿主错误码均有提示。
 
@@ -68,7 +68,9 @@ VBox 应用型插件，插件 id：`com.example.vbox-hongguo`。提供与 VBox �
 - `*.qznovelvod.com`：最终媒体播放地址所在 CDN 主机（不同清晰度分布在不同 `v5-*.qznovelvod.com` 子域，使用子域通配；仅匹配子域，不匹配裸域）。
 - `*.byteimg.com`、`*.fqnovelpic.com`、`*.douyinpic.com`、`*.pstatp.com`：封面 / 头像图床子域通配，仅用于 `media.image` / 图片代理，不匹配裸域。
 
-宿主 SDK 能力说明（当前宿主 SDK 1.7.0）：`player.surface`、`player.tracks`、`player.controls`（含 `episodesExternal` / `loading` / `hovering` / `onVisibility` / `data-vbox-controls-hover`）、`danmaku`、`media.prefetch` / `media.stream`、`files.pick`、`history` / `favorites`、`system.clock`、`ui.kit`、`app.windowKind` 均已由宿主实现；本插件当前按需使用 `player.embed` / `player.controls` / `danmaku` / `media.image` / `filters` / `crypto` / `history` / `system.clock` / `storage` / `auth`，调用前均用 `vbox.supports()` 或方法存在性检测并准备降级。`vbox.filters` 仅在宿主实现且已安装滤镜包时提供可用项，缺失时显示空态。
+宿主 SDK 能力说明（当前宿主 SDK 1.8.0）：`player.surface`、`player.tracks`、`player.controls`（含 `episodesExternal` / `loading` / `hovering` / `onVisibility` / `data-vbox-controls-hover`）、`danmaku`、`media.prefetch` / `media.stream`、`files.pick`、`history` / `favorites`、`system.clock`、`ui.kit`、`app.windowKind` 均已由宿主实现；本插件当前按需使用 `player.embed` / `player.controls` / `danmaku` / `media.image` / `filters` / `crypto` / `history` / `system.clock` / `storage` / `auth`，调用前均用 `vbox.supports()` 或方法存在性检测并准备降级。`vbox.filters` 仅在宿主实现且已安装滤镜包时提供可用项，缺失时显示空态。
+
+> SDK 要求：`plugin.json` 声明 `"sdk": "^1.7.0"`（VBox SDK 最低 1.7.0；低于该版本的宿主会拒绝安装/加载，因为缺失控件显隐同步、独立窗口角色与 UI Kit 等能力会导致功能不完整）。
 
 ## 开发与构建
 
@@ -96,10 +98,10 @@ npx tsx tests/live-probe.ts # 可选：真实上游接口探活（访问公网�
 npm run package
 ```
 
-产物为插件根目录下的 `vbox-hongguo-1.0.1.vboxpkg`，只包含根目录 `plugin.json` 与 `dist/`：
+产物为插件根目录下的 `vbox-hongguo-1.0.2.vboxpkg`，只包含根目录 `plugin.json` 与 `dist/`：
 
 ```text
-vbox-hongguo-1.0.1.vboxpkg
+vbox-hongguo-1.0.2.vboxpkg
 ├─ plugin.json
 └─ dist/
    ├─ index.html

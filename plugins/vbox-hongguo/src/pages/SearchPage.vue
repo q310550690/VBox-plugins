@@ -6,6 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import PosterCard from '../components/PosterCard.vue'
+import PosterGridSkeleton from '../components/PosterGridSkeleton.vue'
 import type { HotSearchData, SearchItem } from '../api/types'
 import { formatCount } from '../format'
 import { friendlyServiceError } from '../services/app-response'
@@ -74,6 +75,9 @@ const hotSearch = ref<HotSearchData | null>(null)
 const searchCues = ref<string[]>([])
 const suggestions = ref<string[]>([])
 const activeFilter = ref('')
+const headerReady = ref(false)
+const searchFocused = ref(false)
+const rollIndex = ref(0)
 
 const FILTER_OPTIONS = [
   { id: '', label: '全部' },
@@ -84,40 +88,51 @@ const FILTER_OPTIONS = [
   { id: 'search_range_unread', label: '未看过' },
 ]
 
-const hotEntries = computed<Array<{ title: string; heat: string }>>(() => {
+type HotEntry = { title: string; heat: string; query: string }
+const HOT_DISPLAY_LIMIT = 12
+const hotEntries = computed<HotEntry[]>(() => {
   const data = hotSearch.value
   if (!data) return []
-  const out: Array<{ title: string; heat: string }> = []
+  const out: HotEntry[] = []
   const seen = new Set<string>()
-  const push = (title: string, heat: string): void => {
+  const push = (title: string, heat: string, query?: string): void => {
     const text = title.trim()
-    if (!text || seen.has(text)) return
+    if (!text || seen.has(text) || /(观看历史|观看记录|历史记录|搜索历史|搜索记录)/.test(text)) return
     seen.add(text)
-    out.push({ title: text, heat: heat.trim() })
+    out.push({ title: text, heat: heat.trim(), query: (query || text).trim() || text })
   }
   for (const guess of data.guesses) push(guess.title, guess.heat || guess.searchScore)
   const mainBoard = data.boards.find((board) => board.name.includes('热搜榜')) || data.boards.find((board) => board.items.length)
   for (const item of mainBoard?.items || []) push(item.title, item.searchScore || item.heat)
   for (const board of data.boards) {
     for (const item of board.items) push(item.title, item.searchScore || item.heat)
+    for (const topic of board.topics) push(topic.title, topic.heat, topic.query || topic.title)
   }
-  return out.slice(0, 10)
+  return out.slice(0, HOT_DISPLAY_LIMIT)
 })
-const hotDisplayEntries = computed<Array<{ title: string; heat: string }>>(() =>
+const hotDisplayEntries = computed<HotEntry[]>(() =>
   hotEntries.value.length
     ? hotEntries.value
-    : fallbackHotKeywords.value.map((title) => ({ title, heat: '' })),
+    : fallbackHotKeywords.value.map((title) => ({ title, heat: '', query: title })),
 )
 const hotKeywords = computed(() => hotDisplayEntries.value.map((entry) => entry.title))
-const hotTopics = computed(() =>
-  (hotSearch.value?.boards || [])
-    .flatMap((board) => board.topics.map((topic) => ({ board: board.name, ...topic })))
-    .slice(0, 8),
-)
 const searchPlaceholder = computed(() => {
   if (!searchCues.value.length) return '输入片名 / 演员 / 关键词'
   const hints = searchCues.value.slice(0, 4).join(' / ')
   return `搜索提示：${hints}`
+})
+/** 搜索框未聚焦时滚动展示的热搜推荐词 */
+const rollTerms = computed<string[]>(() => {
+  const hot = hotKeywords.value.map((item) => item.trim()).filter(Boolean)
+  if (hot.length) return hot.slice(0, 8)
+  const cues = searchCues.value.map((item) => item.trim()).filter(Boolean)
+  if (cues.length) return cues.slice(0, 8)
+  return ['古装逆袭', '都市甜宠', '悬疑反转', '热血修仙']
+})
+const currentRollTerm = computed(() => {
+  const list = rollTerms.value
+  if (!list.length) return ''
+  return list[rollIndex.value % list.length] || ''
 })
 
 const canRefresh = computed(() => ready.value && !loading.value && !!activeQuery.value.trim())
@@ -139,6 +154,7 @@ let requestToken = 0
 let lastAutoKey = ''
 let suggestionToken = 0
 let suggestionTimer: ReturnType<typeof setTimeout> | null = null
+let rollTimer: ReturnType<typeof setInterval> | null = null
 
 function clearSuggestions(): void {
   suggestionToken += 1
@@ -395,8 +411,12 @@ async function loadMore(retry = false): Promise<void> {
 }
 
 function submitSearch(): void {
-  const keyword = query.value.trim()
+  let keyword = query.value.trim()
   formError.value = ''
+  if (!keyword) {
+    keyword = currentRollTerm.value.trim()
+    if (keyword) query.value = keyword
+  }
   if (!keyword) {
     formError.value = '请输入搜索关键词。'
     return
@@ -419,15 +439,15 @@ function submitSearch(): void {
   void runSearch(keyword)
 }
 
-function pickKeyword(keyword: string): void {
-  query.value = keyword
+function onSearchEnter(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
   submitSearch()
 }
 
-function fillKeyword(keyword: string): void {
+function pickKeyword(keyword: string): void {
   query.value = keyword
-  formError.value = ''
-  clearSuggestions()
+  submitSearch()
 }
 
 function changeSearchFilter(filter: string): void {
@@ -462,10 +482,6 @@ function clearKeyword(): void {
 
 function clearFormError(): void {
   if (formError.value) formError.value = ''
-}
-
-function goBack(): void {
-  if (typeof location !== 'undefined') location.hash = '#/home'
 }
 
 function openPlay(item: SearchItem): void {
@@ -525,9 +541,15 @@ watch(query, (value) => {
 })
 
 onMounted(() => {
+  headerReady.value = true
   void loadSearchHistory()
   void loadHotKeywords()
   void loadCues()
+  rollTimer = setInterval(() => {
+    if (disposed) return
+    const total = rollTerms.value.length
+    if (total > 1) rollIndex.value = (rollIndex.value + 1) % total
+  }, 3000)
   void nextTick(() => {
     if (disposed) return
     applyInitialQuery()
@@ -538,6 +560,10 @@ onBeforeUnmount(() => {
   disposed = true
   requestToken += 1
   clearSuggestions()
+  if (rollTimer !== null) {
+    clearInterval(rollTimer)
+    rollTimer = null
+  }
 })
 </script>
 
@@ -545,108 +571,113 @@ onBeforeUnmount(() => {
   <section class="vbox-search-page hg-search-page" aria-label="搜索短剧">
     <h1 class="vbox-sr-only">搜索短剧</h1>
 
+    <Teleport v-if="headerReady" to="#hg-subpage-tabs">
+      <div class="hg-search-filters vbox-segmented" role="tablist" aria-label="搜索内容类型与范围">
+        <button
+          v-for="option in FILTER_OPTIONS"
+          :key="`filter-${option.id || 'all'}`"
+          type="button"
+          role="tab"
+          class="vbox-segmented__item"
+          :class="{ 'is-active': activeFilter === option.id }"
+          :aria-selected="activeFilter === option.id"
+          @click="changeSearchFilter(option.id)"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+    </Teleport>
+
+    <Teleport v-if="headerReady" to="#hg-subpage-search">
+      <div class="hg-search-head-wrap">
+        <div class="hg-search-head" role="search">
+          <label class="vbox-sr-only" for="hg-search-keyword">搜索关键词</label>
+          <div class="vbox-input-wrap vbox-search-input hg-search-head-input">
+            <span class="vbox-input-wrap__icon" aria-hidden="true">
+              <AppIcon name="search" :size="15" />
+            </span>
+            <input
+              id="hg-search-keyword"
+              v-model="query"
+              class="vbox-input"
+              type="text"
+              inputmode="search"
+              enterkeyhint="search"
+              autocomplete="off"
+              :maxlength="MAX_QUERY_LENGTH"
+              :disabled="!ready"
+              :placeholder="searchFocused ? searchPlaceholder : ''"
+              @focus="searchFocused = true"
+              @blur="searchFocused = false"
+              @input="clearFormError"
+              @keydown.enter="onSearchEnter"
+              @keydown.escape.prevent="clearKeyword"
+            />
+            <span
+              v-if="!query && !searchFocused && currentRollTerm"
+              class="hg-search-roll"
+              aria-hidden="true"
+            >
+              <span class="hg-search-roll-tag">推荐</span>
+              <span class="hg-search-roll-window">
+                <Transition name="hg-search-roll-text" mode="out-in">
+                  <span :key="currentRollTerm" class="hg-search-roll-text">{{ currentRollTerm }}</span>
+                </Transition>
+              </span>
+            </span>
+            <button
+              v-if="query"
+              type="button"
+              class="vbox-input-clear"
+              aria-label="清空关键词"
+              title="清空"
+              @click="clearKeyword"
+            >
+              <AppIcon name="close" :size="14" />
+            </button>
+          </div>
+          <button
+            type="button"
+            class="vbox-btn vbox-btn--primary vbox-btn--circle hg-search-head-submit vbox-search-submit"
+            :disabled="!ready || loading"
+            aria-label="搜索"
+            title="搜索"
+            @click="submitSearch"
+          >
+            <AppIcon
+              :name="loading ? 'loader' : 'search'"
+              :size="16"
+              :class="{ 'hg-spin': loading }"
+            />
+          </button>
+        </div>
+
+        <Transition name="hg-search-suggestions">
+          <section
+            v-if="suggestions.length"
+            class="hg-search-suggestions"
+            aria-label="搜索联想"
+          >
+            <ElScrollbar class="hg-search-suggestions-scroll" max-height="360px">
+              <button
+                v-for="word in suggestions"
+                :key="word"
+                type="button"
+                class="hg-search-suggestion"
+                :title="word"
+                @click="pickKeyword(word)"
+              >
+                <AppIcon name="search" :size="13" />
+                <span class="hg-search-suggestion-text">{{ word }}</span>
+              </button>
+            </ElScrollbar>
+          </section>
+        </Transition>
+      </div>
+    </Teleport>
+
     <div class="vbox-search-top">
       <div class="vbox-search-left">
-        <section class="vbox-search-bar" aria-label="搜索短剧">
-          <button
-            type="button"
-            class="vbox-icon-btn vbox-icon-btn--soft"
-            aria-label="返回首页"
-            title="返回"
-            @click="goBack"
-          >
-            <AppIcon name="arrowLeft" :size="15" />
-          </button>
-          <form class="vbox-search-form" role="search" novalidate @submit.prevent="submitSearch">
-            <label class="vbox-sr-only" for="hg-search-keyword">搜索关键词</label>
-            <div class="vbox-input-wrap vbox-search-input">
-              <span class="vbox-input-wrap__icon" aria-hidden="true">
-                <AppIcon name="search" :size="15" />
-              </span>
-              <input
-                id="hg-search-keyword"
-                v-model="query"
-                class="vbox-input"
-                type="text"
-                inputmode="search"
-                enterkeyhint="search"
-                autocomplete="off"
-                :maxlength="MAX_QUERY_LENGTH"
-                :disabled="!ready"
-                :placeholder="searchPlaceholder"
-                @input="clearFormError"
-                @keydown.escape.prevent="clearKeyword"
-              />
-              <button
-                v-if="query"
-                type="button"
-                class="vbox-input-clear"
-                aria-label="清空关键词"
-                title="清空"
-                @click="clearKeyword"
-              >
-                <AppIcon name="close" :size="14" />
-              </button>
-            </div>
-            <button
-              type="submit"
-              class="vbox-btn vbox-btn--primary vbox-btn--circle vbox-search-submit"
-              :disabled="!ready || loading"
-              aria-label="搜索"
-              title="搜索"
-            >
-              <AppIcon
-                :name="loading ? 'loader' : 'search'"
-                :size="16"
-                :class="{ 'hg-spin': loading }"
-              />
-            </button>
-          </form>
-        </section>
-
-        <div class="hg-search-filters" role="tablist" aria-label="搜索内容类型与范围">
-          <button
-            v-for="option in FILTER_OPTIONS"
-            :key="`filter-${option.id || 'all'}`"
-            type="button"
-            role="tab"
-            class="hg-search-filter"
-            :class="{ 'is-active': activeFilter === option.id }"
-            :aria-selected="activeFilter === option.id"
-            @click="changeSearchFilter(option.id)"
-          >
-            {{ option.label }}
-          </button>
-        </div>
-
-        <div v-if="searchCues.length" class="hg-search-cues" aria-label="搜索提示">
-          <span class="hg-search-cues-label">你可以搜</span>
-          <button
-            v-for="word in searchCues.slice(0, 6)"
-            :key="`cue-${word}`"
-            type="button"
-            class="hg-search-cue"
-            :title="word"
-            @click="fillKeyword(word)"
-          >
-            {{ word }}
-          </button>
-        </div>
-
-        <section v-if="suggestions.length" class="hg-search-suggestions" aria-label="搜索联想">
-          <button
-            v-for="word in suggestions"
-            :key="word"
-            type="button"
-            class="hg-search-suggestion"
-            :title="word"
-            @click="pickKeyword(word)"
-          >
-            <AppIcon name="search" :size="13" />
-            <span class="hg-search-suggestion-text">{{ word }}</span>
-          </button>
-        </section>
-
         <section class="vbox-search-history" aria-labelledby="hg-search-history-title">
           <div class="vbox-search-panel-head">
             <h2 id="hg-search-history-title" class="vbox-search-panel-title">搜索历史</h2>
@@ -659,27 +690,29 @@ onBeforeUnmount(() => {
               清空
             </button>
           </div>
-          <div v-if="searchHistory.length" class="vbox-search-history-chips">
-            <span v-for="keyword in searchHistory" :key="keyword" class="vbox-search-chip">
-              <button
-                type="button"
-                class="vbox-search-chip__pick"
-                :title="keyword"
-                @click="pickKeyword(keyword)"
-              >
-                {{ keyword }}
-              </button>
-              <button
-                type="button"
-                class="vbox-search-chip__remove"
-                :aria-label="`删除搜索历史 ${keyword}`"
-                title="删除"
-                @click="removeSearchHistory(keyword)"
-              >
-                <AppIcon name="close" :size="10" />
-              </button>
-            </span>
-          </div>
+          <ElScrollbar v-if="searchHistory.length" class="vbox-search-history-scroll">
+            <div class="vbox-search-history-chips">
+              <span v-for="keyword in searchHistory" :key="keyword" class="vbox-search-chip">
+                <button
+                  type="button"
+                  class="vbox-search-chip__pick"
+                  :title="keyword"
+                  @click="pickKeyword(keyword)"
+                >
+                  {{ keyword }}
+                </button>
+                <button
+                  type="button"
+                  class="vbox-search-chip__remove"
+                  :aria-label="`删除搜索历史 ${keyword}`"
+                  title="删除"
+                  @click="removeSearchHistory(keyword)"
+                >
+                  <AppIcon name="close" :size="10" />
+                </button>
+              </span>
+            </div>
+          </ElScrollbar>
           <p v-else class="vbox-hint vbox-search-history-empty">暂无搜索历史，搜索后会记录在这里</p>
         </section>
       </div>
@@ -690,35 +723,25 @@ onBeforeUnmount(() => {
             {{ hotSearch ? '官方热搜' : '热门短剧' }}
           </h2>
         </div>
-        <div class="vbox-search-hot-tags">
-          <button
-            v-for="(entry, index) in hotDisplayEntries"
-            :key="entry.title"
-            type="button"
-            class="vbox-search-hot-tag"
-            :class="{ 'is-top': index < 3 }"
-            :style="{ '--vbox-search-heat': heatColor(index) }"
-            @click="pickKeyword(entry.title)"
-          >
-            <span class="vbox-search-hot-rank">{{ index + 1 }}</span>
-            <span class="hg-search-hot-word">{{ entry.title }}</span>
-            <small v-if="entry.heat" class="hg-search-hot-heat">{{ entry.heat }}</small>
-          </button>
-        </div>
-        <div v-if="hotTopics.length" class="hg-search-topics" aria-label="热点话题">
-          <button
-            v-for="topic in hotTopics"
-            :key="`topic-${topic.id || topic.title}`"
-            type="button"
-            class="hg-search-topic"
-            :title="`${topic.board} · ${topic.title}`"
-            @click="pickKeyword(topic.query || topic.title)"
-          >
-            <span class="hg-search-topic-tag">#</span>
-            <span class="hg-search-topic-text">{{ topic.title }}</span>
-            <small v-if="topic.heat">{{ topic.heat }}</small>
-          </button>
-        </div>
+        <ElScrollbar class="vbox-search-hot-scroll">
+          <div class="vbox-search-hot-tags">
+            <button
+              v-for="(entry, index) in hotDisplayEntries"
+              :key="entry.title"
+              type="button"
+              class="vbox-search-hot-tag"
+              :class="{ 'is-top': index < 3 }"
+              :style="{ '--vbox-search-heat': heatColor(index) }"
+              :title="entry.title"
+              @click="pickKeyword(entry.query || entry.title)"
+            >
+              <AppIcon name="flame" :size="12" class="hg-search-hot-icon" />
+              <span class="vbox-search-hot-rank">{{ index + 1 }}</span>
+              <span class="hg-search-hot-word">{{ entry.title }}</span>
+              <small v-if="entry.heat" class="hg-search-hot-heat">{{ entry.heat }}</small>
+            </button>
+          </div>
+        </ElScrollbar>
       </section>
     </div>
 
@@ -732,8 +755,10 @@ onBeforeUnmount(() => {
     <section class="vbox-search-results" aria-live="polite">
       <div class="vbox-search-result-head">
         <div class="vbox-search-result-title">
-          <span class="vbox-search-result-keyword">搜索「{{ activeQuery || '—' }}」</span>
-          <span class="vbox-search-result-meta">
+          <span class="vbox-search-result-keyword">
+            {{ activeQuery ? `搜索「${activeQuery}」` : '搜索短剧' }}
+          </span>
+          <span v-if="activeQuery" class="vbox-search-result-meta">
             {{ loading ? '正在搜索…' : `${items.length} 条` }}
           </span>
         </div>
@@ -762,13 +787,7 @@ onBeforeUnmount(() => {
         <p class="vbox-empty__desc">当前 VBox 缺少网络或加密原语能力，无法搜索短剧。</p>
       </div>
 
-      <div v-else-if="loading" class="vbox-poster-grid" aria-busy="true" aria-label="正在搜索">
-        <div v-for="n in 8" :key="n" class="vbox-poster-skeleton">
-          <div class="vbox-poster-skeleton__cover"></div>
-          <div class="vbox-poster-skeleton__line"></div>
-          <div class="vbox-poster-skeleton__line vbox-poster-skeleton__line--short"></div>
-        </div>
-      </div>
+      <PosterGridSkeleton v-else-if="loading" label="正在搜索" />
 
       <div v-else-if="error" class="vbox-empty vbox-empty--plain" role="alert">
         <span class="vbox-empty__icon" aria-hidden="true">
@@ -874,130 +893,305 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .hg-search-filters {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.hg-search-filters::-webkit-scrollbar {
+  display: none;
+}
+
+.hg-search-head-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+}
+
+.hg-search-head {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: var(--space-2);
-}
-
-.hg-search-filter {
-  height: 26px;
-  padding: 0 11px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-pill, 999px);
-  background: var(--surface-2, rgba(255, 255, 255, 0.04));
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-
-.hg-search-filter.is-active {
-  border-color: transparent;
-  background: var(--accent, #fff);
-  color: var(--text-on-accent, #0b0f17);
-}
-
-.hg-search-cues {
-  display: flex;
-  flex-wrap: wrap;
+  flex: 1 1 auto;
   align-items: center;
-  gap: 6px;
-  margin-top: var(--space-2);
+  gap: var(--space-1);
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
 }
 
-.hg-search-cues-label {
-  color: var(--text-muted);
-  font-size: 11px;
+.hg-search-head-input {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
 }
 
-.hg-search-cue {
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--border-light);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-regular, var(--text));
-  font-size: 11px;
-  cursor: pointer;
+.hg-search-roll {
+  position: absolute;
+  top: 0;
+  right: var(--space-2);
+  bottom: 0;
+  left: var(--space-6);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: var(--fs-body);
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
-.hg-search-cue:hover {
-  background: var(--surface-2, rgba(255, 255, 255, 0.06));
+.hg-search-roll-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--accent-weak, color-mix(in srgb, var(--accent) 12%, transparent));
+  color: var(--accent);
+  font-size: calc(var(--fs-meta) * 0.85);
+  font-weight: 600;
+  line-height: 1;
 }
 
-.hg-search-hot-word {
+.hg-search-roll-window {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.hg-search-roll-text {
+  display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hg-search-roll-text-enter-active,
+.hg-search-roll-text-leave-active {
+  transition:
+    transform 0.26s var(--ease, ease),
+    opacity 0.26s var(--ease, ease);
+}
+
+.hg-search-roll-text-enter-from {
+  opacity: 0;
+  transform: translateY(100%);
+}
+
+.hg-search-roll-text-leave-to {
+  opacity: 0;
+  transform: translateY(-100%);
+}
+
+.hg-search-head-submit {
+  flex: none;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.hg-search-hot-word {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hg-search-hot-icon {
+  flex: none;
+  color: var(--vbox-search-heat);
 }
 
 .hg-search-hot-heat {
   flex: none;
+  margin-left: 0;
   color: var(--text-faint, var(--text-muted));
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.85);
   opacity: 0.82;
 }
 
-.hg-search-topics {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 8px;
+/* 顶部区域：官方热搜在左、搜索历史在右；两张卡片统一固定高度，热搜只露出 3 行 */
+.vbox-search-top {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 34%);
+  height: 158px;
 }
 
-.hg-search-topic {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+.vbox-search-left {
+  order: 2;
+  height: 100%;
+  min-height: 0;
+}
+
+.vbox-search-history {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.vbox-search-history-scroll {
+  flex: 1 1 0%;
   width: 100%;
-  min-height: 26px;
-  padding: 3px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
+  height: auto;
+  min-height: 0;
 }
 
-.hg-search-topic:hover {
+.vbox-search-hot-scroll {
+  flex: none;
+  width: 100%;
+  height: calc(30px * 3 + var(--space-1) * 2);
+}
+
+/* 统一由 ElScrollbar 接管滚动，明确隐藏内部 wrap 的原生滚动条 */
+.vbox-search-hot-scroll :deep(.el-scrollbar__wrap),
+.vbox-search-history-scroll :deep(.el-scrollbar__wrap),
+.hg-search-suggestions-scroll :deep(.el-scrollbar__wrap) {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.vbox-search-hot-scroll :deep(.el-scrollbar__wrap)::-webkit-scrollbar,
+.vbox-search-history-scroll :deep(.el-scrollbar__wrap)::-webkit-scrollbar,
+.hg-search-suggestions-scroll :deep(.el-scrollbar__wrap)::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.vbox-search-history-chips {
+  min-height: 0;
+  overflow: visible;
+}
+
+.vbox-search-chip {
+  height: auto;
+  min-height: 26px;
+  max-width: 100%;
+}
+
+.vbox-search-chip__pick {
+  max-width: none;
+  height: auto;
+  min-height: 24px;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+  overflow: visible;
+  line-height: 1.35;
+  text-align: left;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.vbox-search-chip__remove {
+  flex: none;
+}
+
+.vbox-search-hot {
+  order: 1;
+  gap: var(--space-2);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.vbox-search-hot-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  overflow: visible;
+}
+
+.vbox-search-hot-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-1);
+  width: auto;
+  max-width: 100%;
+  height: 30px;
+  min-width: 0;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-regular, var(--text));
+  font-size: var(--fs-body);
+  font-weight: 500;
+  text-align: left;
+}
+
+.vbox-search-hot-tag.is-top {
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.vbox-search-hot-tag:hover,
+.vbox-search-hot-tag.is-top:hover {
   background: var(--surface-2, rgba(255, 255, 255, 0.06));
   color: var(--text);
 }
 
-.hg-search-topic-tag {
+.vbox-search-hot-tags .vbox-search-hot-tag .vbox-search-hot-rank {
   flex: none;
-  color: var(--danger, #ff6b6b);
-  font-weight: 700;
-}
-
-.hg-search-topic-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hg-search-topic small {
-  flex: none;
-  margin-left: auto;
   color: var(--text-faint, var(--text-muted));
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.95);
+  opacity: 0.72;
 }
 
 .hg-search-suggestions {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  left: 0;
+  z-index: 40;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: var(--space-2);
+  gap: var(--space-1);
   padding: var(--space-2);
   border: 1px solid var(--border-light);
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius-lg);
   background: var(--surface-card, var(--surface-2));
+  box-shadow: var(--shadow-2, var(--shadow-1));
+}
+
+.hg-search-suggestions-scroll {
+  width: 100%;
+  height: auto;
+}
+
+.hg-search-suggestions-enter-active,
+.hg-search-suggestions-leave-active {
+  transition:
+    opacity 0.16s var(--ease, ease),
+    transform 0.16s var(--ease, ease);
+}
+
+.hg-search-suggestions-enter-from,
+.hg-search-suggestions-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 .hg-search-suggestion {
@@ -1006,12 +1200,12 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   width: 100%;
   min-height: 30px;
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
   border: 0;
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-regular, var(--text));
-  font-size: 13px;
+  font-size: var(--fs-body);
   text-align: left;
   cursor: pointer;
   transition: background-color 0.14s ease, color 0.14s ease;
@@ -1032,5 +1226,17 @@ onBeforeUnmount(() => {
 .hg-search-suggestion .app-icon {
   flex: none;
   color: var(--text-faint, var(--text-muted));
+}
+
+@media (max-width: 760px) {
+  .vbox-search-top {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .vbox-search-left,
+  .vbox-search-hot {
+    height: 158px;
+  }
 }
 </style>

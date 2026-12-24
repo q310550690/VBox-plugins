@@ -11,7 +11,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - `src/docs/plugins/ai-development.md`（完整开发规范、常见陷阱与本文件模板）
 - 本目录的 `THIRD_PARTY_NOTICES.md`（上游 GPL-3.0-only 来源与端口说明）
 
-如果这些文件不在仓库内，先向用户索要最新版本；不要凭记忆写 API。当前宿主 SDK 为 **1.7.0**。
+如果这些文件不在仓库内，先向用户索要最新版本；不要凭记忆写 API。当前宿主 SDK 为 **1.8.0**。
 
 ## 硬性规则
 
@@ -27,7 +27,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - 宿主能力（含 `player.embed` / `player.controls` / `danmaku` / `media.stream` / `system.clock` / `ui.kit`）仍一律先用 `vbox.supports()` 或方法存在性检测并准备降级；`player.embed` 不支持时降级为 `vbox.player.play(source)` 覆盖层播放。滤镜使用宿主 `vbox.filters`（`list/apply/clear`），需先检测能力与已安装滤镜包，缺失时显示空态，不伪造滤镜。`decryptKey` 随播放源或下载请求传给宿主，用于 CENC（AES-128-CTR）加密 MP4 的本地解密；不要宣称支持 HLS/DRM 加密流。
 - 使用 hash 路由与 `base: './'`；Vue 只用预编译 SFC（`<script setup lang="ts">`），不使用运行时模板编译。
 - 所有监听 / 定时器 / 观察者 / 播放句柄 / 下载订阅 / 滤镜会话在页面卸载时清理（`HomePage.vue` 与各页面 `onBeforeUnmount`）。
-- 不自行升级插件 `version`（当前 `1.0.1`）或发布包，除非用户明确要求。
+- 不自行升级插件 `version`（当前 `1.0.2`）或发布包，除非用户明确要求。
 - 交付前运行 `npm test`、`npm run build`、`node tests/audit-dist.mjs`，并按 `ai-development.md` 第 5 节自查；`.vboxpkg` 只包含根目录 `plugin.json` 与 `dist/`，不包含测试、fixture、mock、源码或 source map。
 - 汇报时写明实际验证范围与未验证项（真实 VBox 宿主安装/运行）。
 
@@ -64,7 +64,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - 插件 Vite dev server：`http://127.0.0.1:15273`（`npm run dev`，端口已在 `vite.config.ts` 固定）；宿主 VBox：`npm run tauri`，前端 `http://localhost:1420`。开发者模式登记插件目录 + dev server 地址可走 HMR。
 - **Vite 可能缓存旧 CSS/JS transform**：改完样式/导入后若界面未更新，先重启插件 Vite 服务与 VBox 宿主，再做真实验证。
 - 修改 `src/vbox-api.d.ts` 时从 VBox 主仓 `src/docs/plugins/vbox-api.d.ts` 原样复制；新增 SDK 能力同时更新宿主 `src-tauri/src/plugin_sdk.js`、`SDK_VERSION`、`app_plugins.rs` 测试、`src/api/index.ts` 回退版本以及 `spec.md` / `manual.md` / `ai-development.md` / `README.md`。
-- 工作区存在 `.workbuddy/`（VBox）与 `.openidea/`（VBox-plugins）未跟踪目录，不要删除或提交。插件包 `vbox-hongguo-1.0.1.vboxpkg` 如需重打包仅在明确要求时执行。
+- 工作区存在 `.workbuddy/`（VBox）与 `.openidea/`（VBox-plugins）未跟踪目录，不要删除或提交。插件包 `vbox-hongguo-1.0.2.vboxpkg` 如需重打包仅在明确要求时执行。
 
 ## 本地命令
 
@@ -72,7 +72,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 npm test                    # 离线单测（协议 / UI 与适配 / API 契约 / 推荐 / 搜索与详情 / 找剧与榜单 / 扩展能力 / 第二批扩展能力 / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播；全部离线，不访问网络）
 npm run build               # vue-tsc 类型检查 + Vite 构建到 dist/
 node tests/audit-dist.mjs   # 构建产物安全审计（禁用 API / 远程资源 / 绝对路径 / source map）
-npm run package             # 生成仅含 plugin.json + dist/ 的 vbox-hongguo-1.0.1.vboxpkg
+npm run package             # 生成仅含 plugin.json + dist/ 的 vbox-hongguo-1.0.2.vboxpkg
 npx tsx tests/live-probe.ts # 可选：真实上游接口探活，会访问公网并触发匿名注册，勿频繁运行
 ```
 

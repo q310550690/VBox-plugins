@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Actor/creator profile page: signed profile metadata, follow action and works list.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import MediaCover from '../components/MediaCover.vue'
 import PosterCard from '../components/PosterCard.vue'
+import PosterGridSkeleton from '../components/PosterGridSkeleton.vue'
+import { scrollPageToTop, usePageNearBottom } from '../composables/usePageScroll'
 import type { PersonProfile, PersonWork, PersonWorksCursor } from '../api/types'
 import { formatCount } from '../format'
 import { resolveViewer } from '../services/account'
@@ -50,9 +51,17 @@ const worksMoreError = ref('')
 const loggedIn = ref(false)
 const followedIds = ref<Set<string>>(new Set())
 const followBusy = ref(false)
-const scrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
+const headerReady = ref(false)
 
 const followed = computed(() => !!profile.value && followedIds.value.has(profile.value.userId))
+const actorStatusText = computed(() => {
+  if (profileLoading.value || worksLoading.value) return '正在加载演员主页'
+  if (profileError.value && !profile.value) return '演员资料加载失败'
+  if (worksError.value && !works.value.length) return '作品加载失败'
+  if (worksMore.value) return '正在加载更多作品'
+  if (!worksLoaded.value) return '演员主页'
+  return `已加载 ${works.value.length} 部作品${worksHasMore.value ? ' · 继续下滑加载更多' : ''}`
+})
 let disposed = false
 let profileToken = 0
 let worksToken = 0
@@ -207,24 +216,33 @@ function loadAll(): void {
   void refreshAccount()
 }
 
-function onScroll(): void {
-  if (worksLoading.value || worksMore.value || !worksLoaded.value || !worksHasMore.value) return
-  if (worksError.value || worksMoreError.value) return
-  const wrap = scrollRef.value?.wrapRef
-  if (!wrap) return
-  if (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 220) void loadWorks(false)
+function refreshActor(): void {
+  if (profileLoading.value || worksLoading.value || worksMore.value) return
+  void loadProfile()
+  void loadWorks(true)
 }
+
+usePageNearBottom(
+  () => {
+    if (worksLoading.value || worksMore.value || !worksLoaded.value || !worksHasMore.value) return
+    if (worksError.value || worksMoreError.value) return
+    void loadWorks(false)
+  },
+  { threshold: 220 },
+)
 
 watch(
   () => props.userId,
   () => {
     worksToken += 1
     profileToken += 1
+    scrollPageToTop()
     loadAll()
   },
 )
 
 onMounted(() => {
+  headerReady.value = true
   loadAll()
 })
 
@@ -237,6 +255,38 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="hg-actor-page" aria-label="演员主页">
+    <Teleport v-if="headerReady" to="#hg-subpage-actions">
+      <div class="vbox-toolbar hg-actor-head-tools" role="status" aria-live="polite">
+        <span class="hg-actor-status-meta" :title="actorStatusText">
+          <AppIcon
+            v-if="profileLoading || worksLoading || worksMore"
+            name="loader"
+            :size="12"
+            class="hg-spin"
+          />
+          <AppIcon v-else-if="profileError || worksError" name="alert" :size="12" />
+          <AppIcon v-else-if="worksLoaded" name="check" :size="12" />
+          <AppIcon v-else name="info" :size="12" />
+          <span class="hg-actor-status-text">{{ actorStatusText }}</span>
+        </span>
+        <span class="vbox-toolbar__sep" aria-hidden="true"></span>
+        <button
+          type="button"
+          class="vbox-icon-btn hg-actor-refresh"
+          :disabled="profileLoading || worksLoading || worksMore"
+          aria-label="刷新演员主页"
+          title="刷新演员主页"
+          @click="refreshActor"
+        >
+          <AppIcon
+            name="refresh"
+            :size="15"
+            :class="{ 'hg-spin': profileLoading || worksLoading || worksMore }"
+          />
+        </button>
+      </div>
+    </Teleport>
+
     <div v-if="!ready" class="hg-actor-gate vbox-empty vbox-empty--plain" role="alert">
       <span class="vbox-empty__icon" aria-hidden="true">
         <AppIcon name="alert" :size="24" />
@@ -245,7 +295,7 @@ onBeforeUnmount(() => {
       <p class="vbox-empty__desc">演员主页依赖宿主 net 与 crypto 能力读取红果公开资料。</p>
     </div>
 
-    <ElScrollbar v-else ref="scrollRef" class="hg-actor-scroll" @scroll="onScroll">
+    <div v-else class="hg-actor-scroll">
       <div class="hg-actor-body">
         <div v-if="profileLoading && !profile" class="hg-actor-hero is-loading" aria-busy="true">
           <div class="hg-actor-avatar-skeleton"></div>
@@ -305,28 +355,8 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <section class="hg-actor-works" aria-labelledby="hg-actor-works-title">
-          <div class="hg-actor-works-head">
-            <h2 id="hg-actor-works-title" class="hg-actor-works-title">参演作品</h2>
-            <button
-              type="button"
-              class="vbox-icon-btn vbox-icon-btn--soft"
-              :disabled="worksLoading || worksMore"
-              aria-label="刷新作品"
-              title="刷新作品"
-              @click="loadWorks(true)"
-            >
-              <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': worksLoading || worksMore }" />
-            </button>
-          </div>
-
-          <div v-if="worksLoading" class="vbox-poster-grid" aria-busy="true">
-            <div v-for="n in 6" :key="n" class="vbox-poster-skeleton">
-              <div class="vbox-poster-skeleton__cover"></div>
-              <div class="vbox-poster-skeleton__line"></div>
-              <div class="vbox-poster-skeleton__line vbox-poster-skeleton__line--short"></div>
-            </div>
-          </div>
+        <section class="hg-actor-works" aria-label="参演作品">
+          <PosterGridSkeleton v-if="worksLoading" label="正在加载演员作品" />
           <div v-else-if="worksError" class="hg-actor-state vbox-empty vbox-empty--plain" role="alert">
             <span class="vbox-empty__icon" aria-hidden="true">
               <AppIcon name="alert" :size="24" />
@@ -388,7 +418,7 @@ onBeforeUnmount(() => {
           </template>
         </section>
       </div>
-    </ElScrollbar>
+    </div>
   </section>
 </template>
 
@@ -398,8 +428,38 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  height: 100%;
   width: 100%;
+}
+
+.hg-actor-head-tools {
+  padding-left: var(--space-2);
+}
+
+.hg-actor-status-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hg-actor-status-meta > :first-child {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.hg-actor-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hg-actor-refresh {
+  flex: none;
 }
 
 .hg-actor-gate {
@@ -408,7 +468,9 @@ onBeforeUnmount(() => {
 }
 
 .hg-actor-scroll {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
 }
 
@@ -422,10 +484,10 @@ onBeforeUnmount(() => {
 .hg-actor-hero {
   display: flex;
   align-items: flex-start;
-  gap: 14px;
-  padding: 14px;
+  gap: var(--space-4);
+  padding: var(--space-4);
   border: 1px solid var(--border-light);
-  border-radius: var(--radius-lg, 14px);
+  border-radius: var(--radius-lg);
   background: var(--surface-card, var(--surface-2));
 }
 
@@ -448,7 +510,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -456,14 +518,14 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .hg-actor-name {
   margin: 0;
   overflow: hidden;
   color: var(--text);
-  font-size: 18px;
+  font-size: var(--fs-title);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -473,14 +535,14 @@ onBeforeUnmount(() => {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 28px;
-  padding: 0 12px;
+  padding: 0 var(--space-3);
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent, #fff);
   color: var(--text-on-accent, #0b0f17);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   cursor: pointer;
 }
@@ -498,15 +560,15 @@ onBeforeUnmount(() => {
 .hg-actor-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: var(--space-1);
 }
 
 .hg-actor-tag {
-  padding: 1px 7px;
-  border-radius: 999px;
+  padding: calc(var(--space-1) / 4) var(--space-2);
+  border-radius: var(--radius-pill);
   background: var(--surface-2, rgba(255, 255, 255, 0.06));
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.85);
 }
 
 .hg-actor-tag.is-primary {
@@ -517,27 +579,27 @@ onBeforeUnmount(() => {
 .hg-actor-stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 2px;
+  gap: var(--space-3);
+  margin-top: calc(var(--space-1) / 2);
 }
 
 .hg-actor-stat {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
+  gap: var(--space-1);
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
 }
 
 .hg-actor-stat strong {
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-body);
 }
 
 .hg-actor-desc {
-  margin: 2px 0 0;
+  margin: calc(var(--space-1) / 2) 0 0;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   line-height: 1.55;
   white-space: pre-wrap;
 }
@@ -549,22 +611,10 @@ onBeforeUnmount(() => {
 
 .hg-actor-works {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-2);
-}
-
-.hg-actor-works-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.hg-actor-works-title {
-  margin: 0;
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
+  min-height: 0;
 }
 
 .hg-actor-footer {
@@ -578,19 +628,25 @@ onBeforeUnmount(() => {
 .hg-actor-hint {
   margin: 0;
   color: var(--text-faint, var(--text-muted));
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 .hg-actor-more-error {
   margin: 0;
   color: var(--danger, #ff6b6b);
-  font-size: 12px;
+  font-size: var(--fs-meta);
+}
+
+@media (max-width: 760px) {
+  .hg-actor-status-text {
+    max-width: 150px;
+  }
 }
 
 @media (max-width: 560px) {
   .hg-actor-hero {
-    gap: 10px;
-    padding: 10px;
+    gap: var(--space-3);
+    padding: var(--space-3);
   }
 
   .hg-actor-avatar,

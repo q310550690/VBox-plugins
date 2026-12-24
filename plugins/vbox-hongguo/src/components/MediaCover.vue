@@ -184,7 +184,7 @@ onBeforeUnmount(() => {
 
 .media-cover-initial {
   color: var(--text-faint);
-  font-size: 30px;
+  font-size: calc(var(--fs-display) * 1.25);
   font-weight: 600;
   line-height: 1;
   user-select: none;

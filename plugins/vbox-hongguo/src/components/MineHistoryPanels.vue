@@ -296,6 +296,42 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-show="isHistoryTab" class="history-page hg-history-root">
+    <Teleport v-if="tab === 'local'" to="#hg-mine-head-actions">
+      <span
+        class="hg-mine-head-note"
+        title="最多保留 50 条本机解析元数据，不保存播放地址或密钥。"
+      >
+        最多保留 {{ MAX_HISTORY }} 条本机解析元数据，不保存播放地址或密钥。
+      </span>
+      <button
+        type="button"
+        class="hg-mine-head-clear"
+        :disabled="!localState.history.length || !caps.storage"
+        @click="clearLocal"
+      >
+        清空解析历史
+      </button>
+    </Teleport>
+    <Teleport v-if="tab === 'remote'" to="#hg-mine-head-actions">
+      <span
+        class="hg-mine-head-note"
+        title="登录后通过宿主 Cookie 容器读取云端观看进度。"
+      >
+        登录后通过宿主 Cookie 容器读取云端观看进度。
+      </span>
+      <button
+        v-if="remoteLoggedIn"
+        type="button"
+        class="vbox-icon-btn"
+        :disabled="remoteLoading"
+        aria-label="刷新云端观看记录"
+        title="刷新云端观看记录"
+        @click="loadRemote(true)"
+      >
+        <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': remoteLoading }" />
+      </button>
+    </Teleport>
+
     <div
       v-if="tab === 'local'"
       id="hg-mine-panel-local"
@@ -303,20 +339,6 @@ onBeforeUnmount(() => {
       role="tabpanel"
       aria-labelledby="hg-mine-tab-local"
     >
-      <div class="section-head history-pane-head">
-        <p class="vbox-hint">
-          最多保留 {{ MAX_HISTORY }} 条本机解析元数据，不保存播放地址或密钥。
-        </p>
-        <button
-          type="button"
-          class="vbox-btn vbox-btn--sm"
-          :disabled="!localState.history.length || !caps.storage"
-          @click="clearLocal"
-        >
-          清空解析历史
-        </button>
-      </div>
-
       <div v-if="!caps.storage" class="vbox-notice vbox-notice--warning" role="status">
         <span class="vbox-notice__icon" aria-hidden="true">
           <AppIcon name="alert" :size="16" />
@@ -392,21 +414,6 @@ onBeforeUnmount(() => {
       role="tabpanel"
       aria-labelledby="hg-mine-tab-remote"
     >
-      <div class="section-head history-pane-head">
-        <p class="vbox-hint">登录后通过宿主 Cookie 容器读取云端观看进度。</p>
-        <button
-          v-if="remoteLoggedIn"
-          type="button"
-          class="vbox-icon-btn vbox-icon-btn--soft"
-          :disabled="remoteLoading"
-          aria-label="刷新云端观看记录"
-          title="刷新云端观看记录"
-          @click="loadRemote(true)"
-        >
-          <AppIcon name="refresh" :size="15" :class="{ 'hg-spin': remoteLoading }" />
-        </button>
-      </div>
-
       <div v-if="!caps.auth" class="vbox-notice vbox-notice--warning" role="status">
         <span class="vbox-notice__icon" aria-hidden="true">
           <AppIcon name="alert" :size="16" />

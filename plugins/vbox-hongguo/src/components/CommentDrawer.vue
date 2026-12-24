@@ -524,12 +524,12 @@ onBeforeUnmount(() => {
   flex: none;
   margin-right: auto;
   height: 20px;
-  padding: 0 7px;
+  padding: 0 var(--space-2);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.76);
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.85);
   line-height: 1;
   cursor: pointer;
 }
