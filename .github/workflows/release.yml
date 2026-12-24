@@ -40,6 +40,20 @@ jobs:
           if [ -f tests/audit-dist.mjs ]; then node tests/audit-dist.mjs; fi
           node scripts/package.mjs
 
+      - name: Generate release notes
+        env:
+          PLUGIN: ${{ steps.meta.outputs.plugin }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          prev_tag="$(git tag --list "${PLUGIN}-v*" --sort=-v:refname | grep -vx "$TAG" | head -n 1 || true)"
+          if [ -n "$prev_tag" ]; then
+            node scripts/release-notes.mjs --from "$prev_tag" --to HEAD --path "plugins/${PLUGIN}" > release-notes.md
+          else
+            node scripts/release-notes.mjs --count 40 --to HEAD --path "plugins/${PLUGIN}" > release-notes.md
+          fi
+          cat release-notes.md
+
       - name: Publish GitHub Release and update catalog
         env:
           PLUGIN: ${{ steps.meta.outputs.plugin }}
@@ -55,11 +69,12 @@ jobs:
           SIZE=$(stat -c%s "$ASSET")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
           else
             gh release create "$TAG" "$ASSET" \
               --verify-tag \
               --title "${PLUGIN} v${VERSION}" \
-              --notes "Release ${PLUGIN} v${VERSION}"
+              --notes-file release-notes.md
           fi
 
           DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET_NAME}"
