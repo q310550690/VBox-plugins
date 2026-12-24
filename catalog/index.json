@@ -10,9 +10,9 @@
           "version": "1.0.2",
           "sdk": "^1.7.0",
           "download": "https://github.com/q310550690/VBox-plugins/releases/download/vbox-hongguo-v1.0.2/vbox-hongguo-1.0.2.vboxpkg",
-          "sha256": "57bba8e079c9cb894ae9306709d05ba0c8a7336a473cabd9a89d46e8a3581584",
-          "size": 451624,
-          "publishedAt": "2026-12-24T13:55:48.763Z",
+          "sha256": "7b68010dc13580af2a25bdfdfcf53dba8955306e4b8ce19bf00e212bc603e537",
+          "size": 451616,
+          "publishedAt": "2026-12-24T13:58:36.439Z",
           "permissions": [
             "net",
             "media",
