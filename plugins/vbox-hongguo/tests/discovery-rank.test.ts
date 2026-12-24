@@ -196,7 +196,7 @@ async function main(): Promise<void> {
     assert.equal(initial.need_selector_panel, true)
     assert.equal(initial.req_type, 'default')
     assert.equal(initial.req_scene, 'default')
-    assert.equal(initial.limit, 18)
+    assert.equal(initial.limit, 20)
     assert.equal(initial.offset, 0)
     assert.equal(initial.session_id, '')
     assert.deepEqual((initial.select_items as Record<string, string[]>).genre, ['short_play'])

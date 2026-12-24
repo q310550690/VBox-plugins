@@ -21,6 +21,7 @@ export interface DeviceIds {
   deviceID: string
   installID: string
   cdid: string
+  egdi?: string
 }
 
 export interface AnonymousDevice {

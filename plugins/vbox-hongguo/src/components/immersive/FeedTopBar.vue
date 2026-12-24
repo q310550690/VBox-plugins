@@ -11,15 +11,19 @@ withDefaults(
     tabs: Array<{ key: FeedTab; label: string }>
     detailMode?: boolean
     seriesTitle?: string
+    continueAvailable?: boolean
+    continueOpen?: boolean
   }>(),
-  { detailMode: false, seriesTitle: '' },
+  { detailMode: false, seriesTitle: '', continueAvailable: false, continueOpen: false },
 )
 
 const emit = defineEmits<{
   (e: 'select', tab: FeedTab): void
   (e: 'search'): void
+  (e: 'calendar'): void
   (e: 'discover'): void
   (e: 'rank'): void
+  (e: 'continue'): void
   (e: 'mine'): void
   (e: 'exitDetail'): void
 }>()
@@ -73,6 +77,15 @@ const emit = defineEmits<{
         </button>
         <button
           type="button"
+          class="hg-top-icon-btn hg-calendar-btn vbox-icon-btn"
+          aria-label="新剧日历"
+          title="新剧日历"
+          @click="emit('calendar')"
+        >
+          <AppIcon name="calendar" :size="20" />
+        </button>
+        <button
+          type="button"
           class="hg-top-icon-btn hg-discover-btn vbox-icon-btn"
           aria-label="找剧筛选"
           title="找剧"
@@ -88,6 +101,18 @@ const emit = defineEmits<{
           @click="emit('rank')"
         >
           <AppIcon name="ranking" :size="20" />
+        </button>
+        <button
+          v-if="continueAvailable"
+          type="button"
+          class="hg-top-icon-btn hg-continue-btn vbox-icon-btn"
+          :class="{ 'is-open': continueOpen }"
+          aria-label="继续观看"
+          title="继续观看"
+          :aria-expanded="continueOpen"
+          @click="emit('continue')"
+        >
+          <AppIcon name="history" :size="20" />
         </button>
         <button
           type="button"

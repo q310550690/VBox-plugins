@@ -1,9 +1,11 @@
 <script setup lang="ts">
 // SPDX-License-Identifier: GPL-3.0-only
 // App shell: full-screen immersive home plus secondary search / mine / tool pages.
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElScrollbar } from 'element-plus'
 import AppIcon from './components/AppIcon.vue'
+import SubpageHeader from './components/SubpageHeader.vue'
+import { scrollPageToTop } from './composables/usePageScroll'
 import CalendarPage from './pages/CalendarPage.vue'
 import DiscoverPage from './pages/DiscoverPage.vue'
 import ActorPage from './pages/ActorPage.vue'
@@ -89,6 +91,23 @@ function parseLocation(): LocationState {
 const available = !!vbox
 const current = ref<LocationState>(parseLocation())
 const isHome = computed(() => current.value.route === 'home')
+
+watch(
+  () => current.value.route,
+  () => {
+    scrollPageToTop()
+  },
+  { flush: 'post' },
+)
+const showSubpageTabs = computed(
+  () =>
+    current.value.route === 'search' ||
+    current.value.route === 'mine' ||
+    current.value.route === 'discover' ||
+    current.value.route === 'rank' ||
+    current.value.route === 'calendar',
+)
+const isFixedSubpage = computed(() => current.value.route === 'search')
 const subpageTitle = computed(() => {
   if (current.value.route === 'search') return '搜索短剧'
   if (current.value.route === 'mine') return '我的'
@@ -142,69 +161,38 @@ onBeforeUnmount(() => {
         :handoff="current.handoff"
       />
 
-      <div v-if="!isHome" class="hg-subpage">
-        <header
-          v-if="current.route !== 'search'"
-          class="hg-subpage-bar vbox-page-header"
-          :class="{ 'hg-subpage-bar--mine': current.route === 'mine' }"
-        >
-          <div v-if="current.route === 'mine'" class="hg-subpage-bar-left vbox-toolbar">
-            <button
-              type="button"
-              class="hg-subpage-back vbox-icon-btn"
-              aria-label="返回"
-              title="返回"
-              @click="goBack"
-            >
-              <AppIcon name="arrowLeft" :size="15" />
-            </button>
-            <span class="hg-mine-head-sep" aria-hidden="true"></span>
-            <div id="hg-subpage-tabs" class="hg-subpage-tabs"></div>
-          </div>
-          <template v-else>
-            <button
-              type="button"
-              class="hg-subpage-back vbox-icon-btn vbox-icon-btn--soft"
-              aria-label="返回"
-              title="返回"
-              @click="goBack"
-            >
-              <AppIcon name="arrowLeft" :size="15" />
-            </button>
-            <h1 class="vbox-page-header__title">{{ subpageTitle }}</h1>
-          </template>
-          <div id="hg-subpage-actions" class="hg-subpage-actions"></div>
-        </header>
-        <div
-          v-if="
-            current.route === 'search' ||
-            current.route === 'mine' ||
-            current.route === 'discover' ||
-            current.route === 'rank' ||
-            current.route === 'calendar' ||
-            current.route === 'actor'
-          "
-          class="hg-subpage-fixed-body"
-        >
-          <SearchPage
-            v-if="current.route === 'search'"
-            :initial-query="current.q"
-            :request-key="current.key"
+      <div v-if="!isHome" class="hg-subpage" :class="{ 'vbox-page-fixed': isFixedSubpage }">
+        <template v-if="isFixedSubpage">
+          <SubpageHeader
+            :title="subpageTitle"
+            :show-tabs="showSubpageTabs"
+            is-search
+            @back="goBack"
           />
-          <MinePage v-else-if="current.route === 'mine'" />
-          <DiscoverPage v-else-if="current.route === 'discover'" :initial-genre="current.genre" />
-          <CalendarPage v-else-if="current.route === 'calendar'" :initial-tab="current.tab" />
-          <ActorPage v-else-if="current.route === 'actor'" :user-id="current.id" />
-          <RankPage v-else />
-        </div>
-        <ElScrollbar v-else class="hg-subpage-body">
-          <div class="hg-subpage-body-inner">
-            <ParsePage
-              v-if="current.route === 'parse'"
-              :initial-vid="current.vid"
-              :auto-resolve="current.auto"
-              :request-key="current.key"
+          <div class="vbox-page-body">
+            <SearchPage :initial-query="current.q" :request-key="current.key" />
+          </div>
+        </template>
+        <ElScrollbar v-else class="hg-subpage-scroll vbox-page-scroll">
+          <div class="vbox-page-content">
+            <SubpageHeader
+              :title="subpageTitle"
+              :show-tabs="showSubpageTabs"
+              @back="goBack"
             />
+            <div class="vbox-page-body">
+              <MinePage v-if="current.route === 'mine'" />
+              <DiscoverPage v-else-if="current.route === 'discover'" :initial-genre="current.genre" />
+              <CalendarPage v-else-if="current.route === 'calendar'" :initial-tab="current.tab" />
+              <ActorPage v-else-if="current.route === 'actor'" :user-id="current.id" />
+              <RankPage v-else-if="current.route === 'rank'" />
+              <ParsePage
+                v-else
+                :initial-vid="current.vid"
+                :auto-resolve="current.auto"
+                :request-key="current.key"
+              />
+            </div>
           </div>
         </ElScrollbar>
       </div>

@@ -6,7 +6,7 @@ import { asArray, asObject, numericId, safeImageUrl } from './normalize'
 import { cleanText } from './endpoints'
 
 export const DISCOVERY_DEFAULT_GENRE = 'short_play'
-export const DISCOVERY_PAGE_SIZE = 18
+export const DISCOVERY_PAGE_SIZE = 20
 
 const FILTER_KEYS = [
   'category_dim_theme',

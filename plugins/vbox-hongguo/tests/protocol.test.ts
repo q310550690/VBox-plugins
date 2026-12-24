@@ -598,7 +598,7 @@ async function main() {
     }
   })
 
-  await test('shared identity option skips registration and uses player-signed video_tab', async () => {
+  await test('shared identity option skips registration and uses v5-signed video_tab', async () => {
     const vid = '7698308076092279832'
     const vendored = makeModel()
     const calls: Array<{ url: string; headers: Record<string, string> }> = []
@@ -632,9 +632,15 @@ async function main() {
     assert.ok(calls[0].url.includes('/reading/bookapi/video_tab/multi_video_model/v1/'))
     assert.equal(new URL(calls[0].url).searchParams.get('device_id'), identity.deviceID)
     assert.equal(new URL(calls[0].url).searchParams.get('iid'), identity.installID)
-    assert.ok(calls[0].headers['x-argus'])
-    assert.ok(calls[0].headers['x-ladon'])
-    assert.ok(calls[0].headers['x-khronos'])
+    assert.equal(new URL(calls[0].url).searchParams.get('klink_egdi'), identity.egdi)
+    assert.equal(new URL(calls[0].url).searchParams.get('device_type'), 'PGT-AN10')
+    assert.equal(new URL(calls[0].url).searchParams.get('version_code'), '74332')
+    assert.ok(calls[0].headers['X-Medusa'])
+    assert.ok(calls[0].headers['X-Khronos'])
+    assert.ok(calls[0].headers['X-Helios'])
+    assert.equal(calls[0].headers['X-Argus'], undefined)
+    assert.equal(calls[0].headers['X-Ladon'], undefined)
+    assert.equal(calls[0].headers['Content-Type'], undefined)
   })
 
   await test('videoTab recovery path and business code mapping', async () => {

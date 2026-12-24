@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Ported from the upstream hongguo playback resolver `mobile-playback-v5` factory.
 import { Buffer, gzipSync } from './crypto'
-import { sign, signKeys, type V5Values } from './playback-v5-sign'
+import { query as officialQuery } from './official-playback'
+import { signOfficial, type V5Values } from './playback-v5-sign'
 import type { DeviceIds } from './types'
 
 export const ENDPOINT =
@@ -11,9 +12,9 @@ export const ALTERNATE_ENDPOINT =
 export const VIDEO_TAB_ENDPOINT = 'https://api5-normal-sinfonlineb.fqnovel.com'
 export const VIDEO_TAB_PATH = '/reading/bookapi/video_tab/multi_video_model/v1/'
 export const VIDEO_TAB_UA =
-  'com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)'
+  'com.phoenix.read/74332 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)'
 export const UA =
-  'com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)'
+  'com.phoenix.read/74332 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)'
 export const maxJSON = 2 * 1024 * 1024
 
 export function query(d: DeviceIds): V5Values {
@@ -65,13 +66,14 @@ export function build(
           use_os_player: false,
           use_server_dns: false,
           video_platform: 1024,
+          caller_scene: 'player',
         },
         mixed_video_id_map: ids,
         dr_scene: 'player',
       }),
     ),
   )
-  const signed = sign(query(device), body, stamp)
+  const signed = signOfficial(officialQuery(device), body, stamp)
   return {
     url: (alternate ? ALTERNATE_ENDPOINT : ENDPOINT) + '?' + signed.query,
     body,
@@ -91,7 +93,7 @@ export function videoTabRecovery(
 ): { url: string; headers: Record<string, string> } {
   if (!/^[0-9]{1,32}$/.test(String(vid))) throw new Error('invalid playback episode')
   const stamp = Number(stampInput) || Date.now()
-  const values: V5Values = Object.assign({}, query(device), {
+  const values: V5Values = Object.assign({}, officialQuery(device), {
     video_id: String(vid),
     video_id_type: '0',
     device_level: '1',
@@ -102,38 +104,11 @@ export function videoTabRecovery(
     source: '0',
     from_video_id: '',
   })
-  const keys = [
-    'aid',
-    'app_name',
-    'version_code',
-    'version_name',
-    'manifest_version_code',
-    'channel',
-    'device_platform',
-    'device_type',
-    'os_version',
-    'update_version_code',
-    'iid',
-    'cdid',
-    'device_id',
-    'video_id',
-    'video_id_type',
-    'device_level',
-    'need_all_video_definition',
-    'need_mp4_align',
-    'use_os_player',
-    'video_platform',
-    'source',
-    'from_video_id',
-    '_rticket',
-  ]
-  const signed = signKeys(values, Buffer.alloc(0), stamp, keys)
+  const signed = signOfficial(values, Buffer.alloc(0), stamp)
   const headers: Record<string, string> = Object.assign({}, signed.headers, {
     'User-Agent': VIDEO_TAB_UA,
-    Accept: 'application/json; charset=utf-8',
-    'Accept-Language': 'zh-CN,zh;q=0.9',
+    Accept: 'application/json',
   })
-  delete headers['X-SS-STUB']
   return { url: VIDEO_TAB_ENDPOINT + VIDEO_TAB_PATH + '?' + signed.query, headers }
 }
 

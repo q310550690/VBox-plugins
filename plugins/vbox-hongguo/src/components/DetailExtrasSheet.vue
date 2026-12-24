@@ -953,21 +953,21 @@ onBeforeUnmount(() => {
 .hg-extra-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 8px;
-  padding: 3px;
-  border-radius: var(--radius-pill, 999px);
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  padding: var(--space-1);
+  border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.06);
 }
 
 .hg-extra-tab {
   height: 26px;
-  padding: 0 12px;
+  padding: 0 var(--space-3);
   border: 0;
-  border-radius: var(--radius-pill, 999px);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: rgba(255, 255, 255, 0.6);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   cursor: pointer;
 }
@@ -980,18 +980,18 @@ onBeforeUnmount(() => {
 .hg-extra-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 2px 4px 6px 0;
+  gap: var(--space-2);
+  padding: calc(var(--space-1) / 2) var(--space-1) var(--space-2) 0;
 }
 
 .hg-extra-state {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 28px 12px;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-3);
   color: rgba(255, 255, 255, 0.64);
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 .hg-extra-state.is-error {
@@ -1003,36 +1003,36 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: rgba(255, 255, 255, 0.035);
 }
 
 .hg-extra-seasons-label {
   color: rgba(255, 255, 255, 0.52);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
   font-weight: 600;
 }
 
 .hg-extra-season-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 24px;
-  padding: 0 9px;
+  padding: 0 var(--space-3);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.82);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
   cursor: pointer;
 }
 
 .hg-extra-season-pill small {
   color: rgba(255, 255, 255, 0.46);
-  font-size: 9px;
+  font-size: calc(var(--fs-meta) * 0.75);
 }
 
 .hg-extra-season-pill.is-upcoming {
@@ -1043,32 +1043,32 @@ onBeforeUnmount(() => {
 .hg-extra-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .hg-extra-group-title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 4px 0 0;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
   color: rgba(255, 255, 255, 0.66);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 600;
 }
 
 .hg-extra-group-title small {
   color: rgba(255, 255, 255, 0.36);
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.85);
   font-weight: 500;
 }
 
 .hg-extra-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px;
+  gap: var(--space-3);
+  padding: var(--space-2);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: rgba(255, 255, 255, 0.05);
 }
 
@@ -1081,7 +1081,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   min-width: 0;
   padding: 0;
   border: 0;
@@ -1100,7 +1100,7 @@ onBeforeUnmount(() => {
   width: 44px;
   height: 60px;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: rgba(255, 255, 255, 0.06);
 }
 
@@ -1108,14 +1108,14 @@ onBeforeUnmount(() => {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(var(--space-1) / 2);
   min-width: 0;
 }
 
 .hg-extra-title {
   overflow: hidden;
   color: rgba(255, 255, 255, 0.9);
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1123,14 +1123,14 @@ onBeforeUnmount(() => {
 
 .hg-extra-sub {
   color: rgba(255, 255, 255, 0.6);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
 }
 
 .hg-extra-desc {
   display: -webkit-box;
   overflow: hidden;
   color: rgba(255, 255, 255, 0.46);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
   line-height: 1.4;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -1140,14 +1140,14 @@ onBeforeUnmount(() => {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--space-3);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.78);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
   cursor: pointer;
 }
 
@@ -1160,10 +1160,10 @@ onBeforeUnmount(() => {
 .hg-review-composer {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px;
+  gap: var(--space-2);
+  padding: var(--space-3);
   border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: rgba(255, 255, 255, 0.045);
 }
 
@@ -1171,34 +1171,34 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .hg-review-composer-title {
   color: rgba(255, 255, 255, 0.84);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 600;
 }
 
 .hg-review-score-select {
   height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: rgba(16, 20, 28, 0.85);
   color: rgba(255, 255, 255, 0.86);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
 }
 
 .hg-review-textarea {
   width: 100%;
   min-height: 64px;
-  padding: 8px 10px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 9px;
+  border-radius: var(--radius-lg);
   background: rgba(8, 12, 18, 0.5);
   color: rgba(255, 255, 255, 0.88);
-  font-size: 12.5px;
+  font-size: var(--fs-body);
   line-height: 1.5;
   resize: vertical;
   box-sizing: border-box;
@@ -1212,53 +1212,53 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   justify-content: flex-end;
 }
 
 .hg-review-composer-count {
   margin-right: auto;
   color: rgba(255, 255, 255, 0.38);
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.85);
 }
 
 .hg-review-composer-error {
   color: var(--danger, #ff6b6b);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
 }
 
 .hg-review-summary {
   display: flex;
   align-items: baseline;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
   background: rgba(255, 255, 255, 0.06);
 }
 
 .hg-review-score {
   color: #ffd166;
-  font-size: 24px;
+  font-size: var(--fs-display);
   font-weight: 700;
   line-height: 1;
 }
 
 .hg-review-summary-text {
   color: rgba(255, 255, 255, 0.58);
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 .hg-review-row {
-  padding: 10px 12px;
+  padding: var(--space-3);
   border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: rgba(255, 255, 255, 0.045);
 }
 
 .hg-review-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -1272,14 +1272,14 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.12);
   color: rgba(255, 255, 255, 0.82);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
   font-weight: 600;
 }
 
 .hg-review-author {
   overflow: hidden;
   color: rgba(255, 255, 255, 0.76);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1287,29 +1287,29 @@ onBeforeUnmount(() => {
 
 .hg-review-score-pill {
   flex: none;
-  padding: 1px 6px;
-  border-radius: 999px;
+  padding: calc(var(--space-1) / 4) var(--space-2);
+  border-radius: var(--radius-pill);
   background: rgba(255, 209, 102, 0.14);
   color: #ffd166;
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.85);
 }
 
 .hg-review-time {
   margin-left: auto;
   flex: none;
   color: rgba(255, 255, 255, 0.38);
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.85);
 }
 
 .hg-review-follow {
   flex: none;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.78);
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.85);
   cursor: pointer;
 }
 
@@ -1320,9 +1320,9 @@ onBeforeUnmount(() => {
 }
 
 .hg-review-text {
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
   color: rgba(255, 255, 255, 0.82);
-  font-size: 12.5px;
+  font-size: var(--fs-body);
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1332,21 +1332,21 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 8px;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .hg-review-action {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 24px;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.055);
   color: rgba(255, 255, 255, 0.56);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
   cursor: pointer;
 }
 
@@ -1361,10 +1361,10 @@ onBeforeUnmount(() => {
 .hg-review-replies {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-  padding: 8px;
-  border-radius: 9px;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-lg);
   background: rgba(0, 0, 0, 0.18);
 }
 
@@ -1372,25 +1372,25 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .hg-review-reply-author {
   color: rgba(255, 255, 255, 0.68);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
   font-weight: 600;
 }
 
 .hg-review-reply-time {
   color: rgba(255, 255, 255, 0.32);
-  font-size: 10px;
+  font-size: calc(var(--fs-meta) * 0.85);
 }
 
 .hg-review-reply-text {
   flex-basis: 100%;
   margin: 0;
   color: rgba(255, 255, 255, 0.76);
-  font-size: 11.5px;
+  font-size: calc(var(--fs-meta) * 0.95);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1399,26 +1399,26 @@ onBeforeUnmount(() => {
 .hg-review-reply-empty {
   margin: 0;
   color: rgba(255, 255, 255, 0.4);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
 }
 
 .hg-review-reply-form {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 2px;
+  gap: var(--space-2);
+  margin-top: calc(var(--space-1) / 2);
 }
 
 .hg-review-reply-form input {
   flex: 1;
   min-width: 0;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: rgba(8, 12, 18, 0.5);
   color: rgba(255, 255, 255, 0.86);
-  font-size: 11.5px;
+  font-size: calc(var(--fs-meta) * 0.95);
 }
 
 .hg-review-more {
@@ -1426,16 +1426,16 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 4px 0 2px;
+  gap: var(--space-2);
+  padding: var(--space-1) 0 calc(var(--space-1) / 2);
 }
 
 .hg-review-more .hg-extra-state {
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
 }
 
 .hg-extra-end {
   color: rgba(255, 255, 255, 0.4);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.95);
 }
 </style>

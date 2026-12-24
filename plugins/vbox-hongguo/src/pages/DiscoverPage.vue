@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // "Find drama" page: signed App discovery landpage with dynamic filter chips.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import PosterCard from '../components/PosterCard.vue'
+import PosterGridSkeleton from '../components/PosterGridSkeleton.vue'
+import { scrollPageToTop, usePageNearBottom } from '../composables/usePageScroll'
 import { DISCOVERY_DEFAULT_GENRE, DISCOVERY_FALLBACK_GENRES } from '../api/discovery'
 import type { DiscoveryCursor, DiscoveryGroup, DiscoveryItem } from '../api/types'
 import { formatCount } from '../format'
@@ -49,7 +50,9 @@ const loaded = ref(false)
 const error = ref('')
 const moreError = ref('')
 const filterOpen = ref(false)
-const scrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
+const headerReady = ref(false)
+const filterBtnRef = ref<HTMLButtonElement | null>(null)
+const filterPopoverRef = ref<HTMLElement | null>(null)
 
 const genreOptions = computed(() => {
   const genreGroup = groups.value.find((group) => group.type === 'genre')
@@ -113,6 +116,7 @@ function mergeItems(current: DiscoveryItem[], incoming: DiscoveryItem[]): Discov
 async function loadFirst(): Promise<void> {
   const client = http
   if (!client || !caps.crypto) return
+  scrollPageToTop()
   const token = ++requestToken
   loading.value = true
   loadingMore.value = false
@@ -174,15 +178,14 @@ async function loadMore(retry = false): Promise<void> {
   }
 }
 
-function onScroll(): void {
-  if (loading.value || loadingMore.value || !loaded.value || error.value || moreError.value) return
-  if (!nextCursor.value) return
-  const wrap = scrollRef.value?.wrapRef
-  if (!wrap) return
-  if (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 240) {
+usePageNearBottom(
+  () => {
+    if (loading.value || loadingMore.value || !loaded.value || error.value || moreError.value) return
+    if (!nextCursor.value) return
     void loadMore()
-  }
-}
+  },
+  { threshold: 240 },
+)
 
 function chooseGenre(id: string): void {
   if (id === activeGenre.value) return
@@ -193,14 +196,32 @@ function chooseGenre(id: string): void {
   void loadFirst()
 }
 
+function closeFilterPanel(): void {
+  filterOpen.value = false
+  syncDraft()
+}
+
 function toggleFilterPanel(): void {
   if (filterOpen.value) {
-    filterOpen.value = false
-    syncDraft()
+    closeFilterPanel()
     return
   }
   syncDraft()
   filterOpen.value = true
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  if (!filterOpen.value) return
+  const target = event.target
+  if (!(target instanceof Node)) return
+  if (filterPopoverRef.value?.contains(target)) return
+  if (filterBtnRef.value?.contains(target)) return
+  if (target instanceof Element && target.closest('.hg-filter-scrim')) return
+  closeFilterPanel()
+}
+
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && filterOpen.value) closeFilterPanel()
 }
 
 function toggleDraft(groupType: string, optionId: string): void {
@@ -228,10 +249,6 @@ function retry(): void {
   void loadFirst()
 }
 
-function goCalendar(): void {
-  if (typeof location !== 'undefined') location.hash = '#/calendar'
-}
-
 watch(
   () => props.initialGenre,
   (next) => {
@@ -245,12 +262,17 @@ watch(
 )
 
 onMounted(() => {
+  headerReady.value = true
+  document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  document.addEventListener('keydown', onDocumentKeydown)
   void loadFirst()
 })
 
 onBeforeUnmount(() => {
   disposed = true
   requestToken += 1
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  document.removeEventListener('keydown', onDocumentKeydown)
 })
 </script>
 
@@ -265,14 +287,14 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else>
-      <div class="hg-discover-toolbar">
-        <div class="hg-discover-genres" role="tablist" aria-label="体裁">
+      <Teleport v-if="headerReady" to="#hg-subpage-tabs">
+        <div class="hg-discover-genres vbox-segmented" role="tablist" aria-label="体裁">
           <button
             v-for="genre in genreOptions"
             :key="genre.id"
             type="button"
             role="tab"
-            class="hg-discover-genre"
+            class="vbox-segmented__item"
             :class="{ 'is-active': activeGenre === genre.id }"
             :aria-selected="activeGenre === genre.id"
             @click="chooseGenre(genre.id)"
@@ -280,83 +302,46 @@ onBeforeUnmount(() => {
             {{ genre.label }}
           </button>
         </div>
-        <div class="hg-discover-tools">
+      </Teleport>
+
+      <Teleport v-if="headerReady" to="#hg-subpage-actions">
+        <div class="vbox-toolbar hg-discover-head-tools" role="status" aria-live="polite">
+          <span class="hg-discover-status-meta">
+            <AppIcon v-if="loading" name="loader" :size="12" class="hg-spin" />
+            <AppIcon v-else-if="error" name="alert" :size="12" />
+            <AppIcon v-else-if="loaded" name="check" :size="12" />
+            <AppIcon v-else name="info" :size="12" />
+            <span class="hg-discover-status-text">
+              <template v-if="loading">正在加载找剧列表…</template>
+              <template v-else-if="error">加载失败</template>
+              <template v-else-if="loaded">
+                已加载 {{ items.length }} 部{{ nextCursor ? ' · 继续下滑加载更多' : ' · 已全部加载' }}
+              </template>
+              <template v-else>发现好剧</template>
+            </span>
+          </span>
+          <span class="vbox-toolbar__sep" aria-hidden="true"></span>
           <button
+            ref="filterBtnRef"
             type="button"
-            class="hg-discover-filter-btn vbox-btn vbox-btn--sm"
-            :class="{ 'is-open': filterOpen, 'is-active': filterCount > 0 }"
+            class="vbox-icon-btn hg-discover-filter-btn"
+            :class="{ 'is-active': filterOpen || filterCount > 0 }"
             :aria-expanded="filterOpen"
+            aria-haspopup="dialog"
+            aria-controls="hg-filter-popover"
+            :aria-label="filterCount ? `筛选（已选 ${filterCount} 项）` : '筛选'"
+            :title="filterCount ? `筛选（已选 ${filterCount} 项）` : '筛选'"
             @click="toggleFilterPanel"
           >
-            <AppIcon name="filter" :size="14" />
-            <span>筛选</span>
+            <AppIcon name="filter" :size="15" />
             <span v-if="filterCount" class="hg-discover-filter-count">{{ filterCount }}</span>
           </button>
-          <button type="button" class="vbox-btn vbox-btn--sm" @click="goCalendar">
-            新剧日历
-          </button>
         </div>
-      </div>
+      </Teleport>
 
-      <div v-if="filterOpen" class="hg-filter-panel vbox-panel">
-        <div class="hg-filter-scroll">
-          <div v-if="!filterGroups.length" class="hg-filter-empty">
-            当前分类暂无可选筛选条件，可直接浏览下方剧集。
-          </div>
-          <section
-            v-for="group in filterGroups"
-            :key="group.type"
-            class="hg-filter-group"
-          >
-            <h3 class="hg-filter-group__title">{{ group.label }}</h3>
-            <div class="hg-filter-options" role="group" :aria-label="group.label">
-              <button
-                type="button"
-                class="hg-filter-chip"
-                :class="{ 'is-active': !draft[group.type] }"
-                @click="draft[group.type] = ''"
-              >
-                全部
-              </button>
-              <button
-                v-for="option in group.options"
-                :key="option.id"
-                type="button"
-                class="hg-filter-chip"
-                :class="{ 'is-active': draft[group.type] === option.id }"
-                @click="toggleDraft(group.type, option.id)"
-              >
-                {{ option.label }}
-              </button>
-            </div>
-          </section>
-        </div>
-        <div class="hg-filter-actions">
-          <button type="button" class="vbox-btn vbox-btn--sm" @click="resetFilters">重置</button>
-          <button type="button" class="vbox-btn vbox-btn--primary vbox-btn--sm" @click="applyFilters">
-            查看结果
-          </button>
-        </div>
-      </div>
-
-      <div class="hg-discover-status" role="status" aria-live="polite">
-        <span v-if="loading">正在加载找剧列表…</span>
-        <span v-else-if="error">加载失败</span>
-        <span v-else-if="loaded">
-          已加载 {{ items.length }} 部{{ nextCursor ? ' · 继续下滑加载更多' : ' · 已全部加载' }}
-        </span>
-        <span v-else>发现好剧</span>
-      </div>
-
-      <ElScrollbar ref="scrollRef" class="hg-discover-scroll" @scroll="onScroll">
+      <div class="hg-discover-scroll">
         <div class="hg-discover-body">
-          <div v-if="loading" class="vbox-poster-grid" aria-busy="true" aria-label="正在加载找剧列表">
-            <div v-for="n in 9" :key="n" class="vbox-poster-skeleton">
-              <div class="vbox-poster-skeleton__cover"></div>
-              <div class="vbox-poster-skeleton__line"></div>
-              <div class="vbox-poster-skeleton__line vbox-poster-skeleton__line--short"></div>
-            </div>
-          </div>
+          <PosterGridSkeleton v-if="loading" label="正在加载找剧列表" />
 
           <div v-else-if="error" class="hg-discover-state vbox-empty vbox-empty--plain" role="alert">
             <span class="vbox-empty__icon" aria-hidden="true">
@@ -436,19 +421,78 @@ onBeforeUnmount(() => {
             </div>
           </template>
         </div>
-      </ElScrollbar>
+      </div>
+
+      <button
+        v-if="filterOpen"
+        type="button"
+        class="hg-filter-scrim"
+        tabindex="-1"
+        aria-label="关闭筛选浮窗"
+        @click="closeFilterPanel"
+      ></button>
+
+      <Transition name="hg-filter-pop">
+        <div
+          v-if="filterOpen"
+          id="hg-filter-popover"
+          ref="filterPopoverRef"
+          class="hg-filter-panel"
+          role="dialog"
+          aria-label="筛选条件"
+        >
+          <div class="hg-filter-scroll">
+            <div v-if="!filterGroups.length" class="hg-filter-empty">
+              当前分类暂无可选筛选条件，可直接浏览下方剧集。
+            </div>
+            <section
+              v-for="group in filterGroups"
+              :key="group.type"
+              class="hg-filter-group"
+            >
+              <h3 class="hg-filter-group__title">{{ group.label }}</h3>
+              <div class="hg-filter-options" role="group" :aria-label="group.label">
+                <button
+                  type="button"
+                  class="hg-filter-chip"
+                  :class="{ 'is-active': !draft[group.type] }"
+                  @click="draft[group.type] = ''"
+                >
+                  全部
+                </button>
+                <button
+                  v-for="option in group.options"
+                  :key="option.id"
+                  type="button"
+                  class="hg-filter-chip"
+                  :class="{ 'is-active': draft[group.type] === option.id }"
+                  @click="toggleDraft(group.type, option.id)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </section>
+          </div>
+          <div class="hg-filter-actions">
+            <button type="button" class="vbox-btn vbox-btn--sm" @click="resetFilters">重置</button>
+            <button type="button" class="vbox-btn vbox-btn--primary vbox-btn--sm" @click="applyFilters">
+              查看结果
+            </button>
+          </div>
+        </div>
+      </Transition>
     </template>
   </section>
 </template>
 
 <style scoped>
 .hg-discover-page {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-3);
   min-height: 0;
-  height: 100%;
   width: 100%;
 }
 
@@ -457,178 +501,80 @@ onBeforeUnmount(() => {
   justify-content: center;
 }
 
-.hg-discover-toolbar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-wrap: wrap;
+.hg-discover-genres {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.hg-discover-genres {
+.hg-discover-genres::-webkit-scrollbar {
+  display: none;
+}
+
+.hg-discover-head-tools {
+  padding-left: var(--space-2);
+}
+
+.hg-discover-status-meta {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 3px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-pill, 999px);
-  background: var(--surface-2, rgba(255, 255, 255, 0.04));
-}
-
-.hg-discover-genre {
-  height: 30px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: var(--radius-pill, 999px);
-  background: transparent;
+  min-width: 0;
   color: var(--text-muted);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.16s ease, color 0.16s ease;
 }
 
-.hg-discover-genre:hover {
-  color: var(--text);
+.hg-discover-status-meta > :first-child {
+  flex: none;
+  color: var(--text-faint);
 }
 
-.hg-discover-genre.is-active {
-  background: var(--accent, #fff);
-  color: var(--text-on-accent, #0b0f17);
-}
-
-.hg-discover-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+.hg-discover-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hg-discover-filter-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.hg-discover-filter-btn.is-open,
-.hg-discover-filter-btn.is-active {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  color: var(--accent);
+  position: relative;
 }
 
 .hg-discover-filter-count {
+  position: absolute;
+  top: calc(var(--space-1) * -1);
+  right: calc(var(--space-1) * -1);
   display: inline-grid;
   place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
   background: var(--accent);
   color: var(--text-on-accent, #0b0f17);
-  font-size: 11px;
+  font-size: calc(var(--fs-meta) * 0.85);
   font-weight: 700;
   line-height: 1;
+  box-shadow: 0 0 0 2px var(--surface-card);
+  pointer-events: none;
 }
 
-.hg-filter-panel {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: var(--space-2);
-  max-height: min(48vh, 360px);
-  padding: var(--space-3);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-lg, 12px);
-  background: var(--surface-card, var(--surface-2));
-}
 
-.hg-filter-scroll {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.hg-filter-empty {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.hg-filter-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.hg-filter-group__title {
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.hg-filter-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.hg-filter-chip {
-  max-width: 100%;
-  padding: 5px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill, 999px);
-  background: var(--surface-2, rgba(255, 255, 255, 0.05));
-  color: var(--text-regular, var(--text));
-  font-size: 12px;
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
-}
-
-.hg-filter-chip:hover {
-  border-color: var(--border-light);
-}
-
-.hg-filter-chip.is-active {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: color-mix(in srgb, var(--accent) 78%, #fff);
-}
-
-.hg-filter-actions {
-  display: flex;
-  flex: none;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--border-light);
-}
-
-.hg-discover-status {
-  flex: none;
-  color: var(--text-muted);
-  font-size: var(--fs-meta, 12px);
-  line-height: 1.4;
-}
 
 .hg-discover-scroll {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
 }
 
 .hg-discover-body {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-3);
-  min-height: 100%;
   padding-bottom: var(--space-4);
 }
 
@@ -647,7 +593,7 @@ onBeforeUnmount(() => {
 
 .hg-discover-hint {
   color: var(--text-faint, var(--text-muted));
-  font-size: var(--fs-meta, 12px);
+  font-size: var(--fs-meta);
 }
 
 .hg-discover-more-error {
@@ -657,18 +603,20 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   justify-content: center;
   color: var(--danger, #ff6b6b);
-  font-size: var(--fs-meta, 12px);
+  font-size: var(--fs-meta);
 }
 
-@media (max-width: 560px) {
-  .hg-filter-panel {
-    max-height: 42vh;
+@media (max-width: 760px) {
+  .hg-discover-head-tools {
+    padding-left: var(--space-2);
   }
 
-  .hg-discover-genre {
-    height: 28px;
-    padding: 0 12px;
-    font-size: 12px;
+  .hg-discover-status-meta {
+    font-size: calc(var(--fs-meta) * 0.95);
+  }
+
+  .hg-discover-status-text {
+    max-width: 150px;
   }
 }
 </style>
