@@ -1,0 +1,40 @@
+{
+  "manifestVersion": 1,
+  "id": "com.example.vbox-douyin",
+  "name": "抖音",
+  "version": "1.0.0",
+  "sdk": "^1.9.0",
+  "entry": "dist/index.html",
+  "icon": "dist/icon.png",
+  "dev": {
+    "url": "http://127.0.0.1:15274"
+  },
+  "description": "抖音应用：沉浸式推荐视频流、分享链接/文本解析、作者与评论、搜索热榜、宿主控制条、弹幕与历史续播。",
+  "author": {
+    "name": "VBox Plugins"
+  },
+  "license": "GPL-3.0-only",
+  "permissions": ["net", "media", "player", "storage", "auth", "library"],
+  "net": [
+    "www.douyin.com",
+    "www.iesdouyin.com",
+    "m.douyin.com",
+    "v.douyin.com",
+    "aweme.snssdk.com",
+    "*.douyinvod.com",
+    "*.douyinpic.com",
+    "*.byteimg.com",
+    "*.snssdk.com"
+  ],
+  "contributes": {
+    "nav": [
+      {
+        "id": "home",
+        "title": "抖音",
+        "icon": "clapperboard",
+        "page": "home",
+        "order": 90
+      }
+    ]
+  }
+}

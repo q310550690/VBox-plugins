@@ -15,7 +15,8 @@ VBox-plugins/
 ├─ plugins/
 │  ├─ README.md
 │  ├─ vbox-hello/              # 能力演示静态插件
-│  └─ vbox-hongguo/            # 红果短剧插件
+│  ├─ vbox-hongguo/            # 红果短剧插件
+│  └─ vbox-douyin/             # 抖音插件
 ├─ catalog/
 │  └─ index.json               # 插件仓库索引（VBox schemaVersion 1），由发布流程自动更新
 ├─ scripts/
