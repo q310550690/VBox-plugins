@@ -26,7 +26,7 @@ import type {
   RelatedWorkItem,
   VideoDetail,
 } from '../api/types'
-import { buildChapterTrack, buildHighlightTrack } from '../controls-tracks'
+import { buildHighlightTrack } from '../control-highlights'
 import { formatCount, formatDuration, formatHostError, formatSpeed, friendlyError } from '../format'
 import type { HttpFn, PlaybackOption } from '../protocol/types'
 import { createResolver, type Resolver } from '../protocol/resolver'
@@ -1547,21 +1547,12 @@ function controlQualities(): Array<{ id: string; label: string; detail?: string 
 function buildControlsPatch(): VBoxPlayerControlsOptions {
   const ep = currentEpisode.value
   const total = duration.value || ep?.duration || currentOption.value?.Duration || 0
-  const chapters =
-    ep && total > 0
-      ? buildChapterTrack({
-          durationSec: total,
-          introSec: introSec.value,
-          outroSec: outroSec.value,
-        })
-      : []
+  // 红果接口不提供章节/时间点数据，插件不合成 chapters；高能进度条仅使用本集真实弹幕分布。
   const highlightPoints =
     ep && total > 0
       ? buildHighlightTrack({
           durationSec: total,
           items: danmakuItems.value,
-          seed: `${currentDetail.value?.series.id || ''}:${ep.vid}:${ep.index}`,
-          engagement: ep.diggCount + ep.commentCount * 2,
         })
       : []
   return {
@@ -1584,7 +1575,6 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     downloadState: currentDownloadState.value,
     introSec: introSec.value,
     outroSec: outroSec.value,
-    chapters,
     highlightPoints,
     hidden:
       !props.pageActive ||
