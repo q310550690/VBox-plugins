@@ -564,7 +564,11 @@ onBeforeUnmount(() => {
             :class="{ 'is-active': tab === 'comments' }"
             @click="tab = 'comments'"
           >
-            <AppIcon name="message" :size="15" />
+            <AppIcon
+              name="message"
+              :size="15"
+              :weight="tab === 'comments' ? 'line-duotone' : 'linear'"
+            />
             <span>评论</span>
           </button>
           <button
@@ -573,7 +577,11 @@ onBeforeUnmount(() => {
             :class="{ 'is-active': tab === 'danmaku' }"
             @click="tab = 'danmaku'"
           >
-            <AppIcon name="danmaku" :size="15" />
+            <AppIcon
+              name="danmaku"
+              :size="15"
+              :weight="tab === 'danmaku' ? 'line-duotone' : 'linear'"
+            />
             <span>弹幕</span>
           </button>
         </div>
@@ -637,7 +645,11 @@ onBeforeUnmount(() => {
                       :disabled="busyLikeId === comment.id"
                       @click="toggleCommentLike(comment)"
                     >
-                      <AppIcon name="heart" :size="13" />
+                      <AppIcon
+                        name="heart"
+                        :size="13"
+                        :weight="likedIds.has(comment.id) ? 'line-duotone' : 'linear'"
+                      />
                       <span>{{ comment.likes }}</span>
                     </button>
                   </div>

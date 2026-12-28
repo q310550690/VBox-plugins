@@ -687,7 +687,7 @@ html[data-player-fullscreen] .hg-home.is-panel-open .hg-topbar {
 .hg-rail-btn.is-active .hg-rail-icon {
   border-color: color-mix(in srgb, var(--accent) 46%, transparent);
   background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: color-mix(in srgb, var(--accent) 78%, #fff);
+  color: color-mix(in srgb, var(--accent) 68%, #fff);
 }
 
 .hg-rail-btn.is-muted .hg-rail-icon {
@@ -1160,7 +1160,7 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 .hg-detail-action.is-active {
   border-color: color-mix(in srgb, var(--accent, #8ab4ff) 55%, transparent);
   background: color-mix(in srgb, var(--accent, #8ab4ff) 20%, rgba(8, 12, 18, 0.42));
-  color: color-mix(in srgb, var(--accent, #8ab4ff) 55%, #fff);
+  color: color-mix(in srgb, var(--accent, #8ab4ff) 68%, #fff);
 }
 
 .hg-mini-progress {

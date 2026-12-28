@@ -409,7 +409,7 @@ onBeforeUnmount(() => {
                     icon="clapperboard"
                   />
                   <span v-if="entry.index === activeIndex" class="vbox-video-episode-playing">
-                    <AppIcon name="play" :size="11" />
+                    <AppIcon name="play" :size="11" weight="line-duotone" />
                     正在播放
                   </span>
                 </span>

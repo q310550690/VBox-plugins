@@ -285,7 +285,7 @@ function openMix(): void {
       <header class="vbox-video-drawer-head">
         <div class="vbox-video-drawer-tabs">
           <button type="button" class="vbox-video-drawer-tab is-active" aria-current="true">
-            <AppIcon name="user" :size="15" />
+            <AppIcon name="user" :size="15" weight="line-duotone" />
             <span>作者主页</span>
           </button>
         </div>

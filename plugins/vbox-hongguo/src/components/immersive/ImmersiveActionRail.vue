@@ -49,7 +49,9 @@ function actionTitle(label: string, count: number | null | undefined): string {
       :title="actionTitle('点赞', likeCount)"
       @click="emit('like')"
     >
-      <span class="hg-rail-icon"><AppIcon name="heart" :size="20" /></span>
+      <span class="hg-rail-icon">
+        <AppIcon name="heart" :size="20" :weight="liked ? 'line-duotone' : 'linear'" />
+      </span>
       <span class="hg-rail-label">{{ labelCount(likeCount, '点赞') }}</span>
     </button>
 
@@ -62,7 +64,9 @@ function actionTitle(label: string, count: number | null | undefined): string {
       :title="actionTitle('收藏', favoriteCount)"
       @click="emit('favorite')"
     >
-      <span class="hg-rail-icon"><AppIcon name="star" :size="19" /></span>
+      <span class="hg-rail-icon">
+        <AppIcon name="star" :size="19" :weight="favorited ? 'line-duotone' : 'linear'" />
+      </span>
       <span class="hg-rail-label">{{ labelCount(favoriteCount, '收藏') }}</span>
     </button>
 

@@ -395,7 +395,11 @@ onBeforeUnmount(() => {
               :class="{ 'is-active': following }"
               @click="emit('toggle-follow')"
             >
-              <AppIcon name="bell-ring" :size="12" />
+              <AppIcon
+                name="bell-ring"
+                :size="12"
+                :weight="following ? 'line-duotone' : 'linear'"
+              />
               <span>{{ following ? '已追更' : '追更' }}</span>
             </button>
           </div>

@@ -735,7 +735,11 @@ onBeforeUnmount(() => {
                     :class="{ 'is-active': reservedIds.has(item.id) }"
                     @click="toggleReserve(item)"
                   >
-                    <AppIcon :name="reservedIds.has(item.id) ? 'check' : 'star'" :size="13" />
+                    <AppIcon
+                      :name="reservedIds.has(item.id) ? 'check' : 'star'"
+                      :size="13"
+                      :weight="reservedIds.has(item.id) ? 'line-duotone' : 'linear'"
+                    />
                     {{ reservedIds.has(item.id) ? '已预约' : '预约' }}
                   </button>
                 </div>
@@ -846,7 +850,11 @@ onBeforeUnmount(() => {
                     :aria-label="review.liked ? '取消点赞剧评' : '点赞剧评'"
                     @click="toggleReviewLike(review)"
                   >
-                    <AppIcon name="heart" :size="13" />
+                    <AppIcon
+                      name="heart"
+                      :size="13"
+                      :weight="review.liked ? 'line-duotone' : 'linear'"
+                    />
                     <span>{{ review.likes > 0 ? review.likes : '赞' }}</span>
                   </button>
                   <button
@@ -855,7 +863,11 @@ onBeforeUnmount(() => {
                     :class="{ 'is-active': replyOpenId === review.id }"
                     @click="toggleReplies(review)"
                   >
-                    <AppIcon name="message" :size="13" />
+                    <AppIcon
+                      name="message"
+                      :size="13"
+                      :weight="replyOpenId === review.id ? 'line-duotone' : 'linear'"
+                    />
                     <span>{{ review.replyCount > 0 ? `${review.replyCount} 回复` : '回复' }}</span>
                   </button>
                   <button

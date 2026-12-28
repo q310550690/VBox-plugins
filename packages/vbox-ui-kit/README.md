@@ -8,8 +8,8 @@
 - `VideoEpisodeSheet`：底部虚拟化选集面板（固定 112px 卡片、`translate3d` 窗口、覆盖式滚动条、当前集对齐第一位、进度条、加载更多）。
 - `VideoBuffering`：居中玻璃胶囊加载提示（统一红果短剧的「正在打开视频…」样式）。
 - `MediaCover`：经 `vbox.media.image` 代理并缓存远程封面。
-- `AppIcon`：Solar Icons 线性图标封装。
-- 类型：`VideoComment`、`VideoCommentPage`、`VideoEpisode`、`VideoEpisodeProgress`。
+- `AppIcon`：Solar Icons 图标封装，支持 `weight="linear"`（默认）和 `weight="line-duotone"`。**选中 / 开启态统一使用 `line-duotone`**（如已点赞 `heart`、已收藏 `star`、已追更 `bell-ring`、已预约 `star/check`、已关注 `userCheck`、当前评论/弹幕 Tab 与开启的弹幕），普通态保持 `linear`；红果 / 抖音插件内的 `AppIcon.vue` 只是此组件的薄封装。
+- 类型：`VideoComment`、`VideoCommentPage`、`VideoDanmaku`、`VideoDanmakuPage`、`VideoEpisode`、`VideoEpisodeProgress`。
 
 ## 接入
 

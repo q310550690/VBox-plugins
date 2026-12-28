@@ -329,7 +329,11 @@ onBeforeUnmount(() => {
                 :disabled="followBusy"
                 @click="toggleFollow"
               >
-                <AppIcon :name="followed ? 'userCheck' : 'user'" :size="14" />
+                <AppIcon
+                  :name="followed ? 'userCheck' : 'user'"
+                  :size="14"
+                  :weight="followed ? 'line-duotone' : 'linear'"
+                />
                 <span>{{ followed ? '已关注' : '关注' }}</span>
               </button>
             </div>

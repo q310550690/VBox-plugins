@@ -1194,7 +1194,11 @@ onBeforeUnmount(() => {
                   :loading="favoriteBusy"
                   @click="toggleFavorite"
                 >
-                  <AppIcon name="star" :size="15" />
+                  <AppIcon
+                    name="star"
+                    :size="15"
+                    :weight="favorited ? 'line-duotone' : 'linear'"
+                  />
                   <span>{{ favorited ? '已收藏' : '收藏' }}</span>
                 </ElButton>
                 <ElButton
@@ -1204,7 +1208,11 @@ onBeforeUnmount(() => {
                   :loading="likeBusy"
                   @click="toggleLike"
                 >
-                  <AppIcon name="heart" :size="15" />
+                  <AppIcon
+                    name="heart"
+                    :size="15"
+                    :weight="liked ? 'line-duotone' : 'linear'"
+                  />
                   <span>{{ liked ? '已点赞' : '点赞' }}</span>
                 </ElButton>
               </template>
@@ -1532,7 +1540,11 @@ onBeforeUnmount(() => {
                         :loading="busyLikeCommentId === comment.id"
                         @click="toggleCommentLike(comment)"
                       >
-                        <AppIcon name="heart" :size="14" />
+                        <AppIcon
+                          name="heart"
+                          :size="14"
+                          :weight="likedCommentIds.has(comment.id) ? 'line-duotone' : 'linear'"
+                        />
                         <span>{{ comment.likes }}</span>
                       </ElButton>
                     </div>

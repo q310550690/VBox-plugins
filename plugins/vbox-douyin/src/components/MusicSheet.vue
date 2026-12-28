@@ -141,7 +141,7 @@ function selectAweme(aweme: DouyinAweme): void {
       <header class="vbox-video-drawer-head">
         <div class="vbox-video-drawer-tabs">
           <button type="button" class="vbox-video-drawer-tab is-active" aria-current="true">
-            <AppIcon name="volume" :size="15" />
+            <AppIcon name="volume" :size="15" weight="line-duotone" />
             <span>配乐</span>
           </button>
         </div>

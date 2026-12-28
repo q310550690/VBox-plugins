@@ -1103,7 +1103,11 @@ onBeforeUnmount(() => {
                       :title="reservedIds.has(item.seriesId) ? '已预约，点击取消' : '预约'"
                       @click.stop="toggleNewReleaseReserve(item)"
                     >
-                      <AppIcon :name="reservedIds.has(item.seriesId) ? 'check' : 'star'" :size="15" />
+                      <AppIcon
+                        :name="reservedIds.has(item.seriesId) ? 'check' : 'star'"
+                        :size="15"
+                        :weight="reservedIds.has(item.seriesId) ? 'line-duotone' : 'linear'"
+                      />
                     </button>
                   </template>
                 </PosterCard>
@@ -1169,7 +1173,11 @@ onBeforeUnmount(() => {
                       :title="reservedIds.has(item.id) ? '已预约，点击取消' : '预约'"
                       @click.stop="toggleUpcomingReservation(item)"
                     >
-                      <AppIcon :name="reservedIds.has(item.id) ? 'check' : 'star'" :size="15" />
+                      <AppIcon
+                        :name="reservedIds.has(item.id) ? 'check' : 'star'"
+                        :size="15"
+                        :weight="reservedIds.has(item.id) ? 'line-duotone' : 'linear'"
+                      />
                     </button>
                   </template>
                 </PosterCard>
