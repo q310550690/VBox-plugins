@@ -87,3 +87,4 @@ node scripts/update-index.mjs \
 - `permissions` / `net`：列表预览用，安装时仍以包内 `plugin.json` 为准
 - `order`：插件条目可选排序值（升序；缺省 `100`，同值保持索引中的先后顺序）
 - `icon`：插件条目可选图标 HTTPS 地址（建议 256×256 PNG / WebP / JPG），用于设置页插件列表展示
+- `hidden`：插件条目可选隐藏标记；为 `true` 时不在 VBox 插件市场列表展示，但仍参与版本更新检测与安装（`vbox-hello` 能力演示通过开发者模式入口安装）
