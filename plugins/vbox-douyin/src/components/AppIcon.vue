@@ -19,12 +19,15 @@ import { HighQualityIcon } from '@solar-icons/vue/linear/high-quality'
 import { HistoryIcon } from '@solar-icons/vue/linear/history'
 import { HomeIcon } from '@solar-icons/vue/linear/home'
 import { InfoCircleIcon } from '@solar-icons/vue/linear/info-circle'
+import { LinkRoundIcon } from '@solar-icons/vue/linear/link-round'
 import { LoaderIcon } from '@solar-icons/vue/linear/loader'
 import { LogoutIcon } from '@solar-icons/vue/linear/logout'
 import { MagicWandIcon } from '@solar-icons/vue/linear/magic-wand'
 import { MagnifierIcon } from '@solar-icons/vue/linear/magnifier'
 import { MenuDotsIcon } from '@solar-icons/vue/linear/menu-dots'
+import { MultipleForwardLeftIcon } from '@solar-icons/vue/linear/multiple-forward-left'
 import { PauseIcon } from '@solar-icons/vue/linear/pause'
+import { Plane3Icon } from '@solar-icons/vue/linear/plane-3'
 import { PlayIcon } from '@solar-icons/vue/linear/play'
 import { PlaylistIcon } from '@solar-icons/vue/linear/playlist'
 import { RankingIcon } from '@solar-icons/vue/linear/ranking'
@@ -37,6 +40,7 @@ import { TuningIcon } from '@solar-icons/vue/linear/tuning'
 import { StarIcon } from '@solar-icons/vue/linear/star'
 import { UserIcon } from '@solar-icons/vue/linear/user'
 import { UserCheckRoundedIcon } from '@solar-icons/vue/linear/user-check-rounded'
+import { UserPlusRoundedIcon } from '@solar-icons/vue/linear/user-plus-rounded'
 import { UsersGroupRoundedIcon } from '@solar-icons/vue/linear/users-group-rounded'
 import { VideocameraIcon } from '@solar-icons/vue/linear/videocamera'
 import { VolumeCrossIcon } from '@solar-icons/vue/linear/volume-cross'
@@ -66,10 +70,15 @@ const ICONS = {
   play: PlayIcon,
   pause: PauseIcon,
   heart: HeartIcon,
+  forward: MultipleForwardLeftIcon,
   flame: FlameIcon,
   star: StarIcon,
   copy: CopyIcon,
   refresh: RefreshIcon,
+  link: LinkRoundIcon,
+  send: Plane3Icon,
+  plane3: Plane3Icon,
+  userPlus: UserPlusRoundedIcon,
   clapperboard: ClapperboardIcon,
   film: VideocameraIcon,
   alert: DangerTriangleIcon,

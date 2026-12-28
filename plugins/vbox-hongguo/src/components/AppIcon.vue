@@ -25,6 +25,7 @@ import { MagicWandIcon } from '@solar-icons/vue/linear/magic-wand'
 import { MagnifierIcon } from '@solar-icons/vue/linear/magnifier'
 import { MenuDotsIcon } from '@solar-icons/vue/linear/menu-dots'
 import { PauseIcon } from '@solar-icons/vue/linear/pause'
+import { Plane3Icon } from '@solar-icons/vue/linear/plane-3'
 import { PlayIcon } from '@solar-icons/vue/linear/play'
 import { PlaylistIcon } from '@solar-icons/vue/linear/playlist'
 import { RankingIcon } from '@solar-icons/vue/linear/ranking'
@@ -69,6 +70,7 @@ const ICONS = {
   flame: FlameIcon,
   star: StarIcon,
   copy: CopyIcon,
+  send: Plane3Icon,
   refresh: RefreshIcon,
   clapperboard: ClapperboardIcon,
   film: VideocameraIcon,

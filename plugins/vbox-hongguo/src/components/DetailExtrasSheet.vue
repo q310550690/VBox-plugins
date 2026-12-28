@@ -785,7 +785,8 @@ onBeforeUnmount(() => {
                     {{ reviewComposerError }}
                   </span>
                   <button type="submit" class="vbox-btn vbox-btn--sm" :disabled="reviewPublishing">
-                    {{ reviewPublishing ? '发布中…' : loggedIn ? '发布剧评' : '登录后发布' }}
+                    <AppIcon name="send" :size="14" />
+                    <span>{{ reviewPublishing ? '发布中…' : loggedIn ? '发布剧评' : '登录后发布' }}</span>
                   </button>
                 </div>
               </form>
@@ -916,7 +917,8 @@ onBeforeUnmount(() => {
                       aria-label="回复内容"
                     />
                     <button type="submit" class="vbox-btn vbox-btn--sm" :disabled="replyBusy || !loggedIn">
-                      {{ replyBusy ? '发送中…' : '回复' }}
+                      <AppIcon name="send" :size="14" />
+                      <span>{{ replyBusy ? '发送中…' : '回复' }}</span>
                     </button>
                   </form>
                 </div>

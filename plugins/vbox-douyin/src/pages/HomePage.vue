@@ -3,25 +3,47 @@
 // Immersive Douyin feed: guest related-video feed, share-link resolution,
 // host player/controls, danmaku overlay, comments/search sheets and history.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElScrollbar } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
+import AuthorSheet from '../components/AuthorSheet.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
+import EpisodeSheet from '../components/EpisodeSheet.vue'
 import MediaCover from '../components/MediaCover.vue'
+import MixInfoSheet from '../components/MixInfoSheet.vue'
+import MusicSheet from '../components/MusicSheet.vue'
 import SearchPanel from '../components/SearchPanel.vue'
-import type { DouyinAweme, DouyinHotBoard, DouyinStream } from '../api/types'
+import type {
+  DouyinAuthor,
+  DouyinAuthorPlayback,
+  DouyinAweme,
+  DouyinComment,
+  DouyinHotBoard,
+  DouyinMix,
+  DouyinMixDetail,
+  DouyinMusic,
+  DouyinStream,
+} from '../api/types'
 import { DOUYIN_UA } from '../protocol/device'
 import { loadDanmaku } from '../services/danmaku'
 import { loadShareDetail, resolveShareInput } from '../services/detail'
 import { DouyinFeedSource } from '../services/feed'
 import { buildHighlightTrack } from '../services/highlights'
 import { loadHotBoard } from '../services/hot'
-import { createHostRequest, friendlyError, type DouyinRequest } from '../services/http'
+import {
+  createHostRequest,
+  DouyinError,
+  friendlyError,
+  type DouyinRequest,
+} from '../services/http'
+import { loadMixAweme, loadMixDetail } from '../services/mix'
+import { loadUserPosts } from '../services/users'
 import {
   clearWatchRecords,
   loadWatchRecords,
   saveWatchRecord,
   type WatchRecord,
 } from '../services/watch'
-import { formatClock, formatCount, formatDate, formatDuration } from '../format'
+import { formatClock, formatCount, formatDate, formatDuration, formatSpeed } from '../format'
 import { getVbox } from '../vbox-client'
 
 const props = withDefaults(defineProps<{ pageActive?: boolean }>(), { pageActive: true })
@@ -46,6 +68,11 @@ const caps = {
   danmaku: !!vbox && supports('danmaku') && typeof vbox.danmaku?.mount === 'function',
   auth: !!vbox && supports('auth.login') && typeof vbox.auth?.openLogin === 'function',
   library: !!vbox && supports('history') && typeof vbox.history?.record === 'function',
+  systemClock:
+    !!vbox &&
+    supports('system.clock') &&
+    !!vbox.system &&
+    typeof vbox.system.clock === 'function',
 }
 
 const request: DouyinRequest | null = caps.net && caps.crypto ? createHostRequest() : null
@@ -58,7 +85,45 @@ let handleOffs: Array<() => void> = []
 
 const awemes = ref<DouyinAweme[]>([])
 const activeIndex = ref(0)
-const activeAweme = computed<DouyinAweme | null>(() => awemes.value[activeIndex.value] || null)
+const feedAweme = computed<DouyinAweme | null>(() => awemes.value[activeIndex.value] || null)
+
+/* ---------------- mix (collection) state ---------------- */
+
+const mixMode = ref(false)
+const mixOpening = ref(false)
+const mixDetail = ref<DouyinMixDetail | null>(null)
+const mixEpisodes = ref<DouyinAweme[]>([])
+const mixIndex = ref(0)
+const mixCursor = ref(0)
+const mixHasMore = ref(false)
+const mixLoadingMore = ref(false)
+const mixInfoView = ref<'mix' | 'episode'>('mix')
+const episodeProgressBase = ref<Record<string, { positionSec: number; durationSec: number }>>({})
+let mixToken = 0
+let mixReturnTime = 0
+
+/* ---------------- author works playback queue ---------------- */
+
+const authorQueueMode = ref(false)
+const authorQueueAuthor = ref<DouyinAuthor | null>(null)
+const authorQueuePosts = ref<DouyinAweme[]>([])
+const authorQueueIndex = ref(0)
+const authorQueueCursor = ref(0)
+const authorQueueHasMore = ref(false)
+const authorQueueLoadingMore = ref(false)
+const authorQueueRestricted = ref(false)
+let authorQueueToken = 0
+let authorQueueReturnTime = 0
+
+const detailModeActive = computed(
+  () => (mixMode.value && !!mixDetail.value) || authorQueueMode.value,
+)
+
+const activeAweme = computed<DouyinAweme | null>(() => {
+  if (mixMode.value) return mixEpisodes.value[mixIndex.value] || null
+  if (authorQueueMode.value) return authorQueuePosts.value[authorQueueIndex.value] || null
+  return feedAweme.value
+})
 const activeImageIndex = ref(0)
 const descExpanded = ref(false)
 const posterSrc = computed(() => {
@@ -79,6 +144,10 @@ const playError = ref('')
 const currentTime = ref(0)
 const duration = ref(0)
 const bufferSpeedBps = ref(0)
+const speedText = computed(() => formatSpeed(bufferSpeedBps.value))
+const clockText = ref('')
+let hudClockTimer: ReturnType<typeof setInterval> | null = null
+let hudClockPending = false
 const activeStreamId = ref('')
 const muted = ref(false)
 const volume = ref(100)
@@ -95,8 +164,22 @@ const commentsOpen = ref(false)
 const searchOpen = ref(false)
 const pasteOpen = ref(false)
 const historyOpen = ref(false)
+const episodesOpen = ref(false)
+const mixInfoOpen = ref(false)
+const authorOpen = ref(false)
+const authorTarget = ref<DouyinAuthor | null>(null)
+const musicOpen = ref(false)
+const musicTarget = ref<DouyinMusic | null>(null)
 const overlayOpen = computed(
-  () => commentsOpen.value || searchOpen.value || pasteOpen.value || historyOpen.value,
+  () =>
+    commentsOpen.value ||
+    searchOpen.value ||
+    pasteOpen.value ||
+    historyOpen.value ||
+    episodesOpen.value ||
+    mixInfoOpen.value ||
+    authorOpen.value ||
+    musicOpen.value,
 )
 
 const hotBoard = ref<DouyinHotBoard | null>(null)
@@ -149,6 +232,47 @@ function toast(message: string, type: VBoxToastType = 'info'): void {
     // ignore host toast failures
   }
   console.log(`[douyin] ${message}`)
+}
+
+/* ---------------- detail HUD: host clock + buffer speed ---------------- */
+
+function localClockText(): string {
+  const now = new Date()
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+}
+
+async function refreshHudClock(): Promise<void> {
+  if (hudClockPending || disposed) return
+  hudClockPending = true
+  try {
+    if (caps.systemClock && vbox?.system && typeof vbox.system.clock === 'function') {
+      const result = await vbox.system.clock()
+      if (disposed) return
+      if (result && typeof result.time === 'string' && /^\d{2}:\d{2}:\d{2}$/.test(result.time)) {
+        clockText.value = result.time
+        return
+      }
+    }
+    clockText.value = localClockText()
+  } catch {
+    if (!disposed) clockText.value = localClockText()
+  } finally {
+    hudClockPending = false
+  }
+}
+
+function stopHudClock(): void {
+  if (hudClockTimer !== null) {
+    clearInterval(hudClockTimer)
+    hudClockTimer = null
+  }
+}
+
+function startHudClock(): void {
+  if (hudClockTimer !== null) return
+  void refreshHudClock()
+  hudClockTimer = setInterval(() => void refreshHudClock(), 1000)
 }
 
 /* ---------------- preferences / auth ---------------- */
@@ -212,7 +336,7 @@ async function openLogin(): Promise<void> {
     })
     if (result?.success) {
       loggedIn.value = true
-      toast('登录成功，搜索和评论已启用', 'success')
+      toast('登录成功，搜索将使用抖音登录态', 'success')
     } else {
       toast('已取消登录', 'info')
     }
@@ -225,10 +349,535 @@ async function openLogin(): Promise<void> {
 
 function onLoginClick(): void {
   if (loggedIn.value) {
-    toast('已登录抖音，搜索和评论将使用宿主登录态', 'info')
+    toast('已登录抖音，搜索将使用宿主登录态', 'info')
     return
   }
   void openLogin()
+}
+
+/* ---------------- mix (collection) helpers ---------------- */
+
+const mixTotalEpisodes = computed(() => {
+  const announced = mixDetail.value?.updatedEpisode || mixDetail.value?.mix.episodeCount || 0
+  return Math.max(announced, mixEpisodes.value.length)
+})
+
+function mixEpisodeNumber(aweme: DouyinAweme, index: number): number {
+  return aweme.episodeInMix > 0 ? aweme.episodeInMix : index + 1
+}
+
+function mixEpisodeLabel(aweme: DouyinAweme, index: number): string {
+  const number = mixEpisodeNumber(aweme, index)
+  const base = `第 ${number} 集`
+  const raw = (aweme.desc || '').trim().replace(/\s+/g, ' ')
+  if (!raw) return base
+  const chars = Array.from(raw)
+  const snippet = chars.slice(0, 12).join('')
+  const suffix = chars.length > 12 ? '…' : ''
+  return `${base} · ${snippet}${suffix}`
+}
+
+const activeMixOrdinal = computed(() => {
+  const aweme = mixEpisodes.value[mixIndex.value]
+  return aweme ? mixEpisodeNumber(aweme, mixIndex.value) : 0
+})
+
+const commentContext = computed(() => {
+  const aweme = activeAweme.value
+  if (!aweme) return ''
+  if (mixMode.value && mixDetail.value) {
+    return `第 ${activeMixOrdinal.value} 集 · ${mixDetail.value.mix.name || '合集'}`
+  }
+  return aweme.author.nickname ? `@${aweme.author.nickname}` : ''
+})
+
+const episodeProgress = computed(() => {
+  const map = { ...episodeProgressBase.value }
+  if (mixMode.value) {
+    const aweme = activeAweme.value
+    const total = duration.value || aweme?.durationSec || 0
+    if (aweme && currentTime.value > 0 && total > 0) {
+      map[aweme.id] = {
+        positionSec: Math.round(currentTime.value),
+        durationSec: Math.round(total),
+      }
+    }
+  }
+  return map
+})
+
+async function refreshEpisodeProgress(): Promise<void> {
+  try {
+    const records = await loadWatchRecords()
+    const map: Record<string, { positionSec: number; durationSec: number }> = {}
+    for (const record of records) {
+      map[record.id] = { positionSec: record.positionSec, durationSec: record.durationSec }
+    }
+    episodeProgressBase.value = map
+  } catch {
+    // best effort; episode list still works without progress bars
+  }
+}
+
+const canPrevControl = computed(() => {
+  if (mixMode.value) return mixIndex.value > 0
+  if (authorQueueMode.value) return authorQueueIndex.value > 0
+  return activeIndex.value > 0
+})
+const canNextControl = computed(() => {
+  if (mixMode.value) return mixIndex.value < mixEpisodes.value.length - 1 || mixHasMore.value
+  if (authorQueueMode.value) {
+    return (
+      authorQueueIndex.value < authorQueuePosts.value.length - 1 ||
+      (authorQueueHasMore.value && !authorQueueRestricted.value)
+    )
+  }
+  return true
+})
+
+const mixStripEl = ref<HTMLElement | null>(null)
+const mixStripOffset = ref(0)
+const mixStripAnimate = ref(false)
+const mixStripViewport = ref(0)
+const mixStripWidths = ref<number[]>([])
+const mixStripOffsets = ref<number[]>([])
+const mixStripTotal = ref(0)
+let mixStripObserver: ResizeObserver | null = null
+
+function estimateChipTextWidth(label: string): number {
+  let width = 0
+  for (const char of label) width += /[\u0000-\u00ff]/.test(char) ? 6.8 : 12
+  return width
+}
+
+function mixChipWidth(label: string): number {
+  return Math.max(44, Math.min(190, Math.ceil(estimateChipTextWidth(label)) + 21))
+}
+
+const mixStripMaxOffset = computed(() =>
+  Math.max(0, mixStripTotal.value - Math.max(0, mixStripViewport.value)),
+)
+
+function rebuildMixStrip(): void {
+  const widths: number[] = []
+  const offsets: number[] = []
+  let cursor = 0
+  for (let index = 0; index < mixEpisodes.value.length; index += 1) {
+    const label = mixEpisodeLabel(mixEpisodes.value[index], index)
+    const width = mixChipWidth(label)
+    widths.push(width)
+    offsets.push(cursor)
+    cursor += width + 8
+  }
+  mixStripWidths.value = widths
+  mixStripOffsets.value = offsets
+  mixStripTotal.value = mixEpisodes.value.length ? cursor - 8 : 0
+  mixStripOffset.value = Math.max(0, Math.min(mixStripMaxOffset.value, mixStripOffset.value))
+}
+
+function alignMixStrip(): void {
+  const target = mixStripOffsets.value[mixIndex.value] ?? 0
+  mixStripAnimate.value = false
+  mixStripOffset.value = Math.max(0, Math.min(mixStripMaxOffset.value, target))
+  requestAnimationFrame(() => {
+    if (mixMode.value) mixStripAnimate.value = true
+  })
+}
+
+function observeMixStrip(): void {
+  const strip = mixStripEl.value
+  if (!strip) {
+    mixStripObserver?.disconnect()
+    mixStripObserver = null
+    return
+  }
+  mixStripViewport.value = strip.clientWidth
+  if (typeof ResizeObserver === 'undefined') return
+  mixStripObserver?.disconnect()
+  mixStripObserver = new ResizeObserver(() => {
+    const current = mixStripEl.value
+    if (!current) return
+    mixStripViewport.value = current.clientWidth
+    rebuildMixStrip()
+  })
+  mixStripObserver.observe(strip)
+}
+
+function onMixStripWheel(event: WheelEvent): void {
+  event.preventDefault()
+  event.stopPropagation()
+  if (mixStripMaxOffset.value <= 1) return
+  const useX = Math.abs(event.deltaX) > Math.abs(event.deltaY)
+  let delta = useX ? event.deltaX : event.deltaY
+  if (!delta) return
+  if (event.deltaMode === 1) delta *= 16
+  else if (event.deltaMode === 2) delta *= Math.max(1, mixStripViewport.value)
+  mixStripAnimate.value = true
+  mixStripOffset.value = Math.max(
+    0,
+    Math.min(mixStripMaxOffset.value, mixStripOffset.value + delta),
+  )
+}
+
+function resetMixState(): void {
+  mixToken += 1
+  mixMode.value = false
+  mixOpening.value = false
+  mixDetail.value = null
+  mixEpisodes.value = []
+  mixIndex.value = 0
+  mixCursor.value = 0
+  mixHasMore.value = false
+  mixLoadingMore.value = false
+  mixInfoView.value = 'mix'
+  episodesOpen.value = false
+  mixInfoOpen.value = false
+  mixStripAnimate.value = false
+  mixStripOffset.value = 0
+}
+
+async function openMix(mix: DouyinMix, preferredAwemeId = ''): Promise<boolean> {
+  if (!request) {
+    toast('当前缺少网络能力，无法加载合集', 'warning')
+    return false
+  }
+  if (mixOpening.value) return false
+  if (mixMode.value && mixDetail.value?.mix.id === mix.id) return true
+  const current = activeAweme.value
+  const returnTime = authorQueueMode.value ? authorQueueReturnTime : currentTime.value
+  mixOpening.value = true
+  const token = ++mixToken
+  try {
+    const [detail, page] = await Promise.all([
+      loadMixDetail(request, mix.id),
+      loadMixAweme(request, mix.id, 0),
+    ])
+    if (disposed || token !== mixToken) return false
+    if (!page.items.length) {
+      throw new DouyinError('该合集暂无可播放视频', 'NOT_FOUND')
+    }
+    if (!mixMode.value) mixReturnTime = returnTime
+    if (authorQueueMode.value) resetAuthorQueueState()
+    mixDetail.value = detail
+    mixEpisodes.value = page.items
+    mixCursor.value = page.cursor
+    mixHasMore.value = page.hasMore
+    const preferred = preferredAwemeId || current?.id || ''
+    let targetIndex = preferred
+      ? page.items.findIndex((item) => item.id === preferred)
+      : -1
+    if (targetIndex < 0) targetIndex = 0
+    mixIndex.value = targetIndex
+    mixInfoView.value = 'mix'
+    mixMode.value = true
+    episodesOpen.value = false
+    mixInfoOpen.value = false
+    descExpanded.value = false
+    const target = page.items[targetIndex]
+    if (!current || target.id !== current.id) {
+      await startPlayback(target)
+    } else {
+      syncPlayerControls()
+      syncDanmakuVisibility()
+    }
+    return true
+  } catch (error) {
+    if (token === mixToken && !disposed) {
+      toast(friendlyError(error, '加载合集失败'), 'error')
+    }
+    return false
+  } finally {
+    if (token === mixToken) mixOpening.value = false
+  }
+}
+
+function exitMixMode(): void {
+  if (!mixMode.value) return
+  const returnTime = mixReturnTime
+  resetMixState()
+  const target = feedAweme.value
+  if (target) void startPlayback(target, { startSec: returnTime })
+  syncPlayerControls()
+  syncDanmakuVisibility()
+}
+
+async function loadMoreMix(): Promise<boolean> {
+  const detail = mixDetail.value
+  if (!request || !detail || mixLoadingMore.value || !mixHasMore.value) return false
+  const token = mixToken
+  mixLoadingMore.value = true
+  try {
+    const page = await loadMixAweme(request, detail.mix.id, mixCursor.value)
+    if (disposed || token !== mixToken) return false
+    const seen = new Set(mixEpisodes.value.map((item) => item.id))
+    const additions = page.items.filter((item) => !seen.has(item.id))
+    if (additions.length) {
+      mixEpisodes.value = [...mixEpisodes.value, ...additions]
+    }
+    mixCursor.value = page.cursor
+    mixHasMore.value = page.hasMore && additions.length > 0
+    syncPlayerControls()
+    return additions.length > 0
+  } catch (error) {
+    if (token === mixToken && !disposed) {
+      toast(friendlyError(error, '加载更多剧集失败'), 'error')
+    }
+    return false
+  } finally {
+    if (token === mixToken) mixLoadingMore.value = false
+  }
+}
+
+function selectMixEpisode(index: number): void {
+  if (!mixMode.value || index < 0 || index >= mixEpisodes.value.length) return
+  episodesOpen.value = false
+  if (index === mixIndex.value) {
+    syncPlayerControls()
+    return
+  }
+  void persistWatch(true)
+  mixIndex.value = index
+  descExpanded.value = false
+  void startPlayback(mixEpisodes.value[index])
+  syncPlayerControls()
+}
+
+async function stepMix(delta: number, auto = false): Promise<void> {
+  if (!mixEpisodes.value.length) return
+  const targetIndex = mixIndex.value + delta
+  if (targetIndex < 0) {
+    if (!auto) toast('已经是第一集', 'info')
+    return
+  }
+  if (targetIndex >= mixEpisodes.value.length) {
+    if (delta > 0 && mixHasMore.value) {
+      const added = await loadMoreMix()
+      if (added && targetIndex < mixEpisodes.value.length) {
+        selectMixEpisode(targetIndex)
+        return
+      }
+    }
+    if (!auto) toast('已经是最后一集', 'info')
+    return
+  }
+  selectMixEpisode(targetIndex)
+}
+
+function openMixFromCurrent(): void {
+  const aweme = activeAweme.value
+  const mix = aweme?.mix
+  if (!mix) {
+    toast('当前视频不在合集中', 'info')
+    return
+  }
+  void openMix(mix, aweme?.id || '')
+}
+
+function openEpisodeSheet(): void {
+  mixInfoOpen.value = false
+  void refreshEpisodeProgress()
+  if (mixMode.value) {
+    episodesOpen.value = true
+    syncPlayerControls()
+    return
+  }
+  const aweme = activeAweme.value
+  const mix = aweme?.mix
+  if (!mix) {
+    toast('当前视频不在合集中', 'info')
+    return
+  }
+  const awemeId = aweme?.id || ''
+  void openMix(mix, awemeId).then((opened) => {
+    if (!opened || disposed) return
+    episodesOpen.value = true
+    syncPlayerControls()
+  })
+}
+
+/* ---------------- author / overlay helpers ---------------- */
+
+/* ---------------- author works playback ---------------- */
+
+function resetAuthorQueueState(): void {
+  authorQueueToken += 1
+  authorQueueMode.value = false
+  authorQueueAuthor.value = null
+  authorQueuePosts.value = []
+  authorQueueIndex.value = 0
+  authorQueueCursor.value = 0
+  authorQueueHasMore.value = false
+  authorQueueLoadingMore.value = false
+  authorQueueRestricted.value = false
+}
+
+function onPlayAuthorPost(payload: DouyinAuthorPlayback): void {
+  const posts = payload.posts.slice()
+  if (!posts.length) return
+  const index = Math.max(0, Math.min(posts.length - 1, Math.floor(payload.index)))
+  const returnTime = mixMode.value ? mixReturnTime : currentTime.value
+  const keepReturnTime = authorQueueMode.value
+  authorOpen.value = false
+  void persistWatch(true)
+  if (mixMode.value) resetMixState()
+  if (!keepReturnTime) authorQueueReturnTime = returnTime
+  authorQueueToken += 1
+  authorQueueAuthor.value = { ...payload.author }
+  authorQueuePosts.value = posts
+  authorQueueIndex.value = index
+  authorQueueCursor.value = payload.cursor
+  authorQueueHasMore.value = payload.hasMore && posts.length > 0
+  authorQueueLoadingMore.value = false
+  authorQueueRestricted.value = false
+  authorQueueMode.value = true
+  descExpanded.value = false
+  episodesOpen.value = false
+  mixInfoOpen.value = false
+  void startPlayback(posts[index])
+  syncPlayerControls()
+  syncDanmakuVisibility()
+}
+
+function exitAuthorQueue(): void {
+  if (!authorQueueMode.value) return
+  const returnTime = authorQueueReturnTime
+  resetAuthorQueueState()
+  const target = feedAweme.value
+  if (target) void startPlayback(target, { startSec: returnTime })
+  syncPlayerControls()
+  syncDanmakuVisibility()
+}
+
+async function loadMoreAuthorPosts(): Promise<boolean> {
+  if (
+    !request ||
+    !authorQueueMode.value ||
+    authorQueueLoadingMore.value ||
+    !authorQueueHasMore.value
+  ) {
+    return false
+  }
+  const secUid = (authorQueueAuthor.value?.secUid || '').trim()
+  if (!secUid) {
+    authorQueueHasMore.value = false
+    return false
+  }
+  const token = authorQueueToken
+  authorQueueLoadingMore.value = true
+  try {
+    const page = await loadUserPosts(request, secUid, authorQueueCursor.value, 20)
+    if (disposed || token !== authorQueueToken) return false
+    if (page.restricted) {
+      authorQueueRestricted.value = true
+      authorQueueHasMore.value = false
+      return false
+    }
+    const seen = new Set(authorQueuePosts.value.map((item) => item.id))
+    const additions = page.items.filter((item) => {
+      if (seen.has(item.id)) return false
+      seen.add(item.id)
+      return true
+    })
+    if (additions.length) {
+      authorQueuePosts.value = [...authorQueuePosts.value, ...additions]
+    }
+    authorQueueCursor.value = page.cursor
+    authorQueueHasMore.value = page.hasMore && additions.length > 0
+    return additions.length > 0
+  } catch (error) {
+    if (token === authorQueueToken && !disposed) {
+      toast(friendlyError(error, '加载更多作者作品失败'), 'error')
+    }
+    return false
+  } finally {
+    if (token === authorQueueToken) {
+      authorQueueLoadingMore.value = false
+      syncPlayerControls()
+    }
+  }
+}
+
+function selectAuthorPost(index: number): void {
+  if (!authorQueueMode.value || index < 0 || index >= authorQueuePosts.value.length) return
+  if (index === authorQueueIndex.value) {
+    syncPlayerControls()
+    return
+  }
+  void persistWatch(true)
+  authorQueueIndex.value = index
+  descExpanded.value = false
+  const target = authorQueuePosts.value[index]
+  if (target) void startPlayback(target)
+  syncPlayerControls()
+  if (index >= authorQueuePosts.value.length - 2 && authorQueueHasMore.value) {
+    void loadMoreAuthorPosts()
+  }
+}
+
+async function stepAuthorQueue(delta: number, auto = false): Promise<void> {
+  if (!authorQueuePosts.value.length) return
+  const targetIndex = authorQueueIndex.value + delta
+  if (targetIndex < 0) {
+    if (!auto) toast('已经是第一个作品', 'info')
+    return
+  }
+  if (targetIndex >= authorQueuePosts.value.length) {
+    if (delta > 0 && authorQueueHasMore.value) {
+      const added = await loadMoreAuthorPosts()
+      if (added && targetIndex < authorQueuePosts.value.length) {
+        selectAuthorPost(targetIndex)
+        return
+      }
+    }
+    if (!auto) {
+      toast(
+        authorQueueRestricted.value
+          ? '更多作品需登录抖音或在抖音 App 查看'
+          : '已经是最后一个作品',
+        'info',
+      )
+    }
+    return
+  }
+  selectAuthorPost(targetIndex)
+}
+
+function openAuthor(author: DouyinAuthor | null | undefined): void {
+  if (!author || (!author.secUid && !author.nickname)) return
+  authorTarget.value = { ...author }
+  authorOpen.value = true
+}
+
+function openActiveAuthor(): void {
+  openAuthor(activeAweme.value?.author)
+}
+
+function onOpenCommentAuthor(comment: DouyinComment): void {
+  openAuthor({
+    secUid: comment.authorSecUid,
+    uid: comment.authorUid,
+    nickname: comment.authorName,
+    uniqueId: comment.authorUniqueId,
+    signature: '',
+    avatar: comment.avatar,
+    followerCount: 0,
+    awemeCount: 0,
+    followingCount: 0,
+    totalFavorited: 0,
+    verify: '',
+  })
+}
+
+const authorMix = computed<DouyinMix | null>(() => {
+  const author = authorTarget.value
+  const aweme = activeAweme.value
+  if (!author || !aweme?.mix) return null
+  return author.secUid && aweme.author.secUid === author.secUid ? aweme.mix : null
+})
+
+function onOpenMixFromAuthor(mix: DouyinMix): void {
+  authorOpen.value = false
+  void openMix(mix, activeAweme.value?.id || '')
 }
 
 /* ---------------- player controls ---------------- */
@@ -241,7 +890,18 @@ function pickDefaultStream(aweme: DouyinAweme): DouyinStream | null {
 }
 
 function controlsButtons(): VBoxPlayerControlButton[] {
-  return ['play', 'quality', 'mini-progress', 'danmaku', 'volume', 'fullscreen']
+  return [
+    'prev',
+    'play',
+    'next',
+    'replay',
+    'episodes',
+    'danmaku',
+    'mini-progress',
+    'quality',
+    'volume',
+    'fullscreen',
+  ]
 }
 
 function buildControlsPatch(): VBoxPlayerControlsOptions {
@@ -260,16 +920,28 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
         title: chapter.title,
       }))
     : []
+  const episodes: VBoxPlayerControlEpisode[] = mixMode.value
+    ? mixEpisodes.value.map((item, index) => ({
+        title: `第${mixEpisodeNumber(item, index)}集`,
+      }))
+    : []
   return {
     buttons: controlsButtons(),
+    episodes,
+    episodesExternal: true,
+    activeEpisode: mixMode.value ? mixIndex.value : -1,
+    prevDisabled: !canPrevControl.value,
+    nextDisabled: !canNextControl.value,
     qualities,
     activeQuality: activeStreamId.value,
     danmaku: danmakuEnabled.value,
+    danmakuInput: true,
+    danmakuInputPlaceholder: '发一条友善的弹幕吧',
     miniProgress: miniProgressEnabled.value,
     chapters,
     highlightPoints: highlightPoints.value,
     hidden: !props.pageActive || overlayOpen.value || !aweme || aweme.isImage,
-    loading: playState.value === 'opening' || feedLoading.value,
+    loading: playState.value === 'opening' || feedLoading.value || mixOpening.value,
   }
 }
 
@@ -312,8 +984,42 @@ function unmountPlayerControls(): void {
   if (handle) void handle.destroy().catch(() => {})
 }
 
+function sendDanmakuFromBar(raw: string): void {
+  const text = raw.trim()
+  if (!text) {
+    toast('请输入弹幕内容', 'warning')
+    return
+  }
+  if (Array.from(text).length > 50) {
+    toast('弹幕最多 50 个字', 'warning')
+    return
+  }
+  const aweme = activeAweme.value
+  if (!aweme || aweme.isImage) {
+    toast('当前作品不支持发送弹幕', 'info')
+    return
+  }
+  if (!loggedIn.value) {
+    toast('发送弹幕需要先登录抖音账号', 'warning')
+    return
+  }
+  toast('当前版本仅支持弹幕浏览；发送弹幕需要抖音客户端签名，请前往抖音发送', 'info')
+}
+
 function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
   switch (action.type) {
+    case 'prev':
+      prevVideo()
+      break
+    case 'next':
+      void nextVideo()
+      break
+    case 'episodes':
+      openEpisodeSheet()
+      break
+    case 'send-danmaku':
+      if (typeof action.text === 'string') sendDanmakuFromBar(action.text)
+      break
     case 'select-quality': {
       const aweme = activeAweme.value
       if (aweme && action.qualityId && action.qualityId !== activeStreamId.value) {
@@ -652,7 +1358,15 @@ function switchTo(index: number): void {
 }
 
 async function nextVideo(auto = false): Promise<void> {
-  if (overlayOpen.value) return
+  if (overlayOpen.value && !auto) return
+  if (mixMode.value) {
+    await stepMix(1, auto)
+    return
+  }
+  if (authorQueueMode.value) {
+    await stepAuthorQueue(1, auto)
+    return
+  }
   if (activeIndex.value + 1 < awemes.value.length) {
     switchTo(activeIndex.value + 1)
     return
@@ -667,6 +1381,14 @@ async function nextVideo(auto = false): Promise<void> {
 
 function prevVideo(): void {
   if (overlayOpen.value) return
+  if (mixMode.value) {
+    void stepMix(-1)
+    return
+  }
+  if (authorQueueMode.value) {
+    void stepAuthorQueue(-1)
+    return
+  }
   if (activeIndex.value > 0) {
     switchTo(activeIndex.value - 1)
     return
@@ -706,6 +1428,8 @@ async function loadInitialFeed(): Promise<void> {
 function retryInitial(): void {
   if (!feed) return
   void stopHandleOnly()
+  resetMixState()
+  resetAuthorQueueState()
   feed.reset()
   awemes.value = []
   activeIndex.value = 0
@@ -714,6 +1438,8 @@ function retryInitial(): void {
 
 function insertAndPlay(aweme: DouyinAweme, startSec = 0): void {
   void persistWatch(true)
+  if (mixMode.value) resetMixState()
+  if (authorQueueMode.value) resetAuthorQueueState()
   const existingIndex = awemes.value.findIndex((item) => item.id === aweme.id)
   if (existingIndex >= 0) {
     activeIndex.value = existingIndex
@@ -872,9 +1598,35 @@ function onSelectSearchAweme(aweme: DouyinAweme): void {
 }
 
 function closeOverlays(): void {
-  if (commentsOpen.value) commentsOpen.value = false
-  if (searchOpen.value) searchOpen.value = false
-  if (historyOpen.value) historyOpen.value = false
+  if (authorOpen.value) {
+    authorOpen.value = false
+    return
+  }
+  if (musicOpen.value) {
+    musicOpen.value = false
+    return
+  }
+  if (mixInfoOpen.value) {
+    mixInfoOpen.value = false
+    return
+  }
+  if (episodesOpen.value) {
+    episodesOpen.value = false
+    syncPlayerControls()
+    return
+  }
+  if (commentsOpen.value) {
+    commentsOpen.value = false
+    return
+  }
+  if (searchOpen.value) {
+    searchOpen.value = false
+    return
+  }
+  if (historyOpen.value) {
+    historyOpen.value = false
+    return
+  }
   if (pasteOpen.value && !pasteLoading.value) pasteOpen.value = false
 }
 
@@ -885,19 +1637,42 @@ function cycleImage(delta: number): void {
   activeImageIndex.value = (activeImageIndex.value + delta + count) % count
 }
 
-function showAuthorInfo(): void {
-  const author = activeAweme.value?.author
-  if (!author) return
-  const parts = [`@${author.nickname || '抖音用户'}`]
-  if (author.awemeCount > 0) parts.push(`${formatCount(author.awemeCount)} 个作品`)
-  if (author.signature) parts.push(author.signature.slice(0, 60))
-  toast(parts.join(' · '), 'info')
+const activeMusicLabel = computed(() => {
+  const music = activeAweme.value?.music
+  if (!music) return ''
+  const title = music.title || '原声'
+  return music.author ? `${title} - ${music.author}` : title
+})
+
+function openMusicSheet(): void {
+  const music = activeAweme.value?.music
+  if (!music) return
+  if (!music.id) {
+    toast('当前作品没有可用的配乐标识，无法查看同配乐视频', 'info')
+    return
+  }
+  musicTarget.value = { ...music }
+  musicOpen.value = true
+}
+
+function onSelectMusicAweme(aweme: DouyinAweme): void {
+  musicOpen.value = false
+  insertAndPlay(aweme)
 }
 
 async function copyActiveLink(): Promise<void> {
   const aweme = activeAweme.value
   if (!aweme) return
-  const url = `https://www.douyin.com/video/${aweme.id}`
+  const url = aweme.shareUrl || `https://www.douyin.com/video/${aweme.id}`
+  try {
+    if (vbox?.ui?.copyText) {
+      await vbox.ui.copyText(url)
+      toast('作品链接已复制', 'success')
+      return
+    }
+  } catch {
+    // fallback below
+  }
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(url)
@@ -911,7 +1686,11 @@ async function copyActiveLink(): Promise<void> {
 }
 
 function onLikeClick(): void {
-  toast('当前版本暂不支持点赞，请在抖音客户端互动', 'info')
+  if (!loggedIn.value) {
+    toast('点赞需要先登录抖音账号；当前版本仅支持浏览公开数据', 'info')
+    return
+  }
+  toast('点赞需要抖音客户端签名，当前插件暂不支持；请复制作品链接后在抖音中操作', 'info')
 }
 
 /* ---------------- gestures / keyboard ---------------- */
@@ -1022,6 +1801,17 @@ watch(
     overlayOpen,
     () => props.pageActive,
     highlightPoints,
+    mixMode,
+    mixOpening,
+    mixIndex,
+    mixEpisodes,
+    mixHasMore,
+    mixDetail,
+    authorQueueMode,
+    authorQueueIndex,
+    authorQueuePosts,
+    authorQueueHasMore,
+    authorQueueLoadingMore,
   ] as const,
   () => syncPlayerControls(),
 )
@@ -1029,6 +1819,25 @@ watch(
 watch(
   [danmakuEnabled, overlayOpen, () => props.pageActive, activeAweme] as const,
   () => syncDanmakuVisibility(),
+)
+
+watch(
+  () => [mixMode.value, mixIndex.value, mixEpisodes.value] as const,
+  ([open]) => {
+    if (!open) {
+      mixStripObserver?.disconnect()
+      mixStripObserver = null
+      mixStripAnimate.value = false
+      mixStripOffset.value = 0
+      return
+    }
+    rebuildMixStrip()
+    void nextTick(() => {
+      observeMixStrip()
+      rebuildMixStrip()
+      alignMixStrip()
+    })
+  },
 )
 
 watch(
@@ -1047,6 +1856,15 @@ watch(
   },
 )
 
+watch(
+  () => props.pageActive && detailModeActive.value,
+  (active) => {
+    if (active) startHudClock()
+    else stopHudClock()
+  },
+  { immediate: true },
+)
+
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('pagehide', onPageHide)
@@ -1062,6 +1880,10 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   playToken += 1
+  mixToken += 1
+  authorQueueToken += 1
+  mixStripObserver?.disconnect()
+  mixStripObserver = null
   void persistWatch(true)
   if (prefsTimer) {
     clearTimeout(prefsTimer)
@@ -1080,6 +1902,7 @@ onBeforeUnmount(() => {
   }
   unmountPlayerControls()
   unmountDanmakuOverlay()
+  stopHudClock()
   void stopHandleOnly()
 })
 </script>
@@ -1118,7 +1941,7 @@ onBeforeUnmount(() => {
       <AppIcon name="alert" :size="28" />
       <strong>推荐加载失败</strong>
       <span>{{ feedError }}</span>
-      <button class="dy-primary-btn" type="button" @click="retryInitial">重试</button>
+      <button class="dy-primary-btn vbox-btn vbox-btn--primary" type="button" @click="retryInitial">重试</button>
     </div>
     <div v-else-if="showOpening" class="dy-center-state">
       <AppIcon name="loader" :size="30" />
@@ -1129,7 +1952,7 @@ onBeforeUnmount(() => {
       <strong>播放失败</strong>
       <span>{{ playError }}</span>
       <button
-        class="dy-primary-btn"
+        class="dy-primary-btn vbox-btn vbox-btn--primary"
         type="button"
         @click="startPlayback(activeAweme, { startSec: currentTime, streamId: activeStreamId || undefined })"
       >
@@ -1146,75 +1969,260 @@ onBeforeUnmount(() => {
       <AppIcon name="play" :size="34" />
     </button>
 
-    <div v-if="activeAweme" class="dy-top-meta">
-      <span v-if="activeAweme.author.nickname">@{{ activeAweme.author.nickname }}</span>
-      <span v-if="activeAweme.stats.diggCount > 0">{{ formatCount(activeAweme.stats.diggCount) }} 赞</span>
-      <span v-if="activeAweme.durationSec > 0">{{ formatDuration(activeAweme.durationSec) }}</span>
-      <span v-if="bufferSpeedBps > 0" class="dy-speed">{{ (bufferSpeedBps / 1024).toFixed(0) }} KB/s</span>
+    <div
+      v-if="activeAweme && bufferSpeedBps > 0 && !detailModeActive"
+      class="dy-player-hud is-floating"
+      aria-hidden="true"
+    >
+      <span class="dy-player-hud-speed">↓ {{ speedText }}</span>
     </div>
 
-    <header class="dy-topbar" data-vbox-controls-hover>
-      <div class="dy-brand">
-        <span class="dy-brand-dot" aria-hidden="true"></span>
-        <span class="dy-brand-name">抖音</span>
-        <span class="dy-brand-sub">VBox</span>
-      </div>
-      <nav class="dy-top-actions">
-        <button class="dy-pill" type="button" @click="openSearch">
-          <AppIcon name="flame" :size="15" />
-          <span>热榜 · 搜索</span>
-        </button>
-        <button class="dy-pill" type="button" @click="openPaste">
-          <AppIcon name="copy" :size="15" />
-          <span>解析链接</span>
-        </button>
-        <button class="dy-pill" type="button" @click="openHistory">
-          <AppIcon name="history" :size="15" />
-          <span>最近</span>
-        </button>
-        <button class="dy-pill" :class="{ 'is-login': !loggedIn }" type="button" @click="onLoginClick">
-          <AppIcon name="user" :size="15" />
-          <span>{{ loggedIn ? '已登录' : '登录' }}</span>
-        </button>
-      </nav>
+    <header
+      class="dy-topbar"
+      :class="{ 'is-detail-mode': detailModeActive }"
+      data-vbox-controls-hover
+    >
+      <template v-if="mixMode && mixDetail">
+        <div class="dy-detail-topbar">
+          <button
+            type="button"
+            class="dy-detail-back"
+            aria-label="退出详情"
+            title="退出详情"
+            @click="exitMixMode"
+          >
+            <AppIcon name="arrowLeft" :size="15" />
+            <span>退出详情</span>
+          </button>
+          <span
+            class="dy-detail-crumb"
+            :title="`剧集详情 ·《${mixDetail.mix.name || '合集'}》`"
+          >
+            剧集详情 ·《{{ mixDetail.mix.name || '合集' }}》
+          </span>
+          <div class="dy-player-hud" aria-hidden="true">
+            <span class="dy-player-hud-time">{{ clockText || '--:--:--' }}</span>
+            <span class="dy-player-hud-speed">↓ {{ speedText }}</span>
+          </div>
+        </div>
+      </template>
+      <template v-else-if="authorQueueMode">
+        <div class="dy-detail-topbar">
+          <button
+            type="button"
+            class="dy-detail-back"
+            aria-label="退出作者作品"
+            title="退出作者作品"
+            @click="exitAuthorQueue"
+          >
+            <AppIcon name="arrowLeft" :size="15" />
+            <span>退出作者作品</span>
+          </button>
+          <span
+            class="dy-detail-crumb"
+            :title="`作者作品 · @${authorQueueAuthor?.nickname || '抖音用户'}`"
+          >
+            作者作品 · @{{ authorQueueAuthor?.nickname || '抖音用户' }}
+          </span>
+          <div class="dy-player-hud" aria-hidden="true">
+            <span class="dy-player-hud-time">{{ clockText || '--:--:--' }}</span>
+            <span class="dy-player-hud-speed">↓ {{ speedText }}</span>
+          </div>
+        </div>
+      </template>
+      <template v-else>
+        <div class="dy-brand">
+          <span class="dy-brand-name">抖音</span>
+        </div>
+        <nav class="dy-top-actions vbox-toolbar" role="group" aria-label="快捷操作">
+          <button class="dy-top-icon-btn vbox-icon-btn" type="button" aria-label="热榜与搜索" title="热榜 · 搜索" @click="openSearch">
+            <AppIcon name="search" :size="20" />
+          </button>
+          <button class="dy-top-icon-btn vbox-icon-btn" type="button" aria-label="解析抖音链接" title="解析链接" @click="openPaste">
+            <AppIcon name="copy" :size="20" />
+          </button>
+          <button class="dy-top-icon-btn vbox-icon-btn" type="button" aria-label="最近观看" title="最近观看" @click="openHistory">
+            <AppIcon name="history" :size="20" />
+          </button>
+          <button
+            class="dy-top-icon-btn vbox-icon-btn"
+            :class="{ 'is-login': !loggedIn }"
+            type="button"
+            :aria-label="loggedIn ? '已登录抖音' : '登录抖音'"
+            :title="loggedIn ? '已登录' : '登录'"
+            @click="onLoginClick"
+          >
+            <AppIcon :name="loggedIn ? 'userCheck' : 'user'" :size="20" />
+          </button>
+        </nav>
+      </template>
     </header>
 
-    <div v-if="activeAweme && !activeAweme.isImage" class="dy-meta" data-vbox-controls-hover>
-      <div class="dy-author-line">
-        <span class="dy-author">@{{ activeAweme.author.nickname || '抖音用户' }}</span>
-        <span v-if="activeAweme.author.uniqueId" class="dy-unique-id">{{ activeAweme.author.uniqueId }}</span>
-        <span v-if="activeAweme.mix" class="dy-mix-chip">
-          <AppIcon name="playlist" :size="12" />
-          {{ activeAweme.mix.name || '合集' }}
-        </span>
-      </div>
-      <p
-        v-if="activeAweme.desc"
-        class="dy-desc"
-        :class="{ 'is-expanded': descExpanded }"
-        @click="descExpanded = !descExpanded"
-      >
-        {{ activeAweme.desc }}
-      </p>
-      <div v-if="activeAweme.hashtags.length" class="dy-tags">
-        <span v-for="tag in activeAweme.hashtags.slice(0, 6)" :key="tag" class="dy-tag">#{{ tag }}</span>
-      </div>
-      <div v-if="activeAweme.music" class="dy-music-line">
-        <AppIcon name="volume" :size="14" />
-        <span class="dy-music-marquee">
-          {{ activeAweme.music.title || '原声' }}<template v-if="activeAweme.music.author"> - {{ activeAweme.music.author }}</template>
-        </span>
-      </div>
-      <div class="dy-stats-line">
-        <span>{{ formatCount(activeAweme.stats.diggCount) }} 点赞</span>
-        <span>{{ formatCount(activeAweme.stats.commentCount) }} 评论</span>
-        <span>{{ formatCount(activeAweme.stats.shareCount) }} 分享</span>
-        <span v-if="activeAweme.createTime">{{ formatDate(activeAweme.createTime) }}</span>
-      </div>
+    <div
+      v-if="activeAweme && !activeAweme.isImage"
+      class="dy-meta"
+      :class="{ 'is-mix-detail': mixMode }"
+      data-vbox-controls-hover
+    >
+      <template v-if="mixMode && mixDetail">
+        <div class="dy-mix-info-block">
+          <template v-if="mixInfoView === 'mix'">
+            <div class="dy-mix-info-head">
+              <div class="dy-mix-title-row">
+                <button
+                  type="button"
+                  class="dy-mix-title dy-mix-title-btn"
+                  title="查看合集信息"
+                  aria-label="查看合集信息"
+                  @click="mixInfoOpen = true"
+                >
+                  {{ mixDetail.mix.name || '合集' }}
+                </button>
+              </div>
+            </div>
+            <p v-if="mixDetail.mix.desc" class="dy-mix-desc">{{ mixDetail.mix.desc }}</p>
+            <p class="dy-mix-facts">
+              {{ formatCount(mixDetail.playCount) }} 播放 · {{ formatCount(mixDetail.collectCount) }} 收藏<template v-if="mixDetail.mix.episodeCount > 0">
+                · 已更新 {{ mixDetail.mix.episodeCount }} 集</template>
+            </p>
+          </template>
+          <template v-else>
+            <div class="dy-mix-info-head">
+              <div class="dy-author-line">
+                <button
+                  class="dy-author dy-author-btn"
+                  type="button"
+                  title="查看作者主页"
+                  @click="openActiveAuthor"
+                >
+                  @{{ activeAweme.author.nickname || '抖音用户' }}
+                </button>
+                <span v-if="activeAweme.author.uniqueId" class="dy-unique-id">
+                  {{ activeAweme.author.uniqueId }}
+                </span>
+              </div>
+            </div>
+            <p
+              v-if="activeAweme.desc"
+              class="dy-desc"
+              :class="{ 'is-expanded': descExpanded }"
+              @click="descExpanded = !descExpanded"
+            >
+              {{ activeAweme.desc }}
+            </p>
+            <div v-if="activeAweme.hashtags.length" class="dy-tags">
+              <span v-for="tag in activeAweme.hashtags.slice(0, 6)" :key="tag" class="dy-tag vbox-tag">
+                #{{ tag }}
+              </span>
+            </div>
+            <div class="dy-stats-line">
+              <span v-if="activeAweme.durationSec > 0">{{ formatDuration(activeAweme.durationSec) }}</span>
+              <span v-if="activeAweme.createTime">{{ formatDate(activeAweme.createTime) }}</span>
+            </div>
+          </template>
+          <div v-if="mixEpisodes.length" class="dy-mix-episode-row">
+            <button
+              type="button"
+              class="dy-info-switch vbox-tag-button"
+              :aria-label="mixInfoView === 'mix' ? '查看本集信息' : '返回合集信息'"
+              @click="mixInfoView = mixInfoView === 'mix' ? 'episode' : 'mix'"
+            >
+              <AppIcon :name="mixInfoView === 'mix' ? 'film' : 'playlist'" :size="12" />
+              <span>{{ mixInfoView === 'mix' ? '本集信息' : '合集信息' }}</span>
+            </button>
+            <button
+              type="button"
+              class="dy-mix-episode-count"
+              :disabled="!mixEpisodes.length"
+              aria-label="打开选集"
+              title="打开选集"
+              @click="openEpisodeSheet"
+            >
+              <span>
+                第 {{ activeMixOrdinal }} 集<template v-if="mixTotalEpisodes > 0">
+                  / 共 {{ mixTotalEpisodes }} 集</template>
+              </span>
+              <AppIcon name="list" :size="12" />
+            </button>
+            <div
+              ref="mixStripEl"
+              class="dy-mix-strip"
+              @wheel="onMixStripWheel"
+            >
+              <div
+                class="dy-mix-strip-track"
+                :class="{ 'is-animating': mixStripAnimate }"
+                :style="{ transform: `translate3d(${-mixStripOffset}px, 0, 0)` }"
+              >
+                <button
+                  v-for="(episode, index) in mixEpisodes"
+                  :key="episode.id"
+                  type="button"
+                  class="dy-mix-chip-btn"
+                  :class="{ 'is-active': index === mixIndex }"
+                  :style="{ width: `${mixStripWidths[index] || 80}px` }"
+                  :aria-current="index === mixIndex ? 'true' : undefined"
+                  :title="mixEpisodeLabel(episode, index)"
+                  @click="selectMixEpisode(index)"
+                >
+                  <span class="dy-mix-chip-btn-text">{{ mixEpisodeLabel(episode, index) }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
+      <template v-else>
+        <div class="dy-author-line">
+          <button
+            class="dy-author dy-author-btn"
+            type="button"
+            title="查看作者主页"
+            @click="openActiveAuthor"
+          >
+            @{{ activeAweme.author.nickname || '抖音用户' }}
+          </button>
+          <span v-if="activeAweme.author.uniqueId" class="dy-unique-id">
+            {{ activeAweme.author.uniqueId }}
+          </span>
+          <button
+            v-if="activeAweme.mix"
+            class="dy-mix-chip is-clickable vbox-tag-button"
+            type="button"
+            :aria-label="`进入合集 ${activeAweme.mix.name || ''}`"
+            @click="openMixFromCurrent"
+          >
+            <AppIcon name="playlist" :size="12" />
+            <span>{{ activeAweme.mix.name || '合集' }}</span>
+            <AppIcon name="arrowRight" :size="11" />
+          </button>
+        </div>
+        <p
+          v-if="activeAweme.desc"
+          class="dy-desc"
+          :class="{ 'is-expanded': descExpanded }"
+          @click="descExpanded = !descExpanded"
+        >
+          {{ activeAweme.desc }}
+        </p>
+        <div v-if="activeAweme.hashtags.length" class="dy-tags">
+          <span v-for="tag in activeAweme.hashtags.slice(0, 6)" :key="tag" class="dy-tag vbox-tag">#{{ tag }}</span>
+        </div>
+        <div v-if="activeAweme.music" class="dy-music-line">
+          <AppIcon name="volume" :size="14" />
+          <span class="dy-music-marquee">
+            {{ activeAweme.music.title || '原声' }}<template v-if="activeAweme.music.author"> - {{ activeAweme.music.author }}</template>
+          </span>
+        </div>
+        <div class="dy-stats-line">
+          <span v-if="activeAweme.durationSec > 0">{{ formatDuration(activeAweme.durationSec) }}</span>
+          <span v-if="activeAweme.createTime">{{ formatDate(activeAweme.createTime) }}</span>
+        </div>
+      </template>
     </div>
 
     <aside v-if="activeAweme && !activeAweme.isImage" class="dy-rail" data-vbox-controls-hover>
-      <button class="dy-rail-item dy-rail-avatar" type="button" aria-label="作者信息" @click="showAuthorInfo">
+      <button class="dy-rail-item dy-rail-avatar" type="button" aria-label="作者主页" title="作者主页" @click="openActiveAuthor">
         <MediaCover
           :src="activeAweme.author.avatar"
           :alt="activeAweme.author.nickname || '作者'"
@@ -1223,25 +2231,34 @@ onBeforeUnmount(() => {
         />
       </button>
       <button class="dy-rail-item" type="button" aria-label="点赞" @click="onLikeClick">
-        <span class="dy-rail-icon"><AppIcon name="heart" :size="27" /></span>
+        <span class="dy-rail-icon"><AppIcon name="heart" :size="20" /></span>
         <span class="dy-rail-count">{{ formatCount(activeAweme.stats.diggCount) }}</span>
       </button>
       <button class="dy-rail-item" type="button" aria-label="评论" @click="openComments">
-        <span class="dy-rail-icon"><AppIcon name="message" :size="27" /></span>
+        <span class="dy-rail-icon"><AppIcon name="message" :size="19" /></span>
         <span class="dy-rail-count">{{ formatCount(activeAweme.stats.commentCount) }}</span>
       </button>
-      <button class="dy-rail-item" type="button" aria-label="复制链接" @click="copyActiveLink">
-        <span class="dy-rail-icon"><AppIcon name="copy" :size="25" /></span>
+      <button class="dy-rail-item" type="button" aria-label="分享" title="复制作品链接并分享" @click="copyActiveLink">
+        <span class="dy-rail-icon"><AppIcon name="forward" :size="19" /></span>
         <span class="dy-rail-count">分享</span>
       </button>
       <button
-        v-if="activeAweme.music?.cover"
+        v-if="activeAweme.music"
         class="dy-rail-item dy-music-disc"
         type="button"
-        aria-label="背景音乐"
-        @click="showAuthorInfo"
+        :aria-label="`配乐：${activeMusicLabel}`"
+        @click="openMusicSheet"
       >
-        <MediaCover :src="activeAweme.music.cover" :alt="activeAweme.music.title || '背景音乐'" ratio="1 / 1" />
+        <MediaCover
+          :src="activeAweme.music.cover"
+          :alt="activeMusicLabel || '背景音乐'"
+          ratio="1 / 1"
+          :fallback-text="(activeAweme.music.title || '乐').slice(0, 1)"
+        />
+        <span class="dy-music-tip" aria-hidden="true">
+          <strong>{{ activeAweme.music.title || '原声' }}</strong>
+          <span v-if="activeAweme.music.author">{{ activeAweme.music.author }}</span>
+        </span>
       </button>
     </aside>
 
@@ -1252,11 +2269,11 @@ onBeforeUnmount(() => {
         <p v-if="activeAweme.desc" class="dy-image-desc">{{ activeAweme.desc }}</p>
       </div>
       <div class="dy-image-actions">
-        <button class="dy-icon-btn" type="button" aria-label="评论" @click="openComments">
+        <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="评论" @click="openComments">
           <AppIcon name="message" :size="20" /> {{ formatCount(activeAweme.stats.commentCount) }}
         </button>
-        <button class="dy-icon-btn" type="button" aria-label="复制链接" @click="copyActiveLink">
-          <AppIcon name="copy" :size="20" /> 分享
+        <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="分享" @click="copyActiveLink">
+          <AppIcon name="forward" :size="20" /> 分享
         </button>
       </div>
       <template v-if="activeAweme.images.length > 1">
@@ -1268,19 +2285,19 @@ onBeforeUnmount(() => {
         </button>
       </template>
       <div class="dy-image-bottom-rail">
-        <button class="dy-pill" type="button" @click="openComments">
+        <button class="dy-pill vbox-btn vbox-btn--sm" type="button" @click="openComments">
           <AppIcon name="message" :size="15" /> 评论
         </button>
-        <button class="dy-pill" type="button" @click="openSearch">
+        <button class="dy-pill vbox-btn vbox-btn--sm" type="button" @click="openSearch">
           <AppIcon name="search" :size="15" /> 搜索
         </button>
-        <button class="dy-pill" type="button" @click="openHistory">
+        <button class="dy-pill vbox-btn vbox-btn--sm" type="button" @click="openHistory">
           <AppIcon name="history" :size="15" /> 最近
         </button>
       </div>
     </div>
 
-    <div v-if="activeImage" class="dy-sr-only" aria-live="polite">图文作品</div>
+    <div v-if="activeImage" class="dy-sr-only vbox-sr-only" aria-live="polite">图文作品</div>
 
     <CommentDrawer
       :open="commentsOpen"
@@ -1288,8 +2305,54 @@ onBeforeUnmount(() => {
       :comment-count="activeAweme?.stats.commentCount || 0"
       :logged-in="loggedIn"
       :request="request"
+      :context="commentContext"
       @close="commentsOpen = false"
       @login="openLogin"
+      @open-author="onOpenCommentAuthor"
+    />
+
+    <AuthorSheet
+      :open="authorOpen"
+      :author="authorTarget"
+      :request="request"
+      :logged-in="loggedIn"
+      :mix="authorMix"
+      @close="authorOpen = false"
+      @login="openLogin"
+      @open-mix="onOpenMixFromAuthor"
+      @play-post="onPlayAuthorPost"
+    />
+
+    <MusicSheet
+      :open="musicOpen"
+      :music="musicTarget"
+      :request="request"
+      @close="musicOpen = false"
+      @select-aweme="onSelectMusicAweme"
+    />
+
+    <EpisodeSheet
+      :open="episodesOpen"
+      :episodes="mixEpisodes"
+      :active-index="mixIndex"
+      :mix-title="mixDetail?.mix.name || ''"
+      :mix-cover="mixDetail?.mix.cover || ''"
+      :mix-desc="mixDetail?.mix.desc || ''"
+      :episode-count="mixTotalEpisodes"
+      :progress="episodeProgress"
+      :has-more="mixHasMore"
+      :loading-more="mixLoadingMore"
+      @close="episodesOpen = false"
+      @select="selectMixEpisode"
+      @load-more="loadMoreMix"
+    />
+
+    <MixInfoSheet
+      :open="mixInfoOpen"
+      :detail="mixDetail"
+      @close="mixInfoOpen = false"
+      @open-author="openAuthor"
+      @open-episodes="openEpisodeSheet"
     />
 
     <SearchPanel
@@ -1308,7 +2371,7 @@ onBeforeUnmount(() => {
       <form class="dy-paste-dialog" role="dialog" aria-label="解析抖音链接" @submit.prevent="submitPaste">
         <header class="dy-dialog-header">
           <strong>解析抖音链接</strong>
-          <button class="dy-icon-btn" type="button" aria-label="关闭" @click="closePaste">
+          <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="关闭" @click="closePaste">
             <AppIcon name="close" :size="18" />
           </button>
         </header>
@@ -1322,8 +2385,8 @@ onBeforeUnmount(() => {
         ></textarea>
         <div v-if="pasteError" class="dy-form-error" role="alert">{{ pasteError }}</div>
         <footer class="dy-dialog-footer">
-          <button class="dy-secondary-btn" type="button" :disabled="pasteLoading" @click="closePaste">取消</button>
-          <button class="dy-primary-btn" type="submit" :disabled="pasteLoading">
+          <button class="dy-secondary-btn vbox-btn" type="button" :disabled="pasteLoading" @click="closePaste">取消</button>
+          <button class="dy-primary-btn vbox-btn vbox-btn--primary" type="submit" :disabled="pasteLoading">
             {{ pasteLoading ? '解析中…' : '解析并播放' }}
           </button>
         </footer>
@@ -1334,46 +2397,48 @@ onBeforeUnmount(() => {
       <section class="dy-history-sheet" role="dialog" aria-label="最近观看">
         <header class="dy-dialog-header">
           <strong>最近观看</strong>
-          <button class="dy-icon-btn" type="button" aria-label="关闭" @click="historyOpen = false">
+          <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="关闭" @click="historyOpen = false">
             <AppIcon name="close" :size="18" />
           </button>
         </header>
-        <div v-if="historyLoading" class="dy-drawer-state">
-          <AppIcon name="loader" :size="22" />
+        <div v-if="historyLoading" class="dy-drawer-state vbox-empty vbox-empty--plain">
+          <AppIcon name="loader" :size="16" class="dy-spin" />
           <span>正在读取最近观看…</span>
         </div>
-        <div v-else-if="!historyRecords.length" class="dy-drawer-state">
+        <div v-else-if="!historyRecords.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
           <AppIcon name="history" :size="24" />
           <strong>还没有观看记录</strong>
           <span>观看视频超过几秒后会自动记录，方便下次继续播放。</span>
         </div>
-        <ul v-else class="dy-history-list">
-          <li v-for="record in historyRecords" :key="record.id">
-            <button class="dy-history-item" type="button" @click="selectHistory(record)">
-              <div class="dy-history-cover">
-                <MediaCover :src="record.cover" :alt="record.desc || '视频'" ratio="3 / 4" fill />
-              </div>
-              <div class="dy-history-info">
-                <p class="dy-history-desc">{{ record.desc || '无标题作品' }}</p>
-                <span class="dy-history-author">@{{ record.authorName || '抖音用户' }}</span>
-                <div class="dy-history-progress">
-                  <div
-                    class="dy-history-progress-fill"
-                    :style="{ width: `${record.durationSec > 0 ? Math.min(100, Math.round((record.positionSec / record.durationSec) * 100)) : 0}%` }"
-                  ></div>
+        <ElScrollbar v-else class="dy-history-scroll" max-height="52vh">
+          <ul class="dy-history-list">
+            <li v-for="record in historyRecords" :key="record.id">
+              <button class="dy-history-item" type="button" @click="selectHistory(record)">
+                <div class="dy-history-cover">
+                  <MediaCover :src="record.cover" :alt="record.desc || '视频'" ratio="3 / 4" fill />
                 </div>
-                <span class="dy-history-time">
-                  {{ formatClock(record.positionSec) }} / {{ formatDuration(record.durationSec) }}
-                </span>
-              </div>
-            </button>
-          </li>
-        </ul>
+                <div class="dy-history-info">
+                  <p class="dy-history-desc">{{ record.desc || '无标题作品' }}</p>
+                  <span class="dy-history-author">@{{ record.authorName || '抖音用户' }}</span>
+                  <div class="dy-history-progress">
+                    <div
+                      class="dy-history-progress-fill"
+                      :style="{ width: `${record.durationSec > 0 ? Math.min(100, Math.round((record.positionSec / record.durationSec) * 100)) : 0}%` }"
+                    ></div>
+                  </div>
+                  <span class="dy-history-time">
+                    {{ formatClock(record.positionSec) }} / {{ formatDuration(record.durationSec) }}
+                  </span>
+                </div>
+              </button>
+            </li>
+          </ul>
+        </ElScrollbar>
         <footer class="dy-dialog-footer">
-          <button class="dy-secondary-btn" type="button" :disabled="!historyRecords.length" @click="clearHistory">
+          <button class="dy-secondary-btn vbox-btn" type="button" :disabled="!historyRecords.length" @click="clearHistory">
             清空记录
           </button>
-          <button class="dy-primary-btn" type="button" @click="historyOpen = false">关闭</button>
+          <button class="dy-primary-btn vbox-btn vbox-btn--primary" type="button" @click="historyOpen = false">关闭</button>
         </footer>
       </section>
     </div>

@@ -10,6 +10,9 @@
 - **`cv-cat/DouYin_Spider`**（未声明许可证）
   - 仅用于核对抖音 Web 接口参数、Cookie/UIFID 风控行为与 `x-secsdk-web-signature` 预映像规则；未复制其源代码。
 
+- **`yt-dlp/yt-dlp` PR #17826**（Unlicense）
+  - 参考了其用 `x-tt-trace-host` 响应头作为 uifid 免读 UIFID Cookie 的思路；`src/services/websign.ts` 为独立 TypeScript 实现。
+
 - **`margbug01/MyDouyin`**（Apache License 2.0）
   - 用于核对抖音与红果客户端的功能范围和产品形态；未复制其源代码。
 

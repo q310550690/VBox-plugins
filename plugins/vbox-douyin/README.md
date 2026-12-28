@@ -1,16 +1,18 @@
 # 抖音（VBox 插件）
 
-VBox 应用型插件，插件 id：`com.example.vbox-douyin`。基于红果短剧插件的架构与 VBox SDK 能力实现的沉浸式抖音视频流：无需登录即可浏览相关推荐、播放视频、解析分享链接；登录后可继续使用搜索、评论等需要会话的功能。
+VBox 应用型插件，插件 id：`com.example.vbox-douyin`。基于红果短剧插件的架构与 VBox SDK 能力实现的沉浸式抖音视频流：无需登录即可浏览相关推荐、播放视频、解析分享链接、查看合集/评论/作者公开资料；登录后可继续使用需要会话的搜索功能。
 
 ## 功能
 
 - **沉浸式推荐视频流**：通过公开的 `/aweme/v1/web/aweme/related/` 接口获取推荐作品（`a_bogus` + `msToken` 签名，无需登录），上下滚轮 / 拖拽 / 方向键切换视频，自动链式加载更多并去重；支持视频与图文作品。
-- **宿主原生播放**：使用 `vbox.player.play` + `element`（`player.embed`）内嵌 libmpv 播放，跟随 VBox 原版 `vbox.player.controls` 控制条（播放、清晰度、mini-progress、弹幕、音量、全屏）；抖音直链为明文 MP4，不需要 CENC 解密；若后续遇到加密源可沿用红果的 `decryptKey` 方案。
+- **宿主原生播放**：使用 `vbox.player.play` + `element`（`player.embed`）内嵌 libmpv 播放，跟随 VBox 原版 `vbox.player.controls` 控制条（上一个/下一个视频、播放、清晰度、mini-progress、弹幕、弹幕输入框、音量、全屏）；抖音直链为明文 MP4，不需要 CENC 解密；若后续遇到加密源可沿用红果的 `decryptKey` 方案。
+- **合集 / 短剧式详情**：通过公开 legacy 接口 `/aweme/v1/mix/detail/` 与 `/aweme/v1/mix/aweme/` 获取合集信息与分集（`aid=1128`，无需登录）；点击合集标签进入详情模式，顶栏左侧为退出按钮与「剧集详情 ·《标题》」，右侧显示宿主当前时间与实时网速 HUD（对齐红果详情）；左下默认只显示合集信息块（紧凑的合集标题可点击打开合集信息、合集简介、播放/收藏事实信息）与紧贴进度条上方的横向选集条；选集条最前方为胶囊切换按钮（「本集信息」/「合集信息」），紧接「第 X 集 / 共 Y 集」选集按钮与横向选集条，两种视图只显示一块信息；点击作者名打开作者主页，支持底部选集面板与加载更多分集。
 - **清晰度选择**：从作品 `video.bit_rate` 解析实际清晰度（按分辨率/编码去重），默认优先最高分辨率的 H.264；分享页仅有 `play_addr` 时提供转换后的无水印默认清晰度。
 - **分享链接解析**：支持粘贴抖音分享文案、短链（`v.douyin.com`）、视频/图文链接或作品 ID；短链按 Location 逐跳解析，详情从公开分享页 SSR（`_ROUTER_DATA`）解析，无需登录。
 - **搜索与热榜**：热榜来自 `/aweme/v1/web/hot/search/list/`（无需登录）；搜索使用 `/aweme/v1/web/general/search/single/`，抖音要求登录后搜索，未登录时会提示去登录（`vbox.auth.openLogin`）。
-- **评论抽屉**：调用 `/aweme/v1/web/comment/list/`，只读展示评论与点赞/回复数；评论接口在游客或风控状态下可能返回空响应，此时显示需要登录的提示而不是报错。
-- **弹幕**：尝试从 `/aweme/v1/web/danmaku/get_v2/` 读取弹幕并通过宿主 `vbox.danmaku` 叠加；接口没有返回数据时不绘制弹幕与高能曲线。
+- **评论与作者主页**：调用公开 legacy 接口 `/web/api/v2/comment/list/` 与 `/web/api/v2/user/info/`，无需登录即可展示真实热门评论、评论作者与作者资料；作者主页在名称下方一行展示关注/粉丝/获赞/作品数，下方 3 列封面网格展示作者公开作品，点击作品进入作者作品播放队列（上下切换、退出返回推荐）；点击评论作者可打开作者资料抽屉。
+- **配乐与同配乐视频**：右下角旋转唱片悬停显示配乐标题/作者，点击打开配乐抽屉，通过签名 Web 接口 `/aweme/v1/web/music/aweme/` 分页展示使用该配乐的视频（3 列封面网格，点击即可播放）；右侧互动栏承担点赞/评论/分享，左下元信息不再重复显示互动数字。
+- **弹幕与弹幕输入框**：尝试从 `/aweme/v1/web/danmaku/get_v2/` 读取弹幕并通过宿主 `vbox.danmaku` 叠加；底部控制条提供抖音风格弹幕输入框，提交后通过 `send-danmaku` action 回调插件。由于抖音写接口需要客户端签名，当前版本仅支持弹幕浏览并给出诚实提示。
 - **进度条扩展**：高能进度条 `highlightPoints` 仅由真实弹幕分布计算，无有效弹幕时为空；章节 `chapters` 仅在作品接口返回 `chapter_list` 时解析透传，绝不合成章节。
 - **最近观看**：本地记录写入 `vbox.storage`（`douyin.watch.v1`，最多 24 条，不存敏感信息），并同步调用 `vbox.history.record`；最近观看面板可直接恢复作品与进度。
 
@@ -18,15 +20,16 @@ VBox 应用型插件，插件 id：`com.example.vbox-douyin`。基于红果短�
 
 - 插件通过 `vbox.auth.openLogin` 打开 `https://www.douyin.com/` 登录窗口，Cookie 由宿主按插件隔离容器管理并自动附带，插件无法读取或手动设置 Cookie。
 - 不依赖 Node.js / Python / 外部解析服务，全部网络请求通过 `vbox.net.request` 发出。
-- VBox SDK 当前没有 WebSocket 能力，因此**不提供**直播监听、私信等实时功能；写操作（点赞/评论/收藏）也未接入。
-- 抖音接口风控与签名算法可能变化；`a_bogus` 实现来自 Evil0ctal v5（2026-09 逆向版本），如果接口失效需要同步更新签名层。
+- VBox SDK 当前没有 WebSocket 能力，因此**不提供**直播监听、私信等实时功能；写操作（点赞/评论发布/收藏/关注）需要 `d_trait` / `bd-ticket-guard` / CSRF 等客户端签名，插件无法生成有效签名，因此不伪造成功提示，只展示公开数据并引导到抖音客户端/网页版操作。
+- 作者作品列表使用 `/aweme/v1/web/aweme/post/`：插件先请求公开的 `/ttwid/register` 让宿主隔离 Cookie 容器写入 `ttwid`，再用响应头 `x-tt-trace-host` 作为访客标识计算 `x-secsdk-web-signature`（插件不读取或设置 Cookie）；游客态翻页时抖音可能只返回 `{ status_code: 0 }`，此时 UI 会如实提示更多作品需登录抖音或在抖音 App 查看（登录后使用宿主会话继续尝试翻页）。
+- 抖音接口风控与签名算法可能变化；`a_bogus` 实现来自 Evil0ctal v5（2026-09 逆向版本），`x-secsdk-web-signature` 使用 webSign 固定盐值；如果接口失效需要同步更新签名层。
 
 ## 开发与验证
 
 ```powershell
 cd plugins/vbox-douyin
 npm ci
-npm test                  # 离线单测：a_bogus / 链接解析 / 归一化 / 推荐队列 / 高能进度条
+npm test                  # 离线单测：a_bogus / 链接解析 / 归一化 / 推荐队列 / 高能进度条 / 合集与 legacy 接口 / 作者作品与 webSign
 npm run build             # vue-tsc 类型检查 + Vite 构建
 node tests/audit-dist.mjs # 构建产物审计
 npm run package           # 生成 vbox-douyin-1.0.0.vboxpkg
@@ -37,10 +40,10 @@ npm run dev               # 本地开发服务 http://127.0.0.1:15274
 
 - `src/protocol/`：`abogus.ts`（a_bogus 纯 TS 实现，使用 `vbox.crypto.sm3`）、`device.ts`（浏览器指纹、`msToken`、`verifyFp`、查询编码）、`links.ts`（分享文案/链接/ID 解析）。
 - `src/api/`：`endpoints.ts`（接口路径与 URL 工具）、`normalize.ts`（分享页 SSR、推荐、评论、弹幕、热榜、搜索解析）、`types.ts`。
-- `src/services/`：`http.ts`（宿主网络适配与签名请求）、`feed.ts`（相关推荐链式队列）、`detail.ts`（短链与分享页详情）、`hot.ts`、`search.ts`、`comments.ts`、`danmaku.ts`、`highlights.ts`、`watch.ts`。
-- `src/pages/HomePage.vue`：沉浸式播放、控制条、弹幕、搜索/评论/解析/最近观看浮层。
-- `src/components/`：`AppIcon`、`MediaCover`、`CommentDrawer`、`SearchPanel`。
-- `tests/`：离线单测、Node 侧 `vbox.crypto` 实现、`audit-dist.mjs`。
+- `src/services/`：`http.ts`（宿主网络适配与签名请求）、`websign.ts`（webSign 签名与 `x-tt-trace-host` 获取）、`legacy.ts`（公开 legacy 接口请求）、`feed.ts`（相关推荐链式队列）、`detail.ts`（短链与分享页详情）、`mix.ts`（合集详情与分集）、`users.ts`（作者公开资料与作品列表）、`hot.ts`、`search.ts`、`comments.ts`、`danmaku.ts`、`highlights.ts`、`watch.ts`。
+- `src/pages/HomePage.vue`：沉浸式播放、合集详情/选集、控制条、弹幕、搜索/评论/作者/解析/最近观看浮层。
+- `src/components/`：`AppIcon`、`MediaCover`、`CommentDrawer`、`AuthorSheet`、`EpisodeSheet`、`MixInfoSheet`、`SearchPanel`。
+- `tests/`：离线单测（含 `author-posts.test.ts`）、Node 侧 `vbox.crypto` 实现、`audit-dist.mjs`。
 
 ## 许可
 

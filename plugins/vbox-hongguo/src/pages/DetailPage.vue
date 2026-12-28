@@ -1418,7 +1418,8 @@ onBeforeUnmount(() => {
                   :loading="danmakuSending"
                   @click="sendCurrentDanmaku"
                 >
-                  发送弹幕
+                  <AppIcon v-if="!danmakuSending" name="send" :size="14" />
+                  <span>发送弹幕</span>
                 </ElButton>
               </template>
               <ElButton v-else size="small" @click="goMine">
@@ -1481,7 +1482,8 @@ onBeforeUnmount(() => {
                   class="comment-submit"
                   :loading="commentPublishing"
                 >
-                  发表评论
+                  <AppIcon v-if="!commentPublishing" name="send" :size="14" />
+                  <span>发表评论</span>
                 </ElButton>
               </div>
             </form>

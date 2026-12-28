@@ -4,7 +4,9 @@
 import { uriPlayUrl, watermarkFreePlayUrl } from './endpoints'
 import type {
   DouyinAuthor,
+  DouyinAuthorPostPage,
   DouyinAweme,
+  DouyinMusicPostPage,
   DouyinChapter,
   DouyinComment,
   DouyinCommentPage,
@@ -13,6 +15,9 @@ import type {
   DouyinHotBoard,
   DouyinHotItem,
   DouyinImage,
+  DouyinMix,
+  DouyinMixAwemePage,
+  DouyinMixDetail,
   DouyinMusic,
   DouyinSearchPage,
   DouyinStream,
@@ -76,8 +81,41 @@ export function parseAuthor(raw: unknown): DouyinAuthor {
     uniqueId: text(node.unique_id || node.uniqueId, 60).replace(/^@/, ''),
     signature: text(node.signature || node.desc, 300),
     avatar: imageUrl(node.avatar_thumb, node.avatar_medium, node.avatar_larger, node.avatar, node.avatar_url),
-    followerCount: integer(node.follower_count ?? node.followers_count ?? node.mplatform_followers_count),
+    // Aweme author objects often carry follower_count=0 with the real total in
+    // mplatform_followers_count; legacy user_info only exposes the latter.
+    followerCount: Math.max(
+      integer(node.follower_count),
+      integer(node.followers_count),
+      integer(node.mplatform_followers_count),
+    ),
     awemeCount: integer(node.aweme_count ?? node.awemeCount),
+    followingCount: integer(node.following_count ?? node.followingCount),
+    totalFavorited: integer(node.total_favorited ?? node.totalFavorited),
+    verify: text(node.custom_verify || node.enterprise_verify_reason || node.verify, 80),
+  }
+}
+
+function parseMixNode(raw: unknown): DouyinMix | null {
+  const node = asObject(raw)
+  if (!node) return null
+  const id = scalar(node.mix_id) || scalar(node.mixId)
+  if (!id) return null
+  const statis = asObject(node.statis) || asObject(node.stats) || {}
+  const episodeCount =
+    integer(statis.updated_to_episode) ||
+    integer(statis.updatedToEpisode) ||
+    integer(node.episode_count) ||
+    integer(node.episodeCount)
+  return {
+    id,
+    name: text(node.mix_name || node.name, 80),
+    desc: text(node.desc, 1000),
+    cover: imageUrl(node.cover_url, node.cover, node.share_info?.cover),
+    episodeCount,
+    shareUrl:
+      scalar(node.share_url) ||
+      scalar(node.shareUrl) ||
+      `https://www.douyin.com/collection/${id}`,
   }
 }
 
@@ -85,7 +123,7 @@ function codecLabel(gear: Json): string {
   return gear.is_h265 || gear.is_h265 === 1 ? 'H.265' : 'H.264'
 }
 
-function parseStreams(raw: Json, source: 'related' | 'share'): DouyinStream[] {
+function parseStreams(raw: Json, source: 'related' | 'share' | 'post'): DouyinStream[] {
   const video = asObject(raw.video) ?? {}
   const best = new Map<string, DouyinStream>()
   for (const entry of asArray(video.bit_rate)) {
@@ -230,7 +268,7 @@ function parseHashtags(raw: Json): string[] {
   return tags
 }
 
-export function normalizeAweme(raw: unknown, source: 'related' | 'share'): DouyinAweme | null {
+export function normalizeAweme(raw: unknown, source: 'related' | 'share' | 'post'): DouyinAweme | null {
   const node = asObject(raw)
   if (!node) return null
   const id = scalar(node.aweme_id) || scalar(node.aweme_id_str) || scalar(node.group_id)
@@ -244,7 +282,7 @@ export function normalizeAweme(raw: unknown, source: 'related' | 'share'): Douyi
   const playUri = scalar(playAddr?.uri)
   const streams = parseStreams(node, source)
   const statsNode = asObject(node.statistics) ?? {}
-  const mixNode = asObject(node.mix_info)
+  const mix = parseMixNode(node.mix_info)
   const description = text(node.desc, 1000)
   const isImage = images.length > 0
   const cover =
@@ -272,11 +310,210 @@ export function normalizeAweme(raw: unknown, source: 'related' | 'share'): Douyi
     },
     hashtags: parseHashtags(node),
     chapters: parseChapters(node, durationSec),
-    mix: mixNode && scalar(mixNode.mix_id)
-      ? { id: scalar(mixNode.mix_id), name: text(mixNode.mix_name, 80) }
-      : null,
+    mix,
+    episodeInMix: 0,
+    shareUrl: text(node.share_url, 500),
     isImage,
     source,
+  }
+}
+
+function parseAwemeListPage(
+  root: Record<string, any>,
+  cursorValue: unknown,
+): { items: DouyinAweme[]; restricted: boolean; hasMore: boolean } {
+  const rawList = Array.isArray(root.aweme_list) ? root.aweme_list : null
+  if (!rawList) return { items: [], restricted: true, hasMore: false }
+  const items: DouyinAweme[] = []
+  const seen = new Set<string>()
+  for (const entry of rawList) {
+    const aweme = normalizeAweme(entry, 'post')
+    if (!aweme || seen.has(aweme.id)) continue
+    seen.add(aweme.id)
+    items.push(aweme)
+  }
+  const cursor = numeric(cursorValue)
+  return {
+    items,
+    restricted: false,
+    hasMore: Boolean(numeric(root.has_more)) && items.length > 0 && cursor > 0,
+  }
+}
+
+export interface MusicPostsParseResult {
+  page: DouyinMusicPostPage
+  statusCode: number
+  statusMessage: string
+}
+
+export function parseMusicAwemeResponse(rootJson: unknown): MusicPostsParseResult {
+  const root = asObject(rootJson) ?? {}
+  const statusCode = numeric(root.status_code)
+  const statusMessage = text(root.status_msg || root.statusMsg, 160)
+  if (statusCode !== 0) {
+    return {
+      page: { items: [], cursor: 0, hasMore: false, restricted: false },
+      statusCode,
+      statusMessage,
+    }
+  }
+  const parsed = parseAwemeListPage(root, root.cursor ?? root.max_cursor)
+  const cursorRaw = root.cursor ?? root.max_cursor
+  const cursor = numeric(cursorRaw)
+  return {
+    page: {
+      items: parsed.items,
+      cursor: cursor > 0 ? cursor : 0,
+      hasMore: parsed.hasMore && parsed.items.length > 0,
+      restricted: parsed.restricted,
+    },
+    statusCode: 0,
+    statusMessage,
+  }
+}
+
+export interface AuthorPostsParseResult {
+  page: DouyinAuthorPostPage
+  statusCode: number
+  statusMessage: string
+}
+
+export function parseAuthorPostsResponse(rootJson: unknown): AuthorPostsParseResult {
+  const root = asObject(rootJson) ?? {}
+  const statusCode = numeric(root.status_code)
+  const statusMessage = text(root.status_msg || root.statusMsg, 160)
+  const emptyPage = (restricted: boolean): DouyinAuthorPostPage => ({
+    items: [],
+    cursor: 0,
+    hasMore: false,
+    restricted,
+  })
+  if (statusCode !== 0) {
+    return { page: emptyPage(false), statusCode, statusMessage }
+  }
+  const cursorRaw = root.max_cursor ?? root.cursor
+  const parsed = parseAwemeListPage(root, cursorRaw)
+  if (parsed.restricted) {
+    // Douyin answers later pages with a bare {"status_code":0} when guest
+    // access is limited; treat it as end-of-list rather than an error.
+    return { page: emptyPage(true), statusCode: 0, statusMessage }
+  }
+  const cursor = numeric(cursorRaw)
+  return {
+    page: {
+      items: parsed.items,
+      cursor: cursor > 0 ? cursor : 0,
+      hasMore: parsed.hasMore,
+      restricted: false,
+    },
+    statusCode: 0,
+    statusMessage,
+  }
+}
+
+function parseEpisodeMap(value: unknown): Map<string, number> {
+  let source: unknown = value
+  if (typeof source === 'string' && source.trim()) {
+    try {
+      source = JSON.parse(source)
+    } catch {
+      source = null
+    }
+  }
+  const map = new Map<string, number>()
+  const node = asObject(source)
+  if (!node) return map
+  for (const [key, raw] of Object.entries(node)) {
+    const episode = integer(raw)
+    if (key && episode > 0) map.set(key, episode)
+  }
+  return map
+}
+
+export interface MixAwemeParseResult {
+  page: DouyinMixAwemePage
+  statusCode: number
+  statusMessage: string
+}
+
+export function parseMixAwemeResponse(rootJson: unknown): MixAwemeParseResult {
+  const root = asObject(rootJson) ?? {}
+  const statusCode = numeric(root.status_code)
+  const statusMessage = text(root.status_msg, 120)
+  if (statusCode !== 0) {
+    return {
+      page: { items: [], cursor: 0, hasMore: false },
+      statusCode,
+      statusMessage,
+    }
+  }
+  const episodeMap = parseEpisodeMap(root.item_id_to_episode)
+  const items: DouyinAweme[] = []
+  const seen = new Set<string>()
+  for (const entry of asArray(root.aweme_list)) {
+    const aweme = normalizeAweme(entry, 'related')
+    if (!aweme || seen.has(aweme.id)) continue
+    const node = asObject(entry) ?? {}
+    const mapped =
+      episodeMap.get(aweme.id) ||
+      integer(asObject(node.mix_info)?.episode_number) ||
+      integer(asObject(node.mix_info)?.episodeNumber)
+    if (mapped > 0) aweme.episodeInMix = mapped
+    seen.add(aweme.id)
+    items.push(aweme)
+  }
+  if (items.some((item) => item.episodeInMix > 0)) {
+    items.sort((left, right) => {
+      const a = left.episodeInMix || Number.MAX_SAFE_INTEGER
+      const b = right.episodeInMix || Number.MAX_SAFE_INTEGER
+      return a - b
+    })
+  }
+  const cursor = Math.max(0, Math.floor(numeric(root.cursor)))
+  const hasMore = Boolean(numeric(root.has_more))
+  return {
+    page: { items, cursor, hasMore },
+    statusCode,
+    statusMessage,
+  }
+}
+
+export interface MixDetailParseResult {
+  detail: DouyinMixDetail | null
+  statusCode: number
+  statusMessage: string
+}
+
+export function parseMixDetailResponse(rootJson: unknown): MixDetailParseResult {
+  const root = asObject(rootJson) ?? {}
+  const statusCode = numeric(root.status_code)
+  const statusMessage = text(root.status_msg, 120)
+  if (statusCode !== 0) {
+    return { detail: null, statusCode, statusMessage }
+  }
+  const node = asObject(root.mix_info)
+  const mix = parseMixNode(node)
+  if (!node || !mix) {
+    return { detail: null, statusCode, statusMessage }
+  }
+  const statis = asObject(node.statis) || asObject(node.stats) || {}
+  const updatedEpisode =
+    integer(statis.updated_to_episode) ||
+    integer(statis.updatedToEpisode) ||
+    mix.episodeCount
+  if (updatedEpisode > mix.episodeCount) mix.episodeCount = updatedEpisode
+  const authorRaw = asObject(node.author)
+  const author = authorRaw ? parseAuthor(authorRaw) : null
+  return {
+    detail: {
+      mix,
+      author: author && (author.nickname || author.secUid) ? author : null,
+      playCount: integer(statis.play_vv ?? statis.playCount),
+      collectCount: integer(statis.collect_vv ?? statis.collectCount),
+      updatedEpisode,
+    },
+    statusCode,
+    statusMessage,
   }
 }
 
@@ -418,8 +655,12 @@ export function parseComments(rootJson: unknown): DouyinCommentPage {
       id: id || `${items.length}`,
       text: content,
       authorName: text(user.nickname || user.unique_id, 60),
+      authorSecUid: scalar(user.sec_uid) || scalar(user.secUid),
+      authorUid: scalar(user.uid) || scalar(user.user_id),
+      authorUniqueId: text(user.unique_id || user.uniqueId, 60).replace(/^@/, ''),
       avatar: imageUrl(user.avatar_thumb, user.avatar_medium, user.avatar_larger),
-      createdAt: integer(node.create_time),
+      // Legacy share API uses camelCase `createTime`; web API uses `create_time`.
+      createdAt: integer(node.create_time ?? node.createTime),
       likes: integer(node.digg_count),
       replyCount: integer(node.reply_comment_total ?? node.reply_count),
       ipLabel: text(node.ip_label, 30),
@@ -493,9 +734,11 @@ export function parseSearchResponse(rootJson: unknown): DouyinSearchPage {
 
 export function parseUserProfile(rootJson: unknown): DouyinAuthor | null {
   const root = asObject(rootJson) ?? {}
-  const user = asObject(root.user)
+  const user = asObject(root.user_info) || asObject(root.user)
   if (!user) return null
-  return parseAuthor(user)
+  const author = parseAuthor(user)
+  if (!author.nickname && !author.secUid && !author.uid) return null
+  return author
 }
 
 export function responseMessage(rootJson: unknown): { statusCode: number; message: string } {

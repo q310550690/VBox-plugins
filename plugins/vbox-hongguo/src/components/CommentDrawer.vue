@@ -480,7 +480,8 @@ onBeforeUnmount(() => {
             ></textarea>
             <span class="hg-comment-count">{{ Array.from(commentText).length }}/500</span>
             <button type="submit" class="hg-primary-btn" :disabled="publishing">
-              {{ publishing ? '发布中…' : '发布评论' }}
+              <AppIcon name="send" :size="14" />
+              <span>{{ publishing ? '发布中…' : '发布评论' }}</span>
             </button>
           </form>
         </template>
@@ -506,7 +507,8 @@ onBeforeUnmount(() => {
               autocomplete="off"
             />
             <button type="submit" class="hg-primary-btn" :disabled="danmakuBusy">
-              {{ danmakuBusy ? '发送中…' : '发送' }}
+              <AppIcon name="send" :size="14" />
+              <span>{{ danmakuBusy ? '发送中…' : '发送' }}</span>
             </button>
           </div>
           <p class="hg-danmaku-hint">

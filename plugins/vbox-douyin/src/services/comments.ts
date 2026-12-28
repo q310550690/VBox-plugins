@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { PATHS, QUERY_DEFAULTS } from '../api/endpoints'
+// Public comment list via the legacy share endpoint (works without login).
 import { parseComments } from '../api/normalize'
 import type { DouyinCommentPage } from '../api/types'
-import { DouyinError, signedGet, standardWebParams, type DouyinRequest } from './http'
+import { DouyinError, type DouyinRequest } from './http'
+import { legacyGetJson, legacyWebParams } from './legacy'
 
 export interface CommentLoadResult {
   page: DouyinCommentPage
@@ -14,27 +15,22 @@ export async function loadComments(
   request: DouyinRequest,
   awemeId: string,
   cursor = '0',
-  count = QUERY_DEFAULTS.commentCount,
+  count = 20,
 ): Promise<CommentLoadResult> {
-  const params = standardWebParams({
-    aweme_id: awemeId,
-    cursor: cursor || '0',
-    count: String(Math.min(50, Math.max(1, Math.floor(count)))),
-    item_type: '0',
-    whale_cut_token: '',
-    cut_version: '1',
-    rcFT: '',
-  })
+  const id = String(awemeId || '').trim()
+  if (!/^\d{15,25}$/.test(id)) throw new DouyinError('作品 ID 无效', 'INVALID_INPUT')
+  const safeCount = Math.min(50, Math.max(1, Math.floor(Number(count) || 20)))
   try {
-    const result = await signedGet(request, PATHS.commentList, params, {
-      referer: `https://www.douyin.com/video/${awemeId}`,
-    })
-    const root = result.json
-    const code = Number(root?.status_code)
-    if (Number.isFinite(code) && code !== 0) {
-      const message = typeof root?.status_msg === 'string' ? root.status_msg : ''
-      throw new DouyinError(message || `评论接口业务错误（${code}）`, 'BUSINESS_ERROR')
-    }
+    const root = await legacyGetJson(
+      request,
+      '/web/api/v2/comment/list/',
+      legacyWebParams({
+        aweme_id: id,
+        cursor: cursor || '0',
+        count: String(safeCount),
+      }),
+      { referer: `https://www.douyin.com/video/${id}` },
+    )
     return { page: parseComments(root), restricted: false }
   } catch (error) {
     if (error instanceof DouyinError && error.code === 'EMPTY_RESPONSE') {

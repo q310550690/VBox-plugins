@@ -12,6 +12,8 @@ export const PATHS = {
   danmaku: '/aweme/v1/web/danmaku/get_v2/',
   generalSearch: '/aweme/v1/web/general/search/single/',
   userProfile: '/aweme/v1/web/user/profile/other/',
+  userPosts: '/aweme/v1/web/aweme/post/',
+  musicAweme: '/aweme/v1/web/music/aweme/',
   queryUser: '/aweme/v1/web/query/user/',
 } as const
 

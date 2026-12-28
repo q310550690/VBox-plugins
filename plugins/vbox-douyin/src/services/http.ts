@@ -10,6 +10,7 @@ export interface DouyinHttpRequest {
   url: string
   method?: 'GET' | 'POST'
   headers?: Record<string, string>
+  body?: string
   redirect?: 'follow' | 'manual'
   timeoutMs?: number
 }
@@ -55,6 +56,7 @@ export function createHostRequest(): DouyinRequest | null {
       url: request.url,
       method: request.method || 'GET',
       headers: sanitizeHeaders(request.headers),
+      ...(request.body !== undefined ? { body: request.body } : {}),
       responseType: 'text',
       timeoutMs: Math.min(60_000, Math.max(100, Math.floor(request.timeoutMs || 15_000))),
       redirect: request.redirect || 'follow',

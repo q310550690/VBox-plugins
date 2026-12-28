@@ -10,6 +10,9 @@ export interface DouyinAuthor {
   avatar: string
   followerCount: number
   awemeCount: number
+  followingCount: number
+  totalFavorited: number
+  verify: string
 }
 
 export interface DouyinStream {
@@ -53,6 +56,20 @@ export interface DouyinStats {
 export interface DouyinMix {
   id: string
   name: string
+  desc: string
+  cover: string
+  /** Total/updated episode count exposed by Douyin (0 when unknown). */
+  episodeCount: number
+  shareUrl: string
+}
+
+export interface DouyinMixDetail {
+  mix: DouyinMix
+  author: DouyinAuthor | null
+  playCount: number
+  collectCount: number
+  /** Highest episode number announced by the mix detail payload. */
+  updatedEpisode: number
 }
 
 export interface DouyinAweme {
@@ -73,15 +90,55 @@ export interface DouyinAweme {
   hashtags: string[]
   chapters: DouyinChapter[]
   mix: DouyinMix | null
+  /** 1-based episode number inside its mix when exposed by the mix endpoint. */
+  episodeInMix: number
+  shareUrl: string
   isImage: boolean
-  /** Where this object was parsed from (related feed or SSR share page). */
-  source: 'related' | 'share'
+  /** Where this object was parsed from (related feed, SSR share page or author posts). */
+  source: 'related' | 'share' | 'post'
+}
+
+export interface DouyinMixAwemePage {
+  items: DouyinAweme[]
+  cursor: number
+  hasMore: boolean
+}
+
+export interface DouyinAuthorPostPage {
+  items: DouyinAweme[]
+  cursor: number
+  hasMore: boolean
+  /**
+   * True when the server returned a bare `{ status_code: 0 }` without
+   * `aweme_list` — Douyin does this for later pages when guest access is
+   * restricted instead of returning an error code.
+   */
+  restricted: boolean
+}
+
+export interface DouyinAuthorPlayback {
+  author: DouyinAuthor
+  posts: DouyinAweme[]
+  index: number
+  cursor: number
+  hasMore: boolean
+}
+
+export interface DouyinMusicPostPage {
+  items: DouyinAweme[]
+  cursor: number
+  hasMore: boolean
+  /** Bare `{ status_code: 0 }` without `aweme_list` when guest access is cut off. */
+  restricted: boolean
 }
 
 export interface DouyinComment {
   id: string
   text: string
   authorName: string
+  authorSecUid: string
+  authorUid: string
+  authorUniqueId: string
   avatar: string
   createdAt: number
   likes: number

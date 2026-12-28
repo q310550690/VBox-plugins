@@ -3,6 +3,7 @@
 // Search + hot board overlay. Search requires a logged-in Douyin session;
 // the hot board works as a guest and doubles as suggested keywords.
 import { nextTick, ref, watch } from 'vue'
+import { ElScrollbar } from 'element-plus'
 import AppIcon from './AppIcon.vue'
 import MediaCover from './MediaCover.vue'
 import type { DouyinAweme, DouyinHotBoard } from '../api/types'
@@ -133,93 +134,120 @@ watch(
             placeholder="搜索抖音视频、作者（需要登录）"
             enterkeyhint="search"
           />
-          <button class="dy-search-submit" type="submit" :disabled="loading || !keyword.trim()">
+          <button
+            class="dy-search-submit vbox-btn vbox-btn--primary"
+            type="submit"
+            :disabled="loading || !keyword.trim()"
+          >
             {{ loading ? '搜索中…' : '搜索' }}
           </button>
         </form>
-        <button class="dy-icon-btn" type="button" aria-label="关闭搜索" @click="emit('close')">
+        <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="关闭搜索" @click="emit('close')">
           <AppIcon name="close" :size="18" />
         </button>
       </header>
 
-      <div class="dy-panel-body">
-        <div v-if="!searched" class="dy-hot-section">
-          <div class="dy-section-head">
-            <strong>抖音热榜</strong>
-            <button class="dy-inline-btn" type="button" :disabled="hotLoading" @click="emit('refresh-hot')">
-              <AppIcon name="refresh" :size="14" /> {{ hotLoading ? '刷新中…' : '刷新' }}
-            </button>
-          </div>
-          <div v-if="hotLoading && !hotBoard?.items?.length" class="dy-drawer-state">
-            <AppIcon name="loader" :size="20" />
-            <span>正在获取热榜…</span>
-          </div>
-          <ol v-else-if="hotBoard?.items?.length" class="dy-hot-list">
-            <li v-for="item in hotBoard.items.slice(0, 30)" :key="item.sentenceId || `${item.rank}:${item.word}`">
-              <button class="dy-hot-item" type="button" @click="useHotWord(item.word)">
-                <span class="dy-hot-rank" :class="{ 'is-top': item.rank <= 3 }">{{ item.rank }}</span>
-                <span class="dy-hot-word">{{ item.word }}</span>
-                <span v-if="item.hotValue > 0" class="dy-hot-value">{{ formatCount(item.hotValue) }}</span>
+      <ElScrollbar class="dy-panel-body">
+        <div class="dy-panel-body-inner">
+          <div v-if="!searched" class="dy-hot-section">
+            <div class="dy-section-head">
+              <strong>抖音热榜</strong>
+              <button
+                class="dy-inline-btn vbox-btn vbox-btn--sm"
+                type="button"
+                :disabled="hotLoading"
+                @click="emit('refresh-hot')"
+              >
+                <AppIcon name="refresh" :size="14" /> {{ hotLoading ? '刷新中…' : '刷新' }}
               </button>
-            </li>
-          </ol>
-          <div v-else class="dy-drawer-state">
-            <AppIcon name="flame" :size="22" />
-            <span>热榜暂时不可用，稍后重试。</span>
+            </div>
+            <div v-if="hotLoading && !hotBoard?.items?.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
+              <AppIcon name="loader" :size="16" class="dy-spin" />
+              <span>正在获取热榜…</span>
+            </div>
+            <ol v-else-if="hotBoard?.items?.length" class="dy-hot-list">
+              <li v-for="item in hotBoard.items.slice(0, 30)" :key="item.sentenceId || `${item.rank}:${item.word}`">
+                <button class="dy-hot-item" type="button" @click="useHotWord(item.word)">
+                  <span class="dy-hot-rank" :class="{ 'is-top': item.rank <= 3 }">{{ item.rank }}</span>
+                  <span class="dy-hot-word">{{ item.word }}</span>
+                  <span v-if="item.hotValue > 0" class="dy-hot-value">{{ formatCount(item.hotValue) }}</span>
+                </button>
+              </li>
+            </ol>
+            <div v-else class="dy-drawer-state vbox-empty vbox-empty--plain">
+              <AppIcon name="flame" :size="22" />
+              <span>热榜暂时不可用，稍后重试。</span>
+            </div>
           </div>
-        </div>
 
-        <template v-else>
-          <div v-if="errorText" class="dy-search-error">
-            <AppIcon name="alert" :size="18" />
-            <span>{{ errorText }}</span>
-            <button v-if="needLogin && !loggedIn" class="dy-inline-btn" type="button" @click="emit('login')">
-              去登录
-            </button>
-            <button class="dy-inline-btn" type="button" @click="runSearch(true)">重试</button>
-          </div>
-          <div v-if="loading && !results.length" class="dy-drawer-state">
-            <AppIcon name="loader" :size="22" />
-            <span>正在搜索「{{ keyword.trim() }}」…</span>
-          </div>
-          <div v-else-if="searched && !loading && !results.length && !errorText" class="dy-drawer-state">
-            <AppIcon name="search" :size="22" />
-            <span>没有找到相关视频</span>
-          </div>
-          <ul v-if="results.length" class="dy-search-results">
-            <li v-for="item in results" :key="item.id">
-              <button class="dy-result-card" type="button" @click="selectResult(item)">
-                <div class="dy-result-cover">
-                  <MediaCover :src="item.cover" :alt="item.desc || '视频'" ratio="3 / 4" fill />
-                  <span v-if="item.durationSec > 0" class="dy-result-duration">{{ formatDuration(item.durationSec) }}</span>
-                  <span v-if="item.isImage" class="dy-result-badge">图文</span>
-                </div>
-                <div class="dy-result-info">
-                  <p class="dy-result-desc">{{ item.desc || '无标题作品' }}</p>
-                  <div class="dy-result-author">
-                    <span>@{{ item.author.nickname || '抖音用户' }}</span>
-                    <span v-if="item.author.uniqueId"> · {{ item.author.uniqueId }}</span>
-                  </div>
-                  <div class="dy-result-stats">
-                    <span><AppIcon name="heart" :size="12" /> {{ formatCount(item.stats.diggCount) }}</span>
-                    <span><AppIcon name="message" :size="12" /> {{ formatCount(item.stats.commentCount) }}</span>
-                    <span><AppIcon name="star" :size="12" /> {{ formatCount(item.stats.collectCount) }}</span>
-                  </div>
-                </div>
+          <template v-else>
+            <div v-if="errorText" class="dy-search-error">
+              <AppIcon name="alert" :size="18" />
+              <span>{{ errorText }}</span>
+              <button
+                v-if="needLogin && !loggedIn"
+                class="dy-inline-btn vbox-btn vbox-btn--sm"
+                type="button"
+                @click="emit('login')"
+              >
+                去登录
               </button>
-            </li>
-          </ul>
-          <button
-            v-if="results.length && hasMore"
-            class="dy-more-btn"
-            type="button"
-            :disabled="loadingMore"
-            @click="loadMore"
-          >
-            {{ loadingMore ? '加载中…' : '加载更多结果' }}
-          </button>
-        </template>
-      </div>
+              <button
+                class="dy-inline-btn vbox-btn vbox-btn--sm"
+                type="button"
+                @click="runSearch(true)"
+              >
+                重试
+              </button>
+            </div>
+            <div v-if="loading && !results.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
+              <AppIcon name="loader" :size="16" class="dy-spin" />
+              <span>正在搜索「{{ keyword.trim() }}」…</span>
+            </div>
+            <div
+              v-else-if="searched && !loading && !results.length && !errorText"
+              class="dy-drawer-state vbox-empty vbox-empty--plain"
+            >
+              <AppIcon name="search" :size="22" />
+              <span>没有找到相关视频</span>
+            </div>
+            <ul v-if="results.length" class="dy-search-results">
+              <li v-for="item in results" :key="item.id">
+                <button class="dy-result-card vbox-card" type="button" @click="selectResult(item)">
+                  <div class="dy-result-cover">
+                    <MediaCover :src="item.cover" :alt="item.desc || '视频'" ratio="3 / 4" fill />
+                    <span v-if="item.durationSec > 0" class="dy-result-duration">
+                      {{ formatDuration(item.durationSec) }}
+                    </span>
+                    <span v-if="item.isImage" class="dy-result-badge">图文</span>
+                  </div>
+                  <div class="dy-result-info">
+                    <p class="dy-result-desc">{{ item.desc || '无标题作品' }}</p>
+                    <div class="dy-result-author">
+                      <span>@{{ item.author.nickname || '抖音用户' }}</span>
+                      <span v-if="item.author.uniqueId"> · {{ item.author.uniqueId }}</span>
+                    </div>
+                    <div class="dy-result-stats">
+                      <span><AppIcon name="heart" :size="12" /> {{ formatCount(item.stats.diggCount) }}</span>
+                      <span><AppIcon name="message" :size="12" /> {{ formatCount(item.stats.commentCount) }}</span>
+                      <span><AppIcon name="star" :size="12" /> {{ formatCount(item.stats.collectCount) }}</span>
+                    </div>
+                  </div>
+                </button>
+              </li>
+            </ul>
+            <button
+              v-if="results.length && hasMore"
+              class="dy-more-btn vbox-btn vbox-btn--sm"
+              type="button"
+              :disabled="loadingMore"
+              @click="loadMore"
+            >
+              {{ loadingMore ? '加载中…' : '加载更多结果' }}
+            </button>
+          </template>
+        </div>
+      </ElScrollbar>
     </section>
   </div>
 </template>
