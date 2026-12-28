@@ -175,6 +175,5 @@ const icon = computed(() => {
     :size="size"
     :stroke-width="strokeWidth"
     :alt="filled ? '' : undefined"
-    :style="{ '--solar-secondary-opacity': 0.72 }"
   />
 </template>
