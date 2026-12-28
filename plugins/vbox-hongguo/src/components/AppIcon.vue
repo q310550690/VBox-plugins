@@ -4,6 +4,7 @@
 import { computed } from 'vue'
 import { ArrowLeftIcon } from '@solar-icons/vue/linear/arrow-left'
 import { ArrowRightIcon } from '@solar-icons/vue/linear/arrow-right'
+import { BellRingIcon } from '@solar-icons/vue/linear/bell-ring'
 import { CalendarIcon } from '@solar-icons/vue/linear/calendar'
 import { ChatSquareDotsIcon } from '@solar-icons/vue/linear/chat-square-dots'
 import { ChatSquareLineIcon } from '@solar-icons/vue/linear/chat-square-line'
@@ -68,6 +69,8 @@ const ICONS = {
   play: PlayIcon,
   pause: PauseIcon,
   heart: HeartIcon,
+  bellRing: BellRingIcon,
+  'bell-ring': BellRingIcon,
   forward: ForwardRightIcon,
   'forward-right': ForwardRightIcon,
   flame: FlameIcon,
