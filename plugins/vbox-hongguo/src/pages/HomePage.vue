@@ -25,6 +25,7 @@ import type {
   RelatedWorkItem,
   VideoDetail,
 } from '../api/types'
+import { buildChapterTrack, buildHighlightTrack } from '../controls-tracks'
 import { formatCount, formatDuration, formatHostError, formatSpeed, friendlyError } from '../format'
 import type { HttpFn, PlaybackOption } from '../protocol/types'
 import { createResolver, type Resolver } from '../protocol/resolver'
@@ -1524,6 +1525,25 @@ function controlQualities(): Array<{ id: string; label: string; detail?: string 
 }
 
 function buildControlsPatch(): VBoxPlayerControlsOptions {
+  const ep = currentEpisode.value
+  const total = duration.value || ep?.duration || currentOption.value?.Duration || 0
+  const chapters =
+    ep && total > 0
+      ? buildChapterTrack({
+          durationSec: total,
+          introSec: introSec.value,
+          outroSec: outroSec.value,
+        })
+      : []
+  const highlightPoints =
+    ep && total > 0
+      ? buildHighlightTrack({
+          durationSec: total,
+          items: danmakuItems.value,
+          seed: `${currentDetail.value?.series.id || ''}:${ep.vid}:${ep.index}`,
+          engagement: ep.diggCount + ep.commentCount * 2,
+        })
+      : []
   return {
     episodes: controlEpisodes(),
     episodesExternal: true,
@@ -1544,6 +1564,8 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     downloadState: currentDownloadState.value,
     introSec: introSec.value,
     outroSec: outroSec.value,
+    chapters,
+    highlightPoints,
     hidden: !props.pageActive || !feedVisible.value || commentsOpen.value || episodesOpen.value || extrasOpen.value,
     loading: detailLoading.value || episodeLoading.value || playState.value === 'opening',
   }
@@ -2258,6 +2280,8 @@ watch(
   danmakuItems,
   (items) => {
     syncDanmakuItems(items)
+    // 弹幕分布参与高能进度条曲线计算，弹幕分页到达后同步刷新控制条
+    syncPlayerControls()
   },
   { deep: false },
 )
@@ -2305,6 +2329,7 @@ watch(
     detailLoading.value,
     episodeLoading.value,
     playState.value,
+    duration.value,
   ] as const,
   () => syncPlayerControls(),
 )

@@ -40,6 +40,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - 自绘 UI（顶栏/左下信息与选集区/右侧互动栏）跟随宿主控制条显隐：用 `vbox.player.controls.onVisibility(...)`（旧宿主自动退回 `vbox:controls-visible` 事件）驱动 `HomePage` 的 `controlsVisible` → `.is-ui-hidden`。SDK 同时维护 `<html data-player-controls="visible|hidden">` 与 `data-player-fullscreen`。
 - 鼠标悬停暂停隐藏：在 `FeedTopBar` / `FeedMetaPanel` / `ImmersiveActionRail` 组件调用处加 `data-vbox-controls-hover` 属性，SDK 自动跟踪并更新 `hovering`；不要再写全局 `pointermove` + `getBoundingClientRect()` 矩形判断（旧实现已移除）。手动 `controls.update({ hovering })` 仍可用（与自动值取或）。
 - 打开评论抽屉 / 选集弹窗时通过 `hidden` 让出控制条，不要卸载控制条或销毁播放句柄。
+- 进度条扩展：`buildControlsPatch()` 始终传 `chapters` 与 `highlightPoints`（纯函数在 `src/controls-tracks.ts`，有离线单测）。章节按当前集时长与片头/片尾标记合成；高能曲线优先取当前集弹幕（时间 + 点赞权重）平滑并归一化，无弹幕或弹幕分页尚未到达时用按 `seriesId:vid:index` 种子生成的确定性基线（互动量调节幅度）。弹幕分页更新后也要调用 `syncPlayerControls()`；旧宿主会忽略这两个字段。
 
 ### 独立窗口状态接力
 
@@ -69,7 +70,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 ## 本地命令
 
 ```powershell
-npm test                    # 离线单测（协议 / UI 与适配 / API 契约 / 推荐 / 搜索与详情 / 找剧与榜单 / 扩展能力 / 第二批扩展能力 / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播；全部离线，不访问网络）
+npm test                    # 离线单测（协议 / UI 与适配 / API 契约 / 推荐 / 搜索与详情 / 找剧与榜单 / 扩展能力 / 第二批扩展能力 / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播 / 控制条章节与高能进度条；全部离线，不访问网络）
 npm run build               # vue-tsc 类型检查 + Vite 构建到 dist/
 node tests/audit-dist.mjs   # 构建产物安全审计（禁用 API / 远程资源 / 绝对路径 / source map）
 npm run package             # 生成仅含 plugin.json + dist/ 的 vbox-hongguo-1.0.2.vboxpkg
@@ -83,7 +84,8 @@ npx tsx tests/live-probe.ts # 可选：真实上游接口探活，会访问公�
 - `src/services/`：`recommend.ts`（首页推荐编排与匿名身份持久化）、`recommend-report.ts`（推荐曝光尽力上报）、`search.ts` / `search-extras.ts`（搜索与官方热搜/搜索提示）、`detail.ts`（剧集详情）、`discover.ts` / `rank.ts` / `actors.ts` / `person.ts`（找剧、榜单、演员榜与演员主页作品）、`reviews.ts` / `related.ts`（剧评读写/回复与相关作品）、`releases.ts` / `reservations.ts` / `cloud-reservations.ts`（官方日期上新日历、本机预约与账号云端预约同步）、`following.ts`（账号作用域追更与基于本机/云端观看记录的自动已看进度）、`follow.ts`（关注创作者与本地缓存）、`account.ts`（账号资料 / 身份解析、统计、收藏、点赞与写操作）、`app-request.ts`（App 端点签名请求公共封装，支持 gzip 请求体）、`history-sync.ts`（云端观看历史与播放进度上报）、`watch-history.ts`（本地观看节点 `hongguo.watch.v1`、最近多条记录、本地/云端续播节点解析与进度持久化）、`comments.ts` / `danmaku.ts`（分集评论 / 弹幕窗口与发布）、`app-response.ts`（响应校验与友好错误）。
 - `src/vbox-client.ts`：`window.vbox.net.request` → 协议层 `HttpFn` 适配器与错误码映射；`Buffer` 来自 `src/protocol/crypto.ts` 的宿主 SDK 门面。
 - `src/App.vue`：应用壳（hash 路由与 `handoff` 入口参数解析；`#/detail` / `#/play` 重定向到 `#/home?play=`；非首页页面提供返回栏，含 `#/actor?userId=` 演员主页）；`src/pages/HomePage.vue` 为沉浸式垂直视频流首页（推荐 / 真人剧 / 漫剧 / AI剧 四频道；详情模式只切当前剧上一集/下一集；顶部/左下信息与选集、悬停控件、多记录继续观看栏、评论/弹幕抽屉、滤镜面板、分类封面墙、HUD 与控制条显隐同步）；`src/pages/ActorPage.vue` 演员主页与参演作品；`src/pages/CalendarPage.vue` 日期上新日历/云预约/追更；`src/pages/SearchPage.vue` 官方热搜/提示/筛选；`src/components/` 含 `AppIcon` 内联 SVG、`MediaCover` 图片代理、`EpisodeSheet` 选集面板、`CommentDrawer` 评论/弹幕抽屉、`DetailExtrasSheet` 相关作品分组与剧评互动、`ContinueWatchingRail` 多条续播栏、`immersive/FeedTopBar` / `FeedMetaPanel` / `ImmersiveActionRail` / `CoverWall`。
+- `src/controls-tracks.ts`：控制条章节（按时长与片头/片尾标记）与高能曲线（弹幕分布 + 确定性基线）的纯函数推导，无 Vue/宿主依赖。
 - `src/styles.css` / `src/immersive.css` / `src/history.ts` / `src/format.ts`：VBox 主题 token 样式（含 Element Plus 变量映射）、沉浸式播放器与抽屉样式、本机历史与展示辅助。
 - `src/vbox-api.d.ts`：VBox SDK 类型声明副本（必须与宿主 `src/docs/plugins/vbox-api.d.ts` 保持一致，不可在此文件臆造 API）。
-- `tests/`：离线协议 / UI 与适配 / API 契约 / 推荐 / 搜索与详情 / 扩展能力 / 第二批扩展能力 / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播服务测试、`node-host-crypto.ts`（Node 侧 `vbox.crypto` 测试实现）、fixture（含 `fixtures/api/`）、可选真实探活、dist 审计脚本；不会进入 `.vboxpkg`。
+- `tests/`：离线协议 / UI 与适配 / API 契约 / 推荐 / 搜索与详情 / 扩展能力 / 第二批扩展能力 / 账号 / 观看历史 / 评论与弹幕 / 观看节点与续播 / 控制条章节与高能进度条服务测试、`node-host-crypto.ts`（Node 侧 `vbox.crypto` 测试实现）、fixture（含 `fixtures/api/`）、可选真实探活、dist 审计脚本；不会进入 `.vboxpkg`。
 - `plugin.json`：VBox 插件清单；`.vboxpkg` 根目录同时包含它和 `dist/`。
