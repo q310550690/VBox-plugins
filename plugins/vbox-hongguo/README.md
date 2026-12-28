@@ -68,7 +68,7 @@ VBox 应用型插件，插件 id：`com.example.vbox-hongguo`。提供与 VBox �
 - `*.qznovelvod.com`：最终媒体播放地址所在 CDN 主机（不同清晰度分布在不同 `v5-*.qznovelvod.com` 子域，使用子域通配；仅匹配子域，不匹配裸域）。
 - `*.byteimg.com`、`*.fqnovelpic.com`、`*.douyinpic.com`、`*.pstatp.com`：封面 / 头像图床子域通配，仅用于 `media.image` / 图片代理，不匹配裸域。
 
-宿主 SDK 能力说明（当前宿主 SDK 1.8.0）：`player.surface`、`player.tracks`、`player.controls`（含 `episodesExternal` / `loading` / `hovering` / `onVisibility` / `data-vbox-controls-hover`）、`danmaku`、`media.prefetch` / `media.stream`、`files.pick`、`history` / `favorites`、`system.clock`、`ui.kit`、`app.windowKind` 均已由宿主实现；本插件当前按需使用 `player.embed` / `player.controls` / `danmaku` / `media.image` / `filters` / `crypto` / `history` / `system.clock` / `storage` / `auth`，调用前均用 `vbox.supports()` 或方法存在性检测并准备降级。`vbox.filters` 仅在宿主实现且已安装滤镜包时提供可用项，缺失时显示空态。
+宿主 SDK 能力说明（当前宿主 SDK 1.9.0）：`player.surface`、`player.tracks`、`player.controls`（含 `episodesExternal` / `loading` / `hovering` / `onVisibility` / `data-vbox-controls-hover`，以及进度条章节 `chapters` / 高能 `highlightPoints`）、`danmaku`、`media.prefetch` / `media.stream`、`files.pick`、`history` / `favorites`、`system.clock`、`ui.kit`、`app.windowKind` 均已由宿主实现；本插件当前按需使用 `player.embed` / `player.controls` / `danmaku` / `media.image` / `filters` / `crypto` / `history` / `system.clock` / `storage` / `auth`，调用前均用 `vbox.supports()` 或方法存在性检测并准备降级。`vbox.filters` 仅在宿主实现且已安装滤镜包时提供可用项，缺失时显示空态。
 
 > SDK 要求：`plugin.json` 声明 `"sdk": "^1.7.0"`（VBox SDK 最低 1.7.0；低于该版本的宿主会拒绝安装/加载，因为缺失控件显隐同步、独立窗口角色与 UI Kit 等能力会导致功能不完整）。
 

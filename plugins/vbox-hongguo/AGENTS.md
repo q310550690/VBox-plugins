@@ -11,7 +11,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - `src/docs/plugins/ai-development.md`（完整开发规范、常见陷阱与本文件模板）
 - 本目录的 `THIRD_PARTY_NOTICES.md`（上游 GPL-3.0-only 来源与端口说明）
 
-如果这些文件不在仓库内，先向用户索要最新版本；不要凭记忆写 API。当前宿主 SDK 为 **1.8.0**。
+如果这些文件不在仓库内，先向用户索要最新版本；不要凭记忆写 API。当前宿主 SDK 为 **1.9.0**。
 
 ## 硬性规则
 
