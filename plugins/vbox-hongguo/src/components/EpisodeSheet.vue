@@ -4,8 +4,7 @@
 // cover, title, intro, duration and local watch progress with the active item
 // scrolled into view. Surface, radius and padding follow the host player
 // control popovers.
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ElScrollbar } from 'element-plus'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import MediaCover from './MediaCover.vue'
 import type { Episode } from '../api/types'
@@ -37,7 +36,75 @@ const emit = defineEmits<{
   (e: 'select', index: number): void
 }>()
 
-const scrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
+const viewportRef = ref<HTMLElement | null>(null)
+
+// 固定卡片高度做虚拟列表：1000 集只渲染可视区域 + 少量 overscan，封面/进度条不再整表挂载。
+// 列表用 translate3d 平移代替原生滚动，避免宿主 SDK 的滚动冻结帧降级导致背景视频暂停/抖动。
+const SHEET_CARD_HEIGHT = 112
+const SHEET_CARD_GAP = 8
+const SHEET_STRIDE = SHEET_CARD_HEIGHT + SHEET_CARD_GAP
+const SHEET_OVERSCAN = 5
+
+const sheetOffset = ref(0)
+const sheetAnimate = ref(false)
+const sheetViewportHeight = ref(420)
+let sheetResizeObserver: ResizeObserver | null = null
+
+const sheetTotalHeight = computed(() => {
+  const count = props.episodes.length
+  if (count <= 0) return 0
+  return count * SHEET_CARD_HEIGHT + Math.max(0, count - 1) * SHEET_CARD_GAP
+})
+
+const sheetMaxOffset = computed(() =>
+  Math.max(0, sheetTotalHeight.value - Math.max(0, sheetViewportHeight.value)),
+)
+
+function clampSheetOffset(value: number): number {
+  return Math.max(0, Math.min(sheetMaxOffset.value, value))
+}
+
+const sheetWindow = computed(() => {
+  const count = props.episodes.length
+  if (count <= 0) return { start: 0, end: 0 }
+  const viewportHeight = Math.max(1, sheetViewportHeight.value || 420)
+  const first = Math.floor(sheetOffset.value / SHEET_STRIDE)
+  const last = Math.min(count, Math.ceil((sheetOffset.value + viewportHeight) / SHEET_STRIDE))
+  const start = Math.max(0, first - SHEET_OVERSCAN)
+  const end = Math.min(count, last + SHEET_OVERSCAN)
+  return { start, end }
+})
+
+const visibleEpisodes = computed(() => {
+  const { start, end } = sheetWindow.value
+  return props.episodes.slice(start, end).map((episode, offset) => ({
+    episode,
+    index: start + offset,
+  }))
+})
+
+const leadingSpacerHeight = computed(() => {
+  const start = sheetWindow.value.start
+  return start > 0 ? start * SHEET_STRIDE - SHEET_CARD_GAP : 0
+})
+
+const trailingSpacerHeight = computed(() => {
+  const remaining = Math.max(0, props.episodes.length - sheetWindow.value.end)
+  return remaining > 0 ? remaining * SHEET_STRIDE - SHEET_CARD_GAP : 0
+})
+
+const thumbHeight = computed(() => {
+  const viewportHeight = Math.max(1, sheetViewportHeight.value)
+  const totalHeight = Math.max(1, sheetTotalHeight.value)
+  return Math.min(viewportHeight, Math.max(28, (viewportHeight * viewportHeight) / totalHeight))
+})
+
+const thumbTop = computed(() => {
+  const maxOffset = sheetMaxOffset.value
+  if (maxOffset <= 0) return 0
+  const range = Math.max(1, sheetViewportHeight.value - thumbHeight.value)
+  return (sheetOffset.value / maxOffset) * range
+})
 
 function episodeNumber(episode: Episode, index: number): number {
   return episode.index > 0 ? episode.index : index + 1
@@ -78,7 +145,9 @@ function progressPercent(episode: Episode, index: number): number {
     if (record.positionMs <= 0) return 0
     const total = record.durationMs > 0 ? record.durationMs : Math.max(0, episode.duration) * 1000
     if (total <= 0) return 1
-    return Math.min(100, Math.max(0, (record.positionMs / total) * 100))
+    const percent = Math.min(100, Math.max(0, (record.positionMs / total) * 100))
+    // 与“已看完”阈值保持一致：达到 98% 即视为看完，进度条直接铺满 100%
+    return percent >= 98 ? 100 : percent
   }
   if (index === props.activeIndex) return 0
   return 0
@@ -101,27 +170,139 @@ function activeHeading(): string {
   return `第 ${episodeNumber(episode, props.activeIndex)} 集`
 }
 
-function scrollActive(): void {
-  const root = scrollRef.value?.wrapRef
-  if (!root || props.activeIndex < 0) return
-  const target = root.querySelector<HTMLElement>('.hg-episode-card.is-active')
-  if (!target || typeof target.scrollIntoView !== 'function') return
-  try {
-    target.scrollIntoView({ block: 'center' })
-  } catch {
-    // jsdom / older engines may not implement scrollIntoView options.
+function setSheetOffset(next: number, animate: boolean): void {
+  const clamped = clampSheetOffset(next)
+  if (animate) {
+    sheetAnimate.value = true
+    sheetOffset.value = clamped
+    return
   }
+  sheetAnimate.value = false
+  sheetOffset.value = clamped
+  requestAnimationFrame(() => {
+    if (props.open) sheetAnimate.value = true
+  })
+}
+
+function onSheetWheel(event: WheelEvent): void {
+  if (sheetMaxOffset.value <= 1) return
+  let delta = event.deltaY
+  if (!delta) delta = event.deltaX
+  if (!delta) return
+  if (event.deltaMode === 1) delta *= 16
+  else if (event.deltaMode === 2) delta *= Math.max(1, sheetViewportHeight.value)
+  setSheetOffset(sheetOffset.value + delta, true)
+}
+
+function observeSheetViewport(): void {
+  const viewport = viewportRef.value
+  if (!viewport) return
+  sheetViewportHeight.value = viewport.clientHeight || 420
+  if (typeof ResizeObserver === 'undefined') return
+  sheetResizeObserver?.disconnect()
+  sheetResizeObserver = new ResizeObserver(() => {
+    const current = viewportRef.value
+    if (!current) return
+    sheetViewportHeight.value = current.clientHeight || 420
+    sheetOffset.value = clampSheetOffset(sheetOffset.value)
+  })
+  sheetResizeObserver.observe(viewport)
+}
+
+function unbindSheetViewport(): void {
+  sheetResizeObserver?.disconnect()
+  sheetResizeObserver = null
+}
+
+function alignActiveEpisodeToFirst(): void {
+  const targetIndex = props.activeIndex >= 0 ? props.activeIndex : 0
+  setSheetOffset(targetIndex * SHEET_STRIDE, false)
+}
+
+let thumbDrag: { pointerId: number; startY: number; startOffset: number } | null = null
+
+function onThumbPointerDown(event: PointerEvent): void {
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  if (sheetMaxOffset.value <= 1) return
+  event.preventDefault()
+  event.stopPropagation()
+  const thumb = event.currentTarget as HTMLElement
+  thumbDrag = { pointerId: event.pointerId, startY: event.clientY, startOffset: sheetOffset.value }
+  sheetAnimate.value = false
+  try {
+    thumb.setPointerCapture(event.pointerId)
+  } catch {
+    // Pointer capture unavailable.
+  }
+}
+
+function onThumbPointerMove(event: PointerEvent): void {
+  if (!thumbDrag || event.pointerId !== thumbDrag.pointerId) return
+  const range = Math.max(1, sheetViewportHeight.value - thumbHeight.value)
+  const delta = ((event.clientY - thumbDrag.startY) / range) * sheetMaxOffset.value
+  sheetAnimate.value = false
+  sheetOffset.value = clampSheetOffset(thumbDrag.startOffset + delta)
+}
+
+function onThumbPointerUp(event: PointerEvent): void {
+  if (!thumbDrag || event.pointerId !== thumbDrag.pointerId) return
+  try {
+    ;(event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId)
+  } catch {
+    // Pointer capture already released.
+  }
+  thumbDrag = null
 }
 
 watch(
   () => [props.open, props.activeIndex, props.episodes.length] as const,
-  () => {
-    if (props.open) void nextTick(scrollActive)
+  ([open, activeIndex], previous) => {
+    if (!open) {
+      unbindSheetViewport()
+      sheetAnimate.value = false
+      return
+    }
+    const justOpened = !previous || !previous[0]
+    const activeChanged = !!previous && previous[1] !== activeIndex
+    void nextTick(() => {
+      observeSheetViewport()
+      if (justOpened || activeChanged) {
+        // 打开/切换当前集时把当前播放集对齐到面板第一张卡片位置（不是居中，也不是固定第 1 集）
+        alignActiveEpisodeToFirst()
+      } else {
+        sheetOffset.value = clampSheetOffset(sheetOffset.value)
+      }
+    })
   },
+  { immediate: true },
 )
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') emit('close')
+  if (event.key === 'Escape') {
+    emit('close')
+    return
+  }
+  if (!props.open) return
+  const viewportHeight = Math.max(1, sheetViewportHeight.value || 420)
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    setSheetOffset(sheetOffset.value + SHEET_STRIDE, true)
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    setSheetOffset(sheetOffset.value - SHEET_STRIDE, true)
+  } else if (event.key === 'PageDown') {
+    event.preventDefault()
+    setSheetOffset(sheetOffset.value + viewportHeight * 0.85, true)
+  } else if (event.key === 'PageUp') {
+    event.preventDefault()
+    setSheetOffset(sheetOffset.value - viewportHeight * 0.85, true)
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    setSheetOffset(0, false)
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    setSheetOffset(sheetMaxOffset.value, false)
+  }
 }
 
 watch(
@@ -136,6 +317,7 @@ watch(
 
 onBeforeUnmount(() => {
   if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeydown)
+  unbindSheetViewport()
 })
 </script>
 
@@ -145,11 +327,12 @@ onBeforeUnmount(() => {
       <div class="hg-episode-backdrop" @click="emit('close')"></div>
       <section
         class="hg-episode-sheet"
+        data-vbox-scroll-ignore
         role="dialog"
         aria-modal="true"
         aria-label="选集"
         @click.stop
-        @wheel.stop
+        @wheel.prevent.stop="onSheetWheel"
       >
         <header class="hg-episode-head">
           <div class="hg-episode-head-main">
@@ -167,58 +350,92 @@ onBeforeUnmount(() => {
           </button>
         </header>
 
-        <ElScrollbar v-if="episodes.length" ref="scrollRef" class="hg-episode-scroll">
-          <div class="hg-episode-list" role="list">
-            <button
-              v-for="(episode, index) in episodes"
-              :key="episode.vid || index"
-              type="button"
-              class="hg-episode-card"
-              :class="{ 'is-active': index === activeIndex }"
-              role="listitem"
-              :aria-current="index === activeIndex ? 'true' : undefined"
-              :aria-label="`${episodeHeading(episode, index)}，${progressLabel(episode, index)}`"
-              @click="emit('select', index)"
+        <div v-if="episodes.length" class="hg-episode-scroll-shell">
+          <div ref="viewportRef" class="hg-episode-scroll">
+            <div
+              class="hg-episode-list"
+              :class="{ 'is-animating': sheetAnimate }"
+              :style="{ transform: `translate3d(0, ${-sheetOffset}px, 0)` }"
+              role="list"
             >
-              <span class="hg-episode-cover">
-                <MediaCover
-                  :src="episode.cover || seriesCover"
-                  :alt="`${episodeHeading(episode, index)} 封面`"
-                  fill
-                  icon="clapperboard"
-                />
-                <span v-if="index === activeIndex" class="hg-episode-playing">
-                  <AppIcon name="play" :size="11" />
-                  正在播放
-                </span>
-              </span>
-              <span class="hg-episode-body">
-                <span class="hg-episode-title-row">
-                  <span class="hg-episode-title">{{ episodeHeading(episode, index) }}</span>
-                  <span v-if="episodeDuration(episode)" class="hg-episode-duration">
-                    {{ episodeDuration(episode) }}
+              <div
+                v-if="leadingSpacerHeight > 0"
+                class="hg-episode-spacer"
+                :style="{ height: `${leadingSpacerHeight}px` }"
+                aria-hidden="true"
+              ></div>
+              <button
+                v-for="entry in visibleEpisodes"
+                :key="entry.episode.vid || entry.index"
+                type="button"
+                class="hg-episode-card"
+                :class="{ 'is-active': entry.index === activeIndex }"
+                role="listitem"
+                :aria-current="entry.index === activeIndex ? 'true' : undefined"
+                :aria-label="`${episodeHeading(entry.episode, entry.index)}，${progressLabel(entry.episode, entry.index)}`"
+                @click="emit('select', entry.index)"
+              >
+                <span class="hg-episode-cover">
+                  <MediaCover
+                    :src="entry.episode.cover || seriesCover"
+                    :alt="`${episodeHeading(entry.episode, entry.index)} 封面`"
+                    fill
+                    icon="clapperboard"
+                  />
+                  <span v-if="entry.index === activeIndex" class="hg-episode-playing">
+                    <AppIcon name="play" :size="11" />
+                    正在播放
                   </span>
                 </span>
-                <span class="hg-episode-desc">{{ episodeDescription(episode) }}</span>
-                <span class="hg-episode-progress-row">
-                  <span class="hg-episode-progress-track" aria-hidden="true">
+                <span class="hg-episode-body">
+                  <span class="hg-episode-title-row">
+                    <span class="hg-episode-title">
+                      {{ episodeHeading(entry.episode, entry.index) }}
+                    </span>
+                    <span v-if="episodeDuration(entry.episode)" class="hg-episode-duration">
+                      {{ episodeDuration(entry.episode) }}
+                    </span>
+                  </span>
+                  <span class="hg-episode-desc">{{ episodeDescription(entry.episode) }}</span>
+                  <span class="hg-episode-progress-row">
+                    <span class="hg-episode-progress-track" aria-hidden="true">
+                      <span
+                        class="hg-episode-progress-fill"
+                        :class="{ 'is-done': progressPercent(entry.episode, entry.index) >= 98 }"
+                        :style="{ width: `${progressPercent(entry.episode, entry.index)}%` }"
+                      />
+                    </span>
                     <span
-                      class="hg-episode-progress-fill"
-                      :class="{ 'is-done': progressPercent(episode, index) >= 98 }"
-                      :style="{ width: `${progressPercent(episode, index)}%` }"
-                    />
-                  </span>
-                  <span
-                    class="hg-episode-progress-text"
-                    :class="{ 'is-unwatched': progressPercent(episode, index) <= 0 }"
-                  >
-                    {{ progressLabel(episode, index) }}
+                      class="hg-episode-progress-text"
+                      :class="{ 'is-unwatched': progressPercent(entry.episode, entry.index) <= 0 }"
+                    >
+                      {{ progressLabel(entry.episode, entry.index) }}
+                    </span>
                   </span>
                 </span>
-              </span>
-            </button>
+              </button>
+              <div
+                v-if="trailingSpacerHeight > 0"
+                class="hg-episode-spacer"
+                :style="{ height: `${trailingSpacerHeight}px` }"
+                aria-hidden="true"
+              ></div>
+            </div>
           </div>
-        </ElScrollbar>
+          <div
+            v-if="sheetMaxOffset > 1"
+            class="hg-episode-thumb"
+            :style="{
+              height: `${thumbHeight}px`,
+              transform: `translate3d(0, ${thumbTop}px, 0)`,
+            }"
+            aria-hidden="true"
+            @pointerdown="onThumbPointerDown"
+            @pointermove="onThumbPointerMove"
+            @pointerup="onThumbPointerUp"
+            @pointercancel="onThumbPointerUp"
+          ></div>
+        </div>
         <div v-else class="hg-panel-empty">该短剧暂无分集信息</div>
       </section>
     </div>

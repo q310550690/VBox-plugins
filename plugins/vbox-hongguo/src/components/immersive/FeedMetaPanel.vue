@@ -3,7 +3,7 @@
 // Compact bottom-left drama metadata with episode-sheet trigger and the
 // feed/detail mode toggle. In detail mode a dedicated episode strip takes its
 // own row above the title so the mode switch is immediately visible.
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '../AppIcon.vue'
 import type { Episode } from '../../api/types'
 
@@ -42,10 +42,30 @@ const emit = defineEmits<{
   (e: 'select-episode', index: number): void
   (e: 'open-related'): void
   (e: 'open-reviews'): void
+  (e: 'open-info'): void
   (e: 'toggle-follow'): void
 }>()
 
+const EPISODE_CHIP_GAP = 8
+const EPISODE_CHIP_CHROME = 21
+const EPISODE_CHIP_MIN_WIDTH = 44
+const EPISODE_CHIP_MAX_WIDTH = 190
+// 预留前后各 16 个：快速滚轮/翻页滚动时过渡动画期间也不会露白
+const STRIP_OVERSCAN = 16
+const FALLBACK_CHIP_WIDTH = 64
+
 const stripRef = ref<HTMLElement | null>(null)
+const stripOffset = ref(0)
+const stripViewportWidth = ref(0)
+const stripAnimate = ref(false)
+const chipWidths = ref<number[]>([])
+const chipOffsets = ref<number[]>([])
+const stripTotalWidth = ref(0)
+let measureCtx: CanvasRenderingContext2D | null = null
+let measureFont = ''
+let stripResizeObserver: ResizeObserver | null = null
+let stripAligned = false
+let stripDetailActive = false
 
 function episodeOrdinal(ep: Episode, index: number): number {
   return ep.index > 0 ? ep.index : index + 1
@@ -81,54 +101,236 @@ function onMetaInfoClick(event: MouseEvent): void {
   emit('detail-toggle')
 }
 
+function ensureMeasureContext(): CanvasRenderingContext2D | null {
+  if (!measureCtx) {
+    const canvas = document.createElement('canvas')
+    measureCtx = canvas.getContext('2d')
+  }
+  if (!measureCtx) return null
+  const source: Element = stripRef.value || document.body
+  const styles = getComputedStyle(source)
+  const rootStyles = getComputedStyle(document.documentElement)
+  const fontSize =
+    styles.getPropertyValue('--fs-meta').trim() ||
+    rootStyles.getPropertyValue('--fs-meta').trim() ||
+    '12px'
+  const family = styles.fontFamily || 'sans-serif'
+  const font = `600 ${fontSize} ${family}`
+  if (measureFont !== font) {
+    measureCtx.font = font
+    measureFont = font
+  }
+  return measureCtx
+}
+
+/** 按文本计算胶囊宽度（不再固定 92px），并用同一份宽度缓存做虚拟列表前缀和。 */
+function chipWidthForLabel(label: string): number {
+  const ctx = ensureMeasureContext()
+  let textWidth = 0
+  if (ctx) {
+    textWidth = ctx.measureText(label).width
+  } else {
+    textWidth = Array.from(label).reduce(
+      (sum, ch) => sum + (/[\u0000-\u00ff]/.test(ch) ? 6.8 : 12),
+      0,
+    )
+  }
+  const width = Math.ceil(textWidth) + EPISODE_CHIP_CHROME
+  return Math.max(EPISODE_CHIP_MIN_WIDTH, Math.min(EPISODE_CHIP_MAX_WIDTH, width))
+}
+
+function rebuildStripLayout(): void {
+  const list = props.episodes
+  const widths = new Array<number>(list.length)
+  const offsets = new Array<number>(list.length)
+  let cursor = 0
+  for (let i = 0; i < list.length; i++) {
+    const width = chipWidthForLabel(episodeLabel(list[i], i))
+    widths[i] = width
+    offsets[i] = cursor
+    cursor += width + EPISODE_CHIP_GAP
+  }
+  chipWidths.value = widths
+  chipOffsets.value = offsets
+  stripTotalWidth.value = list.length ? cursor - EPISODE_CHIP_GAP : 0
+}
+
+const stripMaxOffset = computed(() =>
+  Math.max(0, stripTotalWidth.value - Math.max(0, stripViewportWidth.value)),
+)
+
+watch(
+  () => props.episodes,
+  () => {
+    rebuildStripLayout()
+    stripOffset.value = Math.max(0, Math.min(stripMaxOffset.value, stripOffset.value))
+  },
+  { immediate: true },
+)
+
+function indexAtOffset(px: number): number {
+  const offsets = chipOffsets.value
+  if (!offsets.length) return 0
+  let lo = 0
+  let hi = offsets.length - 1
+  let ans = 0
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (offsets[mid] <= px) {
+      ans = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return ans
+}
+
+function countBeforeOffset(px: number): number {
+  const offsets = chipOffsets.value
+  let lo = 0
+  let hi = offsets.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (offsets[mid] < px) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+const stripWindow = computed(() => {
+  const count = props.episodes.length
+  if (count <= 0 || !chipOffsets.value.length) return { start: 0, end: 0 }
+  const viewportWidth = Math.max(1, stripViewportWidth.value)
+  const first = indexAtOffset(stripOffset.value)
+  const last = countBeforeOffset(stripOffset.value + viewportWidth)
+  const start = Math.max(0, first - STRIP_OVERSCAN)
+  const end = Math.min(count, Math.max(first + 1, last) + STRIP_OVERSCAN)
+  return { start, end }
+})
+
+const visibleEpisodes = computed(() => {
+  const { start, end } = stripWindow.value
+  return props.episodes.slice(start, end).map((episode, offset) => ({
+    episode,
+    index: start + offset,
+  }))
+})
+
+const leadingSpacerWidth = computed(() => {
+  const start = stripWindow.value.start
+  if (start <= 0 || !chipOffsets.value.length) return 0
+  return Math.max(0, chipOffsets.value[start] - EPISODE_CHIP_GAP)
+})
+
+const trailingSpacerWidth = computed(() => {
+  const end = stripWindow.value.end
+  if (end >= chipOffsets.value.length) return 0
+  return Math.max(0, stripTotalWidth.value - chipOffsets.value[end])
+})
+
+function clampStripOffset(value: number): number {
+  return Math.max(0, Math.min(stripMaxOffset.value, value))
+}
+
+/**
+ * 用 transform 平移代替原生 scrollLeft：
+ * 宿主 SDK 会把 iframe 内任何 scroll 当成页面滚动并触发视频冻结帧降级
+ * （暂停 mpv → 截图覆盖 → 恢复播放），滚轮横向滚动集数条会导致视频抖动。
+ */
 function onEpisodeRowWheel(event: WheelEvent): void {
   const strip = stripRef.value
   if (!strip) return
   event.preventDefault()
   event.stopPropagation()
+  if (stripMaxOffset.value <= 1) return
   const useX = Math.abs(event.deltaX) > Math.abs(event.deltaY)
   let delta = useX ? event.deltaX : event.deltaY
+  if (!delta) return
   if (event.deltaMode === 1) delta *= 16
   else if (event.deltaMode === 2) delta *= Math.max(1, strip.clientWidth)
-  strip.scrollLeft += delta
+  stripAnimate.value = true
+  stripOffset.value = clampStripOffset(stripOffset.value + delta)
 }
 
-function centerActiveEpisode(): void {
+function setStripOffset(next: number, animate: boolean): void {
+  const clamped = clampStripOffset(next)
+  if (animate) {
+    stripAnimate.value = true
+    stripOffset.value = clamped
+    return
+  }
+  stripAnimate.value = false
+  stripOffset.value = clamped
+  // 等瞬移结果绘制完成后再启用过渡，避免首次进入详情从第 1 集一路滑过去
+  requestAnimationFrame(() => {
+    if (stripDetailActive) stripAnimate.value = true
+  })
+}
+
+/** 当前播放集对齐到集数条最左侧（不是居中），切换集数后同样重新定位到第一位。 */
+function alignActiveEpisodeToStart(forceSnap = false): void {
+  if (chipWidths.value.length !== props.episodes.length) rebuildStripLayout()
+  const targetIndex = props.activeEpisodeIndex >= 0 ? props.activeEpisodeIndex : 0
+  const target = chipOffsets.value[targetIndex] ?? 0
+  const next = clampStripOffset(target)
+  const jump = Math.abs(next - stripOffset.value) > Math.max(stripViewportWidth.value, 240)
+  setStripOffset(next, !(forceSnap || jump))
+  stripAligned = true
+}
+
+function observeStripResize(): void {
+  stripResizeObserver?.disconnect()
+  stripResizeObserver = null
   const strip = stripRef.value
   if (!strip) return
-  const target = strip.querySelector<HTMLElement>('.hg-detail-episode-chip.is-active')
-  if (!target) return
-  const stripRect = strip.getBoundingClientRect()
-  const targetRect = target.getBoundingClientRect()
-  if (!stripRect.width) return
-  const left =
-    strip.scrollLeft +
-    (targetRect.left - stripRect.left) -
-    (stripRect.width - targetRect.width) / 2
-  const next = Math.max(0, left)
-  try {
-    strip.scrollTo({ left: next, behavior: 'smooth' })
-  } catch {
-    strip.scrollLeft = next
-  }
+  stripViewportWidth.value = strip.clientWidth
+  if (typeof ResizeObserver === 'undefined') return
+  stripResizeObserver = new ResizeObserver(() => {
+    const current = stripRef.value
+    if (!current) return
+    stripViewportWidth.value = current.clientWidth
+    if (!stripAligned) alignActiveEpisodeToStart()
+    else stripOffset.value = clampStripOffset(stripOffset.value)
+  })
+  stripResizeObserver.observe(strip)
 }
 
 watch(
   () => [props.detailMode, props.activeEpisodeIndex, props.episodes.length] as const,
   ([detailMode]) => {
-    if (!detailMode) return
-    void nextTick(centerActiveEpisode)
+    stripAligned = false
+    if (!detailMode) {
+      stripDetailActive = false
+      stripAnimate.value = false
+      stripOffset.value = 0
+      stripResizeObserver?.disconnect()
+      stripResizeObserver = null
+      return
+    }
+    const entered = !stripDetailActive
+    stripDetailActive = true
+    if (entered) stripAnimate.value = false
+    void nextTick(() => {
+      observeStripResize()
+      alignActiveEpisodeToStart(entered)
+    })
   },
   { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  stripResizeObserver?.disconnect()
+  stripResizeObserver = null
+})
 </script>
 
 <template>
-  <div class="hg-meta-area">
+  <div class="hg-meta-area" data-feed-click="ignore">
     <div
       class="hg-meta-info"
       :class="{ 'is-detail-entry': !detailMode }"
-      @click="onMetaInfoClick"
+      @click.stop="onMetaInfoClick"
     >
       <div class="hg-title-row">
         <h1 class="hg-title">{{ title }}</h1>
@@ -166,6 +368,10 @@ watch(
       <p v-if="detailMode && castLine" class="hg-detail-cast">{{ castLine }}</p>
 
       <div v-if="detailMode" class="hg-detail-actions" role="group" aria-label="剧集操作">
+        <button type="button" class="hg-detail-action" @click="emit('open-info')">
+          <AppIcon name="info" :size="12" />
+          <span>完整信息</span>
+        </button>
         <button type="button" class="hg-detail-action" @click="emit('open-related')">
           <AppIcon name="list" :size="12" />
           <span>相关作品</span>
@@ -189,6 +395,7 @@ watch(
       <div
         v-if="detailMode && episodes.length"
         class="hg-detail-episode-row"
+        data-vbox-scroll-ignore
         role="group"
         aria-label="选集"
         @wheel="onEpisodeRowWheel"
@@ -210,19 +417,40 @@ watch(
           <AppIcon name="list" :size="12" />
         </button>
         <div ref="stripRef" class="hg-detail-episode-strip">
-          <button
-            v-for="(episode, index) in episodes"
-            :key="episode.vid || index"
-            type="button"
-            class="hg-detail-episode-chip"
-            :class="{ 'is-active': index === activeEpisodeIndex }"
-            :aria-current="index === activeEpisodeIndex ? 'true' : undefined"
-            :aria-label="episodeLabel(episode, index)"
-            :title="episodeLabel(episode, index)"
-            @click="emit('select-episode', index)"
+          <div
+            class="hg-detail-episode-track"
+            :class="{ 'is-animating': stripAnimate }"
+            :style="{ transform: `translate3d(${-stripOffset}px, 0, 0)` }"
           >
-            <span class="hg-detail-episode-chip-text">{{ episodeLabel(episode, index) }}</span>
-          </button>
+            <span
+              v-if="leadingSpacerWidth > 0"
+              class="hg-detail-episode-spacer"
+              :style="{ width: `${leadingSpacerWidth}px` }"
+              aria-hidden="true"
+            ></span>
+            <button
+              v-for="entry in visibleEpisodes"
+              :key="entry.episode.vid || entry.index"
+              type="button"
+              class="hg-detail-episode-chip"
+              :class="{ 'is-active': entry.index === activeEpisodeIndex }"
+              :style="{ width: `${chipWidths[entry.index] || FALLBACK_CHIP_WIDTH}px` }"
+              :aria-current="entry.index === activeEpisodeIndex ? 'true' : undefined"
+              :aria-label="episodeLabel(entry.episode, entry.index)"
+              :title="episodeLabel(entry.episode, entry.index)"
+              @click="emit('select-episode', entry.index)"
+            >
+              <span class="hg-detail-episode-chip-text">
+                {{ episodeLabel(entry.episode, entry.index) }}
+              </span>
+            </button>
+            <span
+              v-if="trailingSpacerWidth > 0"
+              class="hg-detail-episode-spacer"
+              :style="{ width: `${trailingSpacerWidth}px` }"
+              aria-hidden="true"
+            ></span>
+          </div>
         </div>
       </div>
     </div>

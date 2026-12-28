@@ -230,6 +230,13 @@ onBeforeUnmount(() => {
   width: max-content;
   min-width: 100%;
   will-change: transform;
+  transition: transform 0.18s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hg-continue-rail-track {
+    transition: none;
+  }
 }
 
 .hg-continue-card {

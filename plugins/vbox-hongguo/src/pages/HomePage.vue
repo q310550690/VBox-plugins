@@ -10,6 +10,7 @@ import CommentDrawer from '../components/CommentDrawer.vue'
 import ContinueWatchingRail from '../components/ContinueWatchingRail.vue'
 import DetailExtrasSheet from '../components/DetailExtrasSheet.vue'
 import EpisodeSheet from '../components/EpisodeSheet.vue'
+import SeriesInfoSheet from '../components/SeriesInfoSheet.vue'
 import CoverWall from '../components/immersive/CoverWall.vue'
 import FeedMetaPanel from '../components/immersive/FeedMetaPanel.vue'
 import FeedTopBar from '../components/immersive/FeedTopBar.vue'
@@ -1076,6 +1077,7 @@ const currentCastLine = computed(() => {
 
 const extrasOpen = ref(false)
 const extrasTab = ref<'related' | 'reviews'>('related')
+const infoOpen = ref(false)
 const followingEntries = ref<FollowingEntry[]>([])
 const followBusy = ref(false)
 const recentResume = ref<WatchRecord[]>([])
@@ -1445,18 +1447,36 @@ function controlButtons(): VBoxPlayerControlButton[] {
 function openComments(): void {
   episodesOpen.value = false
   extrasOpen.value = false
+  infoOpen.value = false
   commentsOpen.value = true
 }
 
 function openExtras(tab: 'related' | 'reviews'): void {
   episodesOpen.value = false
   commentsOpen.value = false
+  infoOpen.value = false
   extrasTab.value = tab
   extrasOpen.value = true
 }
 
 function closeExtras(): void {
   extrasOpen.value = false
+}
+
+function openSeriesInfo(): void {
+  commentsOpen.value = false
+  episodesOpen.value = false
+  extrasOpen.value = false
+  if (detailPullActive) resetDetailPullState()
+  infoOpen.value = true
+  syncPlayerControls()
+}
+
+function closeSeriesInfo(): void {
+  if (!infoOpen.value) return
+  infoOpen.value = false
+  syncPlayerControls()
+  if (props.pageActive && feedVisible.value) void nextTick(() => restoreFeedFocus())
 }
 
 async function toggleFollow(): Promise<void> {
@@ -1566,7 +1586,13 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     outroSec: outroSec.value,
     chapters,
     highlightPoints,
-    hidden: !props.pageActive || !feedVisible.value || commentsOpen.value || episodesOpen.value || extrasOpen.value,
+    hidden:
+      !props.pageActive ||
+      !feedVisible.value ||
+      commentsOpen.value ||
+      episodesOpen.value ||
+      extrasOpen.value ||
+      infoOpen.value,
     loading: detailLoading.value || episodeLoading.value || playState.value === 'opening',
   }
 }
@@ -2111,7 +2137,14 @@ function toSdkDanmakuItem(item: DanmakuItem): VBoxDanmakuItem {
 }
 
 function danmakuVisible(): boolean {
-  return props.pageActive && danmakuEnabled.value && !commentsOpen.value && !episodesOpen.value && !extrasOpen.value
+  return (
+    props.pageActive &&
+    danmakuEnabled.value &&
+    !commentsOpen.value &&
+    !episodesOpen.value &&
+    !extrasOpen.value &&
+    !infoOpen.value
+  )
 }
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -2286,7 +2319,7 @@ watch(
   { deep: false },
 )
 
-watch([danmakuEnabled, commentsOpen, episodesOpen, extrasOpen, () => props.pageActive], () => {
+watch([danmakuEnabled, commentsOpen, episodesOpen, extrasOpen, infoOpen, () => props.pageActive], () => {
   syncDanmakuSettings()
 })
 
@@ -2326,6 +2359,7 @@ watch(
     commentsOpen.value,
     episodesOpen.value,
     extrasOpen.value,
+    infoOpen.value,
     detailLoading.value,
     episodeLoading.value,
     playState.value,
@@ -3017,7 +3051,8 @@ function enterDetailMode(): void {
   resetDetailPullState()
   wheelLockUntil = Date.now() + 280
   detailStepGuardUntil = Date.now() + 280
-  scrollToSlide(displayIndex.value, false)
+  // 进入详情不重设推荐流 scrollTop：任何 scroll 事件都会触发宿主冻结帧降级
+  // （暂停 mpv → 覆盖截图 → 恢复播放），表现为进入详情先暂停再播放。
   void refreshEpisodeProgress()
   if (props.pageActive && feedVisible.value) void nextTick(() => restoreFeedFocus())
 }
@@ -3044,9 +3079,10 @@ watch(
   () => currentCard.value?.id || '',
   () => {
     if (detailMode.value) exitDetailMode()
-    if (episodesOpen.value || extrasOpen.value) {
+    if (episodesOpen.value || extrasOpen.value || infoOpen.value) {
       episodesOpen.value = false
       extrasOpen.value = false
+      infoOpen.value = false
       syncPlayerControls()
     }
     detailStepGuardUntil = 0
@@ -3057,9 +3093,10 @@ watch(
 watch(feedVisible, (visible) => {
   if (visible) return
   if (detailMode.value) exitDetailMode()
-  if (episodesOpen.value || extrasOpen.value) {
+  if (episodesOpen.value || extrasOpen.value || infoOpen.value) {
     episodesOpen.value = false
     extrasOpen.value = false
+    infoOpen.value = false
     syncPlayerControls()
   }
 })
@@ -3068,9 +3105,10 @@ watch(
   () => props.pageActive,
   (active) => {
     if (active) return
-    if (episodesOpen.value || extrasOpen.value) {
+    if (episodesOpen.value || extrasOpen.value || infoOpen.value) {
       episodesOpen.value = false
       extrasOpen.value = false
+      infoOpen.value = false
       syncPlayerControls()
     }
   },
@@ -3140,7 +3178,7 @@ function onFeedScroll(): void {
 }
 
 function onFeedWheel(event: WheelEvent): void {
-  if (extrasOpen.value) return
+  if (extrasOpen.value || infoOpen.value) return
   if (!feedVisible.value || !event.deltaY) return
   event.preventDefault()
   if (Date.now() < wheelLockUntil) return
@@ -3161,7 +3199,7 @@ function onFeedWheel(event: WheelEvent): void {
 }
 
 function onFeedKeydown(event: KeyboardEvent): void {
-  if (extrasOpen.value) return
+  if (extrasOpen.value || infoOpen.value) return
   if (!feedVisible.value) return
   if (detailMode.value) {
     if (event.key === 'ArrowDown' || event.key === 'PageDown') {
@@ -3224,6 +3262,7 @@ function onFeedPointerDown(event: PointerEvent): void {
     return
   }
   if (event.pointerType !== 'mouse' || event.button !== 0) return
+  if (isInteractiveFeedTarget(event.target)) return
   const viewport = feedWrap()
   const content = feedViewport.value
   if (!viewport || !content) return
@@ -3313,7 +3352,16 @@ function isInteractiveFeedTarget(target: EventTarget | null): boolean {
 
 /** 点击视频区域切换暂停/继续；拖拽滚动后的 click 不触发。 */
 function onFeedClick(event: MouseEvent): void {
-  if (!feedVisible.value || !props.pageActive || commentsOpen.value || episodesOpen.value || extrasOpen.value) return
+  if (
+    !feedVisible.value ||
+    !props.pageActive ||
+    commentsOpen.value ||
+    episodesOpen.value ||
+    extrasOpen.value ||
+    infoOpen.value
+  ) {
+    return
+  }
   if (event.button !== 0) return
   if (Date.now() < suppressFeedClickUntil) return
   if (isInteractiveFeedTarget(event.target)) return
@@ -3322,9 +3370,10 @@ function onFeedClick(event: MouseEvent): void {
 
 /* ---------------- watchers / lifecycle ---------------- */
 
-function restoreFeedFocus(): void {
+/** 恢复播放区焦点；默认只聚焦不重设 scrollTop，避免误触发宿主滚动冻结（暂停再播放）。 */
+function restoreFeedFocus(alignSlide = false): void {
   const viewport = feedWrap()
-  if (viewport) {
+  if (alignSlide && viewport) {
     const targetIndex = displayIndex.value
     if (Math.abs(viewport.scrollTop - targetIndex * viewport.clientHeight) > 2) {
       scrollToSlide(targetIndex, false)
@@ -3351,7 +3400,7 @@ function restoreFeedFocus(): void {
       }
       if (!id) return
       void nextTick(() => {
-        restoreFeedFocus()
+        restoreFeedFocus(true)
         void activateSlide(id)
       })
     },
@@ -3387,7 +3436,7 @@ watch(
       return
     }
     void nextTick(() => {
-      restoreFeedFocus()
+      restoreFeedFocus(true)
       void activateSlide(id)
     })
   },
@@ -3433,6 +3482,7 @@ watch(
   () => currentDetail.value?.series.id || '',
   () => {
     if (extrasOpen.value) extrasOpen.value = false
+    if (infoOpen.value) infoOpen.value = false
   },
 )
 
@@ -3680,7 +3730,7 @@ async function restoreHandoffState(): Promise<boolean> {
   if (disposed) return false
   const token = ++playToken
   await startEpisode(snapshot.episodeIndex, snapshot.timeSec, token)
-  if (!disposed && feedVisible.value) void nextTick(restoreFeedFocus)
+  if (!disposed && feedVisible.value) void nextTick(() => restoreFeedFocus(true))
   return true
 }
 
@@ -3989,6 +4039,7 @@ onBeforeUnmount(() => {
             @select-episode="selectEpisodeFromStrip"
             @open-related="openExtras('related')"
             @open-reviews="openExtras('reviews')"
+            @open-info="openSeriesInfo"
             @toggle-follow="toggleFollow"
             @wheel="onDetailMetaWheel"
           />
@@ -4082,6 +4133,16 @@ onBeforeUnmount(() => {
         @close="closeExtras"
         @open-related="handleOpenRelated"
         @need-login="needLoginFromDrawer"
+      />
+
+      <SeriesInfoSheet
+        :open="infoOpen"
+        :detail="currentDetail"
+        :fallback-title="currentSeriesTitle"
+        :fallback-cover="currentDetail?.series.cover || currentCard?.cover || ''"
+        :fallback-description="currentDescription"
+        :following="currentFollowed"
+        @close="closeSeriesInfo"
       />
     </template>
   </section>
