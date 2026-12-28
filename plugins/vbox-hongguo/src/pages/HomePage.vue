@@ -5,6 +5,7 @@
 // comments/danmaku drawer and the host-rendered VBox player control bar.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElScrollbar } from 'element-plus'
+import { VideoBuffering } from '@vbox/ui-kit'
 import AppIcon from '../components/AppIcon.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
 import ContinueWatchingRail from '../components/ContinueWatchingRail.vue'
@@ -39,7 +40,7 @@ import {
   setSeriesLike,
 } from '../services/account'
 import { friendlyServiceError } from '../services/app-response'
-import { loadDanmakuWindow } from '../services/danmaku'
+import { loadDanmakuWindow, sendDanmaku } from '../services/danmaku'
 import { loadVideoDetail } from '../services/detail'
 import { loadDiscoveryPage } from '../services/discover'
 import {
@@ -58,6 +59,15 @@ import {
   unfollowSeries,
   type FollowingEntry,
 } from '../services/following'
+import {
+  flushPlaybackCache,
+  invalidateCachedDetail,
+  invalidateCachedOptions,
+  readCachedDetail,
+  readCachedOptions,
+  saveCachedDetail,
+  saveCachedOptions,
+} from '../services/playback-cache'
 import {
   getEpisodeProgressMap,
   getLatestWatchRecord,
@@ -217,10 +227,21 @@ const detailCache = new Map<string, VideoDetail>()
 const detailPending = new Map<string, Promise<VideoDetail>>()
 const optionCache = new Map<string, PlaybackOption[]>()
 const optionPending = new Map<string, Promise<PlaybackOption[]>>()
+/** 当前选项来自持久化缓存（不是本次启动新解析的），失败时需要失效并重试。 */
+const cachedOptionVids = new Set<string>()
 
-async function getDetail(seriesId: string): Promise<VideoDetail> {
-  const cached = detailCache.get(seriesId)
-  if (cached) return cached
+async function getDetail(seriesId: string, fresh = false): Promise<VideoDetail> {
+  if (!fresh) {
+    const cached = detailCache.get(seriesId)
+    if (cached) return cached
+    const pending = detailPending.get(seriesId)
+    if (pending) return pending
+    const persisted = await readCachedDetail(seriesId)
+    if (persisted) {
+      detailCache.set(seriesId, persisted)
+      return persisted
+    }
+  }
   const pending = detailPending.get(seriesId)
   if (pending) return pending
   if (!http) throw new Error('当前 VBox 缺少网络能力')
@@ -228,6 +249,7 @@ async function getDetail(seriesId: string): Promise<VideoDetail> {
     .then((result) => {
       detailCache.set(seriesId, result.detail)
       detailPending.delete(seriesId)
+      void saveCachedDetail(result.detail)
       return result.detail
     })
     .catch((error) => {
@@ -238,9 +260,19 @@ async function getDetail(seriesId: string): Promise<VideoDetail> {
   return promise
 }
 
-async function getOptions(vid: string): Promise<PlaybackOption[]> {
-  const cached = optionCache.get(vid)
-  if (cached) return cached
+async function getOptions(vid: string, fresh = false): Promise<PlaybackOption[]> {
+  if (!fresh) {
+    const cached = optionCache.get(vid)
+    if (cached) return cached
+    const pending = optionPending.get(vid)
+    if (pending) return pending
+    const persisted = await readCachedOptions(vid)
+    if (persisted) {
+      optionCache.set(vid, persisted)
+      cachedOptionVids.add(vid)
+      return persisted
+    }
+  }
   const pending = optionPending.get(vid)
   if (pending) return pending
   if (!resolver) throw new Error('当前 VBox 缺少加密原语或网络能力')
@@ -259,6 +291,8 @@ async function getOptions(vid: string): Promise<PlaybackOption[]> {
         throw failure
       }
       optionCache.set(vid, result.options)
+      cachedOptionVids.delete(vid)
+      void saveCachedOptions(vid, result.options)
       return result.options
     })
     .catch((error) => {
@@ -267,6 +301,13 @@ async function getOptions(vid: string): Promise<PlaybackOption[]> {
     })
   optionPending.set(vid, promise)
   return promise
+}
+
+function forgetCachedOptions(vid: string): void {
+  if (!vid) return
+  optionCache.delete(vid)
+  cachedOptionVids.delete(vid)
+  void invalidateCachedOptions(vid)
 }
 
 function chooseOption(options: PlaybackOption[], preferredQuality: string): PlaybackOption {
@@ -1563,6 +1604,8 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     activeQuality: currentOption.value?.URL || '',
     loop: loopEpisode.value,
     danmaku: danmakuEnabled.value,
+    danmakuInput: true,
+    danmakuInputPlaceholder: '发一条友善的弹幕吧…',
     danmakuSettings: true,
     danmakuOpacity: danmakuOpacity.value,
     danmakuSpeed: danmakuSpeed.value,
@@ -1599,6 +1642,53 @@ function toggleLoopEpisode(): void {
 
 function toggleDanmaku(): void {
   danmakuEnabled.value = !danmakuEnabled.value
+}
+
+function sendDanmakuFromBar(raw: string): void {
+  const text = raw.trim()
+  if (!text) {
+    toast('请输入弹幕内容', 'warning')
+    return
+  }
+  if (Array.from(text).length > 50) {
+    toast('弹幕最多 50 字', 'warning')
+    return
+  }
+  const client = http
+  const ep = currentEpisode.value
+  const seriesId = currentDetail.value?.series.id || currentCard.value?.id || ''
+  if (!client || !ep || !seriesId) {
+    toast('当前暂不支持发送弹幕', 'info')
+    return
+  }
+  if (!loggedIn.value) {
+    needLoginFromDrawer()
+    return
+  }
+  const offsetMs = Math.max(0, Math.floor(currentTime.value * 1000))
+  const durationMs = Math.max(
+    0,
+    Math.floor((duration.value || currentOption.value?.Duration || ep.duration || 0) * 1000),
+  )
+  void sendDanmaku(
+    client,
+    { kind: 'danmaku', seriesId, videoId: ep.vid, text, offsetMs, durationMs },
+    Date.now(),
+  )
+    .then(() => {
+      onDanmakuSent({ text, offsetMs })
+      toast('弹幕已发送', 'success')
+    })
+    .catch((failure) => {
+      const record = failure as { cooldownMs?: unknown } | null
+      const reason =
+        record && typeof record.cooldownMs === 'number' && record.cooldownMs > 0
+          ? `发送过于频繁，请 ${Math.max(1, Math.round(record.cooldownMs / 1000))} 秒后再试`
+          : isAuthExpiredError(failure)
+            ? '登录状态已失效，请重新登录'
+            : friendlyServiceError(failure, '请稍后重试')
+      toast(`发送弹幕失败：${reason}`, 'error')
+    })
 }
 
 function toggleMiniProgress(): void {
@@ -1984,6 +2074,9 @@ function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
       break
     case 'toggle-loop':
       toggleLoopEpisode()
+      break
+    case 'send-danmaku':
+      if (typeof action.text === 'string') sendDanmakuFromBar(action.text)
       break
     case 'toggle-danmaku':
       toggleDanmaku()
@@ -2516,9 +2609,21 @@ async function startEpisode(
     const options =
       cachedOptions && cachedOptions.length ? cachedOptions : await getOptions(ep.vid)
     if (token !== playToken) return
+    const usingPersistedOptions = cachedOptionVids.has(ep.vid)
     currentOptions.value = options
     const option = chooseOption(options, preferredQuality.value)
-    await startPlayback(option, ep, epIndex, effectiveStart, token)
+    const started = await startPlayback(option, ep, epIndex, effectiveStart, token)
+    if (!started && token === playToken && usingPersistedOptions) {
+      // 持久化播放地址可能已过期：失效缓存后重新解析一次
+      forgetCachedOptions(ep.vid)
+      const fresh = await getOptions(ep.vid, true)
+      if (token !== playToken || !fresh.length) return
+      playError.value = ''
+      playState.value = 'opening'
+      currentOptions.value = fresh
+      const freshOption = chooseOption(fresh, preferredQuality.value)
+      await startPlayback(freshOption, ep, epIndex, effectiveStart, token)
+    }
   } catch (error) {
     if (token !== playToken) return
     playState.value = 'error'
@@ -2693,6 +2798,19 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, option: PlaybackOption, 
   offs.push(
     handle.on('error', (failure) => {
       if (token !== playToken || rawHandle !== handle) return
+      const current = currentEpisode.value
+      if (current && cachedOptionVids.has(current.vid)) {
+        // 缓存的播放地址失效时自动用最新解析结果重试一次
+        const retryIndex = currentEpisodeIndex.value
+        const retryStart = Math.max(0, currentTime.value)
+        const retryToken = ++playToken
+        forgetCachedOptions(current.vid)
+        void stopHandleOnly().finally(() => {
+          if (disposed || retryToken !== playToken) return
+          void startEpisode(retryIndex, retryStart, retryToken)
+        })
+        return
+      }
       playState.value = 'error'
       playError.value = failure?.message || '播放器播放失败，请稍后重试'
     }),
@@ -2706,16 +2824,16 @@ async function startPlayback(
   epIndex: number,
   startSec: number,
   token: number,
-): Promise<void> {
+): Promise<boolean> {
   const host = vbox
   const card = currentCard.value
   const detail = currentDetail.value
-  if (!host || !card || !detail) return
+  if (!host || !card || !detail) return false
   if (!caps.player) {
     throw new Error('当前 VBox 不支持播放器能力')
   }
   await nextTick()
-  if (token !== playToken) return
+  if (token !== playToken) return false
   const screen = screenEls.get(card.id) || null
   // 宿主没有 player.controls 时退回覆盖层播放，使用宿主播放器自带的原版控制条。
   const useEmbed = caps.embed && caps.controls && !!screen
@@ -2739,7 +2857,7 @@ async function startPlayback(
       playState.value = 'error'
       playError.value = friendlyServiceError(error, '启动播放失败，请稍后重试')
     }
-    return
+    return false
   }
   if (token !== playToken || !feedVisible.value) {
     try {
@@ -2747,7 +2865,7 @@ async function startPlayback(
     } catch {
       // Stale handle already stopped.
     }
-    return
+    return false
   }
   rawHandle = handle
   currentOption.value = option
@@ -2760,6 +2878,7 @@ async function startPlayback(
   attachHandleEvents(handle, option, token)
   if (!props.pageActive) pauseForPageHide()
   startDanmakuFor(ep, option.Duration || ep.duration || 0)
+  return true
 }
 
 let neighborPrefetchTimer: ReturnType<typeof setTimeout> | null = null
@@ -2886,7 +3005,14 @@ async function retryCurrent(): Promise<void> {
   detailCache.delete(card.id)
   detailPending.delete(card.id)
   prefetchAttempts.clear()
-  for (const ep of currentDetail.value?.episodes || []) optionCache.delete(ep.vid)
+  await invalidateCachedDetail(card.id)
+  const episodes = currentDetail.value?.episodes || []
+  await Promise.all(
+    episodes.map((ep) => {
+      forgetCachedOptions(ep.vid)
+      return invalidateCachedOptions(ep.vid)
+    }),
+  )
   await activateSlide(card.id)
 }
 
@@ -3752,6 +3878,7 @@ watch(
 function onPageHide(): void {
   persistCurrent()
   persistFeedState()
+  void flushPlaybackCache()
 }
 
 onMounted(() => {
@@ -3848,7 +3975,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section
-    class="hg-home"
+    class="hg-home vbox-video-stage"
     :class="{
       'is-cover-view': !feedVisible,
       'is-ui-hidden': !controlsVisible && feedVisible,
@@ -3885,7 +4012,7 @@ onBeforeUnmount(() => {
         @exit-detail="exitDetailMode"
       >
         <template #hud>
-          <div v-if="feedVisible && detailMode" class="hg-player-hud" aria-hidden="true">
+          <div v-if="feedVisible && detailMode" class="hg-player-hud vbox-video-hud" aria-hidden="true">
             <span class="hg-player-hud-time">{{ clockText || '--:--:--' }}</span>
             <span class="hg-player-hud-speed">↓ {{ speedText }}</span>
           </div>
@@ -3966,7 +4093,7 @@ onBeforeUnmount(() => {
                   icon="clapperboard"
                 />
               </div>
-              <div class="hg-feed-scrim" aria-hidden="true"></div>
+              <div class="hg-feed-scrim vbox-video-scrim" aria-hidden="true"></div>
             </section>
           </div>
         </ElScrollbar>
@@ -4035,16 +4162,10 @@ onBeforeUnmount(() => {
           />
 
 
-          <div
-            v-if="showBufferingOverlay"
-            class="hg-buffering"
-            role="status"
-          >
-            <AppIcon name="loader" :size="20" class="hg-spin" />
-            <span>
-              {{ detailLoading ? '正在加载短剧…' : episodeLoading ? '正在解析播放地址…' : '正在打开视频…' }}
-            </span>
-          </div>
+          <VideoBuffering
+            :show="showBufferingOverlay"
+            :label="detailLoading ? '正在加载短剧…' : episodeLoading ? '正在解析播放地址…' : '正在打开视频…'"
+          />
 
           <div v-if="playError" class="hg-play-error" role="alert">
             <p>{{ playError }}</p>

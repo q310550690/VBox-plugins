@@ -326,7 +326,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="hg-meta-area" data-feed-click="ignore">
+  <div class="hg-meta-area vbox-video-meta" data-feed-click="ignore">
     <div
       class="hg-meta-info"
       :class="{ 'is-detail-entry': !detailMode }"

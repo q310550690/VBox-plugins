@@ -90,7 +90,6 @@ body {
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0%, rgba(0, 0, 0, 0) 100%);
   pointer-events: none;
   opacity: 0.92;
-  transition: opacity 0.22s ease, transform 0.22s ease;
 }
 
 .hg-topbar > * {
@@ -183,17 +182,7 @@ body {
   color: rgba(255, 255, 255, 0.56);
 }
 
-/* 详情播放页所有 UI 跟随控制栏显隐 */
-.hg-home.is-detail-mode.is-ui-hidden .hg-topbar {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-6px);
-}
-
-.hg-home.is-detail-mode.is-ui-hidden .hg-topbar > * {
-  pointer-events: none;
-}
-
+/* 详情播放页所有 UI 跟随控制栏显隐；顶部栏动画由 VBox UI Kit .vbox-video-topbar 统一提供 */
 .hg-home.is-ui-hidden .hg-meta-info button,
 .hg-home.is-ui-hidden .hg-meta-info .hg-detail-episode-strip {
   pointer-events: none;
@@ -262,6 +251,16 @@ body {
 
 .hg-top-actions {
   flex: none;
+  flex-wrap: nowrap;
+  margin-left: auto;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.hg-top-actions::-webkit-scrollbar {
+  display: none;
 }
 
 .hg-continue-bar {
@@ -316,16 +315,28 @@ body {
   display: inline-flex;
   align-items: center;
   gap: var(--space-5);
+  min-width: 0;
+  max-width: 100%;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
   backdrop-filter: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.hg-home:not(.is-cover-view) .hg-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .hg-home:not(.is-cover-view) .hg-tab {
   position: relative;
+  flex: none;
   height: 32px;
   padding: 0;
   border: 0;
@@ -480,17 +491,6 @@ body {
     linear-gradient(180deg, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0) 24%),
     linear-gradient(0deg, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.2) 24%, rgba(0, 0, 0, 0) 48%),
     linear-gradient(90deg, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0) 40%);
-  transition: opacity 0.24s ease;
-}
-
-.hg-home.is-ui-hidden .hg-feed-scrim {
-  opacity: 0;
-}
-
-.hg-home.is-ui-hidden .hg-action-rail {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(10px);
 }
 
 .hg-feed-state {
@@ -575,7 +575,6 @@ body {
   align-items: center;
   gap: var(--space-3);
   opacity: 0.94;
-  transition: bottom 0.24s ease, opacity 0.24s ease, transform 0.24s ease;
 }
 
 .hg-rail-btn {
@@ -656,13 +655,6 @@ body {
   max-width: 760px;
   pointer-events: none;
   opacity: 0.9;
-  transition: bottom 0.24s ease, opacity 0.24s ease, transform 0.24s ease;
-}
-
-.hg-home.is-ui-hidden .hg-meta-area {
-  bottom: var(--space-3);
-  opacity: 0;
-  transform: translateY(8px);
 }
 
 /* 正在打开视频且控制栏尚未显示时，标题/简介贴地显示 */
@@ -2855,6 +2847,10 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   .hg-topbar {
     padding: var(--space-2) var(--space-3);
     gap: var(--space-2);
+  }
+
+  .hg-home:not(.is-cover-view) .hg-top-actions {
+    gap: var(--space-1);
   }
 
   .hg-continue-bar {

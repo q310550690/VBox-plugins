@@ -15,7 +15,13 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
+    "paths": {
+      "@vbox/ui-kit": ["../../packages/vbox-ui-kit/index.ts"],
+      "vue": ["./node_modules/vue"],
+      "element-plus": ["./node_modules/element-plus"],
+      "@solar-icons/vue/*": ["./node_modules/@solar-icons/vue/dist/icons/*.d.mts"]
+    },
     "types": []
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue"]
+  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue", "../../packages/vbox-ui-kit/**/*.ts", "../../packages/vbox-ui-kit/**/*.vue"]
 }

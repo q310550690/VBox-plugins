@@ -30,7 +30,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <header class="hg-topbar" :class="{ 'is-detail-mode': detailMode }">
+  <header class="hg-topbar vbox-video-topbar" :class="{ 'is-detail-mode': detailMode }">
     <template v-if="detailMode">
       <div class="hg-detail-topbar">
         <button

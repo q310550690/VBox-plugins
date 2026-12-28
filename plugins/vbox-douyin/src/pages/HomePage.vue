@@ -4,6 +4,7 @@
 // host player/controls, danmaku overlay, comments/search sheets and history.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElScrollbar } from 'element-plus'
+import { VideoBuffering } from '@vbox/ui-kit'
 import AppIcon from '../components/AppIcon.vue'
 import AuthorSheet from '../components/AuthorSheet.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
@@ -220,6 +221,37 @@ const showCenterPlay = computed(
 )
 const showOpening = computed(
   () => !!activeAweme.value && !activeAweme.value.isImage && playState.value === 'opening' && !playError.value,
+)
+/** 与红果短剧一致：加载/打开视频超过 2 秒才显示居中玻璃胶囊，避免快速起播时闪烁。 */
+const BUFFERING_OVERLAY_DELAY_MS = 2000
+const showBufferingOverlay = ref(false)
+let bufferingOverlayTimer: ReturnType<typeof setTimeout> | null = null
+const bufferingPending = computed(
+  () => (feedLoading.value && !activeAweme.value) || mixOpening.value || showOpening.value,
+)
+const bufferingLabel = computed(() => {
+  if (mixOpening.value) return '正在加载合集…'
+  if (feedLoading.value && !activeAweme.value) return '正在加载抖音推荐…'
+  return '正在打开视频…'
+})
+watch(
+  bufferingPending,
+  (pending) => {
+    if (bufferingOverlayTimer) {
+      clearTimeout(bufferingOverlayTimer)
+      bufferingOverlayTimer = null
+    }
+    if (!pending) {
+      showBufferingOverlay.value = false
+      return
+    }
+    if (showBufferingOverlay.value) return
+    bufferingOverlayTimer = setTimeout(() => {
+      bufferingOverlayTimer = null
+      if (bufferingPending.value) showBufferingOverlay.value = true
+    }, BUFFERING_OVERLAY_DELAY_MS)
+  },
+  { immediate: true },
 )
 
 function toast(message: string, type: VBoxToastType = 'info'): void {
@@ -1093,7 +1125,13 @@ function toSdkDanmakuItem(item: {
 }
 
 function danmakuVisible(): boolean {
-  return props.pageActive && danmakuEnabled.value && !overlayOpen.value && !activeAweme.value?.isImage
+  return (
+    props.pageActive &&
+    danmakuEnabled.value &&
+    !overlayOpen.value &&
+    !activeAweme.value?.isImage &&
+    (playState.value === 'playing' || playState.value === 'paused')
+  )
 }
 
 function syncDanmakuItems(): void {
@@ -1817,7 +1855,7 @@ watch(
 )
 
 watch(
-  [danmakuEnabled, overlayOpen, () => props.pageActive, activeAweme] as const,
+  [danmakuEnabled, overlayOpen, () => props.pageActive, activeAweme, playState] as const,
   () => syncDanmakuVisibility(),
 )
 
@@ -1879,6 +1917,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   disposed = true
+  if (bufferingOverlayTimer) {
+    clearTimeout(bufferingOverlayTimer)
+    bufferingOverlayTimer = null
+  }
   playToken += 1
   mixToken += 1
   authorQueueToken += 1
@@ -1909,7 +1951,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="dy-home"
+    class="dy-home vbox-video-stage"
     :class="{ 'is-ui-hidden': uiHidden }"
     @wheel="onWheel"
     @pointerdown="onPointerDown"
@@ -1931,21 +1973,13 @@ onBeforeUnmount(() => {
       <MediaCover v-if="posterSrc" :src="posterSrc" :alt="activeAweme?.desc || '抖音作品'" fill />
     </div>
 
-    <div class="dy-stage-shade" aria-hidden="true"></div>
+    <div class="dy-stage-shade vbox-video-scrim" aria-hidden="true"></div>
 
-    <div v-if="feedLoading && !activeAweme" class="dy-center-state">
-      <AppIcon name="loader" :size="30" />
-      <span>正在加载抖音推荐…</span>
-    </div>
-    <div v-else-if="feedError && !activeAweme" class="dy-center-state is-error">
+    <div v-if="feedError && !activeAweme" class="dy-center-state is-error">
       <AppIcon name="alert" :size="28" />
       <strong>推荐加载失败</strong>
       <span>{{ feedError }}</span>
       <button class="dy-primary-btn vbox-btn vbox-btn--primary" type="button" @click="retryInitial">重试</button>
-    </div>
-    <div v-else-if="showOpening" class="dy-center-state">
-      <AppIcon name="loader" :size="30" />
-      <span>正在打开视频…</span>
     </div>
     <div v-else-if="playError && activeAweme && !activeAweme.isImage" class="dy-center-state is-error">
       <AppIcon name="alert" :size="28" />
@@ -1969,17 +2003,19 @@ onBeforeUnmount(() => {
       <AppIcon name="play" :size="34" />
     </button>
 
+    <VideoBuffering :show="showBufferingOverlay" :label="bufferingLabel" />
+
     <div
       v-if="activeAweme && bufferSpeedBps > 0 && !detailModeActive"
-      class="dy-player-hud is-floating"
+      class="dy-player-hud vbox-video-hud is-floating"
       aria-hidden="true"
     >
       <span class="dy-player-hud-speed">↓ {{ speedText }}</span>
     </div>
 
     <header
-      class="dy-topbar"
-      :class="{ 'is-detail-mode': detailModeActive }"
+      class="dy-topbar vbox-video-topbar"
+      :class="{ 'is-detail-mode': detailModeActive, 'is-hidden': uiHidden }"
       data-vbox-controls-hover
     >
       <template v-if="mixMode && mixDetail">
@@ -2000,7 +2036,7 @@ onBeforeUnmount(() => {
           >
             剧集详情 ·《{{ mixDetail.mix.name || '合集' }}》
           </span>
-          <div class="dy-player-hud" aria-hidden="true">
+          <div class="dy-player-hud vbox-video-hud" aria-hidden="true">
             <span class="dy-player-hud-time">{{ clockText || '--:--:--' }}</span>
             <span class="dy-player-hud-speed">↓ {{ speedText }}</span>
           </div>
@@ -2024,7 +2060,7 @@ onBeforeUnmount(() => {
           >
             作者作品 · @{{ authorQueueAuthor?.nickname || '抖音用户' }}
           </span>
-          <div class="dy-player-hud" aria-hidden="true">
+          <div class="dy-player-hud vbox-video-hud" aria-hidden="true">
             <span class="dy-player-hud-time">{{ clockText || '--:--:--' }}</span>
             <span class="dy-player-hud-speed">↓ {{ speedText }}</span>
           </div>
@@ -2060,7 +2096,7 @@ onBeforeUnmount(() => {
 
     <div
       v-if="activeAweme && !activeAweme.isImage"
-      class="dy-meta"
+      class="dy-meta vbox-video-meta"
       :class="{ 'is-mix-detail': mixMode }"
       data-vbox-controls-hover
     >
@@ -2221,7 +2257,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <aside v-if="activeAweme && !activeAweme.isImage" class="dy-rail" data-vbox-controls-hover>
+    <aside v-if="activeAweme && !activeAweme.isImage" class="dy-rail vbox-video-rail" data-vbox-controls-hover>
       <button class="dy-rail-item dy-rail-avatar" type="button" aria-label="作者主页" title="作者主页" @click="openActiveAuthor">
         <MediaCover
           :src="activeAweme.author.avatar"

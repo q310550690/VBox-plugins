@@ -111,42 +111,11 @@ button {
     linear-gradient(180deg, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0) 24%),
     linear-gradient(0deg, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.2) 24%, rgba(0, 0, 0, 0) 48%),
     linear-gradient(90deg, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0) 40%);
-  transition: opacity 0.24s var(--ease, ease);
 }
 
-.dy-topbar,
-.dy-meta,
-.dy-rail,
-.dy-player-hud,
+/* 顶部栏 / 标题简介 / 互动栏 / 控制栏的显隐动画统一由 VBox UI Kit 的 .vbox-video-* 提供 */
 .dy-image-controls {
-  transition:
-    opacity 0.22s var(--ease, ease),
-    transform 0.22s var(--ease, ease),
-    bottom 0.24s var(--ease, ease);
-}
-
-.dy-home.is-ui-hidden .dy-stage-shade,
-.dy-home.is-ui-hidden .dy-player-hud {
-  opacity: 0;
-}
-
-.dy-home.is-ui-hidden .dy-topbar {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-6px);
-}
-
-.dy-home.is-ui-hidden .dy-meta {
-  bottom: var(--space-3, 12px);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(8px);
-}
-
-.dy-home.is-ui-hidden .dy-rail {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(10px);
+  transition: opacity 0.22s var(--ease, ease), transform 0.22s var(--ease, ease);
 }
 
 /* ---------------- Top bar ---------------- */

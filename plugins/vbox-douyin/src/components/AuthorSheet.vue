@@ -280,22 +280,22 @@ function openMix(): void {
 </script>
 
 <template>
-  <div v-if="open" class="dy-drawer-backdrop is-author" @click.self="emit('close')">
-    <aside class="dy-comment-drawer dy-author-sheet" role="dialog" aria-modal="true" aria-label="作者主页">
-      <header class="dy-drawer-header">
-        <div class="dy-drawer-tabs">
-          <button type="button" class="dy-drawer-tab is-active" aria-current="true">
+  <div v-if="open" class="vbox-video-drawer-backdrop is-author" @click.self="emit('close')">
+    <aside class="vbox-video-drawer dy-author-sheet" role="dialog" aria-modal="true" aria-label="作者主页">
+      <header class="vbox-video-drawer-head">
+        <div class="vbox-video-drawer-tabs">
+          <button type="button" class="vbox-video-drawer-tab is-active" aria-current="true">
             <AppIcon name="user" :size="15" />
             <span>作者主页</span>
           </button>
         </div>
-        <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="关闭作者主页" @click="emit('close')">
+        <button class="vbox-video-icon-btn" type="button" aria-label="关闭作者主页" @click="emit('close')">
           <AppIcon name="close" :size="16" />
         </button>
       </header>
 
-      <ElScrollbar class="dy-author-body">
-        <div class="dy-author-body-inner">
+      <ElScrollbar class="vbox-video-drawer-scroll dy-author-body">
+        <div class="vbox-video-drawer-scroll-inner dy-author-body-inner">
           <div v-if="current" class="dy-author-hero">
             <div class="dy-author-avatar">
               <MediaCover
@@ -325,7 +325,7 @@ function openMix(): void {
           </div>
 
           <div v-if="loading" class="dy-author-loading">
-            <AppIcon name="loader" :size="14" class="dy-spin" />
+            <AppIcon name="loader" :size="14" class="vbox-video-spin" />
             <span>正在加载完整资料…</span>
           </div>
           <div v-else-if="error" class="dy-author-error" role="alert">
@@ -381,7 +381,7 @@ function openMix(): void {
               </div>
 
               <div v-if="postsLoading && !posts.length" class="dy-author-works-state">
-                <AppIcon name="loader" :size="16" class="dy-spin" />
+                <AppIcon name="loader" :size="16" class="vbox-video-spin" />
                 <span>正在加载作者作品…</span>
               </div>
               <div v-else-if="postsError && !posts.length" class="dy-author-error" role="alert">
@@ -433,7 +433,7 @@ function openMix(): void {
                   :disabled="postsLoadingMore"
                   @click="loadPosts(false)"
                 >
-                  <AppIcon v-if="postsLoadingMore" name="loader" :size="14" class="dy-spin" />
+                  <AppIcon v-if="postsLoadingMore" name="loader" :size="14" class="vbox-video-spin" />
                   {{ postsLoadingMore ? '加载中…' : '加载更多作品' }}
                 </button>
               </template>
@@ -451,7 +451,7 @@ function openMix(): void {
 </template>
 
 <style scoped>
-.dy-drawer-backdrop.is-author {
+.vbox-video-drawer-backdrop.is-author {
   z-index: 90;
 }
 

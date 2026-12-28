@@ -41,7 +41,7 @@ function actionTitle(label: string, count: number | null | undefined): string {
 </script>
 
 <template>
-  <aside class="hg-action-rail" aria-label="互动操作">
+  <aside class="hg-action-rail vbox-video-rail" aria-label="互动操作">
     <button
       type="button"
       class="hg-rail-btn"

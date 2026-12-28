@@ -46,6 +46,12 @@ plugins/<plugin-dir>/
 
 VBox 插件开发文档与 SDK 类型声明来自 VBox 主仓库 `src/docs/plugins/`。
 
+### 视频插件共享 UI Kit
+
+`packages/vbox-ui-kit/` 提供可跨视频插件复用的 Vue 组件（`VideoCommentDrawer` 评论/弹幕抽屉、`VideoEpisodeSheet` 虚拟化选集面板、`VideoBuffering` 加载胶囊、`MediaCover`、`AppIcon`），视觉样式与覆盖层动画由 VBox 宿主注入的 `.vbox-video-*` 公共类提供（`VBox/src/styles/vbox-ui-kit.css`）。
+
+新视频插件复用方式：在 `vite.config.ts` 中把 `@vbox/ui-kit` 指向 `../../packages/vbox-ui-kit/index.ts`，并在 `tsconfig.json` 的 `paths` 中添加 `"@vbox/ui-kit": ["../../packages/vbox-ui-kit/index.ts"]`；样式不要另写一套，直接使用宿主 UI Kit 的 `.vbox-video-*` 类。参考 `plugins/vbox-hongguo/src/components/EpisodeSheet.vue`、`CommentDrawer.vue` 与 `plugins/vbox-douyin/` 同名文件。
+
 ## 发布插件
 
 ```bash

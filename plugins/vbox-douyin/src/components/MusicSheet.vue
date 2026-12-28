@@ -136,22 +136,22 @@ function selectAweme(aweme: DouyinAweme): void {
 </script>
 
 <template>
-  <div v-if="open" class="dy-drawer-backdrop is-music" @click.self="emit('close')">
-    <aside class="dy-comment-drawer dy-music-sheet" role="dialog" aria-modal="true" aria-label="配乐">
-      <header class="dy-drawer-header">
-        <div class="dy-drawer-tabs">
-          <button type="button" class="dy-drawer-tab is-active" aria-current="true">
+  <div v-if="open" class="vbox-video-drawer-backdrop is-music" @click.self="emit('close')">
+    <aside class="vbox-video-drawer dy-music-sheet" role="dialog" aria-modal="true" aria-label="配乐">
+      <header class="vbox-video-drawer-head">
+        <div class="vbox-video-drawer-tabs">
+          <button type="button" class="vbox-video-drawer-tab is-active" aria-current="true">
             <AppIcon name="volume" :size="15" />
             <span>配乐</span>
           </button>
         </div>
-        <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="关闭配乐" @click="emit('close')">
+        <button class="vbox-video-icon-btn" type="button" aria-label="关闭配乐" @click="emit('close')">
           <AppIcon name="close" :size="16" />
         </button>
       </header>
 
-      <ElScrollbar class="dy-music-body">
-        <div class="dy-music-body-inner">
+      <ElScrollbar class="vbox-video-drawer-scroll dy-music-body">
+        <div class="vbox-video-drawer-scroll-inner dy-music-body-inner">
           <div v-if="music" class="dy-music-head">
             <div class="dy-music-cover">
               <MediaCover
@@ -169,7 +169,7 @@ function selectAweme(aweme: DouyinAweme): void {
           </div>
 
           <div v-if="loading && !posts.length" class="dy-music-state">
-            <AppIcon name="loader" :size="16" class="dy-spin" />
+            <AppIcon name="loader" :size="16" class="vbox-video-spin" />
             <span>正在加载配乐视频…</span>
           </div>
           <div v-else-if="error && !posts.length" class="dy-music-error" role="alert">
@@ -217,7 +217,7 @@ function selectAweme(aweme: DouyinAweme): void {
               :disabled="loadingMore"
               @click="loadPage(false)"
             >
-              <AppIcon v-if="loadingMore" name="loader" :size="14" class="dy-spin" />
+              <AppIcon v-if="loadingMore" name="loader" :size="14" class="vbox-video-spin" />
               {{ loadingMore ? '加载中…' : '加载更多视频' }}
             </button>
           </template>
@@ -228,7 +228,7 @@ function selectAweme(aweme: DouyinAweme): void {
 </template>
 
 <style scoped>
-.dy-drawer-backdrop.is-music {
+.vbox-video-drawer-backdrop.is-music {
   z-index: 90;
 }
 
