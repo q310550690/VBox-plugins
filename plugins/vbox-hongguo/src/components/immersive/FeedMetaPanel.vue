@@ -364,92 +364,102 @@ onBeforeUnmount(() => {
       <div v-if="tags.length" class="hg-tags">
         <span v-for="tag in tags" :key="tag">{{ tag }}</span>
       </div>
-      <p v-if="detailMode && metaLine" class="hg-detail-facts">{{ metaLine }}</p>
-      <p v-if="detailMode && castLine" class="hg-detail-cast">{{ castLine }}</p>
-
-      <div v-if="detailMode" class="hg-detail-actions" role="group" aria-label="剧集操作">
-        <button type="button" class="hg-detail-action" @click="emit('open-info')">
-          <AppIcon name="info" :size="12" />
-          <span>完整信息</span>
-        </button>
-        <button type="button" class="hg-detail-action" @click="emit('open-related')">
-          <AppIcon name="list" :size="12" />
-          <span>相关作品</span>
-        </button>
-        <button type="button" class="hg-detail-action" @click="emit('open-reviews')">
-          <AppIcon name="message" :size="12" />
-          <span>剧评</span>
-        </button>
-        <button
-          v-if="followAvailable"
-          type="button"
-          class="hg-detail-action"
-          :class="{ 'is-active': following }"
-          @click="emit('toggle-follow')"
-        >
-          <AppIcon :name="following ? 'check' : 'star'" :size="12" />
-          <span>{{ following ? '已追更' : '追更' }}</span>
-        </button>
-      </div>
+      <p v-if="metaLine" class="hg-detail-facts">{{ metaLine }}</p>
 
       <div
-        v-if="detailMode && episodes.length"
-        class="hg-detail-episode-row"
-        data-vbox-scroll-ignore
-        role="group"
-        aria-label="选集"
-        @wheel="onEpisodeRowWheel"
+        class="hg-detail-expand"
+        :class="{ 'is-open': detailMode }"
+        :inert="!detailMode"
+        :aria-hidden="detailMode ? 'false' : 'true'"
       >
-        <button
-          v-if="episodeNumber > 0"
-          type="button"
-          class="hg-detail-episode-count"
-          :disabled="!episodesAvailable"
-          :aria-label="`打开选集，当前第 ${episodeNumber} 集`"
-          title="打开选集"
-          @click="emit('open-episodes')"
-        >
-          <span>
-            第{{ episodeNumber }}集<template v-if="episodeTotal > 0">
-              / 共{{ episodeTotal }}集</template
-            >
-          </span>
-          <AppIcon name="list" :size="12" />
-        </button>
-        <div ref="stripRef" class="hg-detail-episode-strip">
-          <div
-            class="hg-detail-episode-track"
-            :class="{ 'is-animating': stripAnimate }"
-            :style="{ transform: `translate3d(${-stripOffset}px, 0, 0)` }"
-          >
-            <span
-              v-if="leadingSpacerWidth > 0"
-              class="hg-detail-episode-spacer"
-              :style="{ width: `${leadingSpacerWidth}px` }"
-              aria-hidden="true"
-            ></span>
-            <button
-              v-for="entry in visibleEpisodes"
-              :key="entry.episode.vid || entry.index"
-              type="button"
-              class="hg-detail-episode-chip"
-              :class="{ 'is-active': entry.index === activeEpisodeIndex }"
-              :style="{ width: `${chipWidths[entry.index] || FALLBACK_CHIP_WIDTH}px` }"
-              :aria-current="entry.index === activeEpisodeIndex ? 'true' : undefined"
-              :aria-label="episodeLabel(entry.episode, entry.index)"
-              :title="episodeLabel(entry.episode, entry.index)"
-              @click="emit('select-episode', entry.index)"
-            >
-              <span class="hg-detail-episode-chip-text">
-                {{ episodeLabel(entry.episode, entry.index) }}
-              </span>
+        <div class="hg-detail-expand-inner">
+          <p v-if="castLine" class="hg-detail-cast">{{ castLine }}</p>
+
+          <div class="hg-detail-actions" role="group" aria-label="剧集操作">
+            <button type="button" class="hg-detail-action" @click="emit('open-info')">
+              <AppIcon name="info" :size="12" />
+              <span>完整信息</span>
             </button>
-            <span
-              v-if="trailingSpacerWidth > 0"
-              class="hg-detail-episode-spacer"
-              :style="{ width: `${trailingSpacerWidth}px` }"
-              aria-hidden="true"
-            ></span>
+            <button type="button" class="hg-detail-action" @click="emit('open-related')">
+              <AppIcon name="list" :size="12" />
+              <span>相关作品</span>
+            </button>
+            <button type="button" class="hg-detail-action" @click="emit('open-reviews')">
+              <AppIcon name="message" :size="12" />
+              <span>剧评</span>
+            </button>
+            <button
+              v-if="followAvailable"
+              type="button"
+              class="hg-detail-action"
+              :class="{ 'is-active': following }"
+              @click="emit('toggle-follow')"
+            >
+              <AppIcon :name="following ? 'check' : 'star'" :size="12" />
+              <span>{{ following ? '已追更' : '追更' }}</span>
+            </button>
+          </div>
+
+          <div
+            v-if="episodes.length"
+            class="hg-detail-episode-row"
+            data-vbox-scroll-ignore
+            role="group"
+            aria-label="选集"
+            @wheel="onEpisodeRowWheel"
+          >
+            <button
+              v-if="episodeNumber > 0"
+              type="button"
+              class="hg-detail-episode-count"
+              :disabled="!episodesAvailable"
+              :aria-label="`打开选集，当前第 ${episodeNumber} 集`"
+              title="打开选集"
+              @click="emit('open-episodes')"
+            >
+              <span>
+                第{{ episodeNumber }}集<template v-if="episodeTotal > 0">
+                  / 共{{ episodeTotal }}集</template
+                >
+              </span>
+              <AppIcon name="list" :size="12" />
+            </button>
+            <div ref="stripRef" class="hg-detail-episode-strip">
+              <div
+                class="hg-detail-episode-track"
+                :class="{ 'is-animating': stripAnimate }"
+                :style="{ transform: `translate3d(${-stripOffset}px, 0, 0)` }"
+              >
+                <span
+                  v-if="leadingSpacerWidth > 0"
+                  class="hg-detail-episode-spacer"
+                  :style="{ width: `${leadingSpacerWidth}px` }"
+                  aria-hidden="true"
+                ></span>
+                <button
+                  v-for="entry in visibleEpisodes"
+                  :key="entry.episode.vid || entry.index"
+                  type="button"
+                  class="hg-detail-episode-chip"
+                  :class="{ 'is-active': entry.index === activeEpisodeIndex }"
+                  :style="{ width: `${chipWidths[entry.index] || FALLBACK_CHIP_WIDTH}px` }"
+                  :aria-current="entry.index === activeEpisodeIndex ? 'true' : undefined"
+                  :aria-label="episodeLabel(entry.episode, entry.index)"
+                  :title="episodeLabel(entry.episode, entry.index)"
+                  @click="emit('select-episode', entry.index)"
+                >
+                  <span class="hg-detail-episode-chip-text">
+                    {{ episodeLabel(entry.episode, entry.index) }}
+                  </span>
+                </button>
+                <span
+                  v-if="trailingSpacerWidth > 0"
+                  class="hg-detail-episode-spacer"
+                  :style="{ width: `${trailingSpacerWidth}px` }"
+                  aria-hidden="true"
+                ></span>
+              </div>
+            </div>
           </div>
         </div>
       </div>

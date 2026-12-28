@@ -347,9 +347,40 @@ const interactCommentCount = computed<number | null>(() => {
   const count = currentEpisode.value?.commentCount
   return typeof count === 'number' && Number.isFinite(count) && count > 0 ? count : null
 })
-const interactDanmakuCount = computed<number | null>(() =>
-  danmakuItems.value.length > 0 ? danmakuItems.value.length : null,
-)
+
+const HONGGUO_WEB_HOST = 'https://hongguoduanju.com'
+
+function currentShareUrl(): string {
+  const seriesId = currentDetail.value?.series.id || currentCard.value?.id || ''
+  return seriesId ? `${HONGGUO_WEB_HOST}/detail?series_id=${encodeURIComponent(seriesId)}` : `${HONGGUO_WEB_HOST}/`
+}
+
+async function shareCurrentDrama(): Promise<void> {
+  const card = currentCard.value
+  if (!card) return
+  const title = currentDetail.value?.series.title || card.title || '红果短剧'
+  const url = currentShareUrl()
+  const shareText = `${title} ${url}`
+  try {
+    if (vbox?.ui?.copyText) {
+      await vbox.ui.copyText(shareText)
+      toast('短剧链接已复制', 'success')
+      return
+    }
+  } catch {
+    // fall through to clipboard fallback
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(shareText)
+      toast('短剧链接已复制', 'success')
+      return
+    }
+  } catch {
+    // clipboard unavailable in sandbox
+  }
+  toast(`短剧链接：${url}`, 'info')
+}
 
 async function refreshAuth(): Promise<void> {
   const host = vbox
@@ -3979,6 +4010,7 @@ onBeforeUnmount(() => {
     :class="{
       'is-cover-view': !feedVisible,
       'is-ui-hidden': !controlsVisible && feedVisible,
+      'is-panel-open': commentsOpen || episodesOpen || extrasOpen || infoOpen,
       'is-video-opening': videoOpening && initialOpening,
       'is-detail-mode': detailMode,
       'is-detail-pulling': detailPullActive && detailPullMoved,
@@ -4123,17 +4155,15 @@ onBeforeUnmount(() => {
             data-vbox-controls-hover
             :liked="currentLiked"
             :favorited="currentFavorited"
-            :danmaku-enabled="danmakuEnabled"
             :like-busy="likeBusy"
             :favorite-busy="favoriteBusy"
             :like-count="interactLikeCount"
             :favorite-count="interactFavoriteCount"
             :comment-count="interactCommentCount"
-            :danmaku-count="interactDanmakuCount"
             @like="toggleLike"
             @favorite="toggleFavorite"
             @comment="openComments"
-            @danmaku="toggleDanmaku"
+            @share="shareCurrentDrama"
           />
 
           <FeedMetaPanel

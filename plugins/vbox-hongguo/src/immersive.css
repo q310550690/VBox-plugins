@@ -82,9 +82,9 @@ body {
   right: 0;
   left: 0;
   z-index: 40;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-4);
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0%, rgba(0, 0, 0, 0) 100%);
@@ -97,8 +97,45 @@ body {
 }
 
 .hg-topbar.is-detail-mode {
-  justify-content: flex-start;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.4) 0%, rgba(0, 0, 0, 0) 100%);
+}
+
+/* 推荐顶栏与详情顶栏叠在同一网格层里做交叉滑出/滑入：推荐向上隐出，详情向下进入 */
+.hg-topbar-layer {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+  transition:
+    opacity 0.2s ease,
+    transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.hg-topbar-feed {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.hg-topbar-feed.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-14px);
+}
+
+.hg-topbar-detail {
+  justify-content: flex-start;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-14px);
+}
+
+.hg-topbar-detail.is-active {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
 }
 
 .hg-detail-topbar {
@@ -180,6 +217,24 @@ body {
   display: block;
   font-size: calc(var(--fs-meta) * 0.95);
   color: rgba(255, 255, 255, 0.56);
+}
+
+/* 详情弹窗（完整信息 / 相关作品与剧评）打开时保留顶部栏，和推荐页弹窗一样只叠加遮罩 */
+.hg-home.is-panel-open .hg-topbar,
+.hg-home.is-detail-mode.is-panel-open .hg-topbar {
+  opacity: 0.92;
+  pointer-events: auto;
+  transform: none;
+}
+
+.hg-home.is-panel-open .hg-topbar > * {
+  pointer-events: auto;
+}
+
+html[data-player-fullscreen] .hg-home.is-panel-open .hg-topbar {
+  opacity: 0.92;
+  pointer-events: auto;
+  transform: none;
 }
 
 /* 详情播放页所有 UI 跟随控制栏显隐；顶部栏动画由 VBox UI Kit .vbox-video-topbar 统一提供 */
@@ -1043,6 +1098,33 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   color: rgba(255, 255, 255, 0.46);
 }
 
+/* 详情操作与选集条：用 0fr -> 1fr 展开，让上方剧集介绍随高度变化平滑上移 */
+.hg-detail-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-top: calc(var(--space-2) * -1);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows 0.28s cubic-bezier(0.22, 0.61, 0.36, 1),
+    margin-top 0.28s cubic-bezier(0.22, 0.61, 0.36, 1),
+    opacity 0.2s ease;
+}
+
+.hg-detail-expand.is-open {
+  grid-template-rows: 1fr;
+  margin-top: 0;
+  opacity: 1;
+}
+
+.hg-detail-expand-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow: hidden;
+}
+
 .hg-detail-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1322,7 +1404,8 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  height: 46px;
+  /* 详情扩展弹窗标题 + 页签会比单行标题高，允许撑开，避免内容顶到面板上边缘 */
+  min-height: 46px;
 }
 
 .hg-episode-head-main {
@@ -1428,10 +1511,42 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   margin-top: var(--space-2);
 }
 
+/* 非虚拟化的详情弹窗滚动区（系列信息 / 相关作品与剧评）：占满标题下方剩余高度，不覆盖标题 */
 .hg-episode-scroll {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--space-2);
+  /* 不给滚动条预留空间：内容占满整宽，滚动条像选集面板一样自己向外偏移到面板内边距里 */
+  overflow: visible;
+}
+
+.hg-episode-scroll .el-scrollbar__wrap {
+  overscroll-behavior: contain;
+}
+
+.hg-episode-scroll .el-scrollbar__bar.is-vertical {
+  top: 0;
+  bottom: 0;
+  right: -6px;
+  width: 5px;
+  border-radius: 999px;
+}
+
+.hg-episode-scroll .el-scrollbar__bar.is-horizontal {
+  display: none;
+}
+
+.hg-episode-scroll .el-scrollbar__thumb {
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  opacity: 1;
+}
+
+.hg-episode-scroll .el-scrollbar__thumb:hover {
+  background: rgba(255, 255, 255, 0.46);
+  opacity: 1;
 }
 
 .hg-episode-list {

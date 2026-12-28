@@ -784,7 +784,7 @@ onBeforeUnmount(() => {
                   <span v-if="reviewComposerError" class="hg-review-composer-error" role="alert">
                     {{ reviewComposerError }}
                   </span>
-                  <button type="submit" class="vbox-btn vbox-btn--sm" :disabled="reviewPublishing">
+                  <button type="submit" class="vbox-video-primary-btn hg-review-submit" :disabled="reviewPublishing">
                     <AppIcon name="send" :size="14" />
                     <span>{{ reviewPublishing ? '发布中…' : loggedIn ? '发布剧评' : '登录后发布' }}</span>
                   </button>
@@ -983,7 +983,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: calc(var(--space-1) / 2) var(--space-1) var(--space-2) 0;
+  padding: calc(var(--space-1) / 2) 0 var(--space-2);
 }
 
 .hg-extra-state {
@@ -1227,6 +1227,11 @@ onBeforeUnmount(() => {
 .hg-review-composer-error {
   color: var(--danger, #ff6b6b);
   font-size: calc(var(--fs-meta) * 0.95);
+}
+
+.hg-review-submit {
+  height: 36px;
+  padding: 0 var(--space-3);
 }
 
 .hg-review-summary {

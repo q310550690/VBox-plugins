@@ -24,7 +24,7 @@
 - 作者作品 webSign 方案：插件不能读 Cookie；先 POST `https://www.douyin.com/ttwid/register`（`{aid:6383,service:'www.douyin.com'}`）由宿主隔离容器写入 `ttwid`，并用响应头 `x-tt-trace-host` 作为 `uifid` 参与 `x-secsdk-web-signature`（`md5("{uifid}_{ts}_{盐}_{规范query}")`，盐值见 `src/services/websign.ts`）。`query/user`、`aweme/detail`、`mix/*` 等其余受保护接口不要绕过；游客翻页作品时可能收到裸 `{ status_code: 0 }`，应作为 `restricted` 认真实提示，不能伪造数据。
 - legacy 接口成功码为数字 `0` 或 `{ StatusCode: 0 }`（`legacyGetJson` 已统一处理）；评论空响应仍视为 `restricted`，UI 提示重试/登录，不当作异常抛出。
 - 写操作（评论发布/点赞、作品点赞、收藏、关注、私信）均需要客户端签名或 Web IM，不要伪造成功；作者作品列表可加载首屏真实数据，后续分页受游客风控限制时如实提示登录或前往抖音查看。
-- 互动信息只在右侧互动栏展示（点赞/评论/分享），左下元信息不重复计数；分享按钮使用 `multiple-forward-left` 图标（`AppIcon` 的 `forward`），发送按钮使用 `plane-3` 图标（`send`）；右下配乐唱片悬停展示配乐名/作者，点击打开配乐抽屉展示使用该配乐的视频。
+- 互动信息只在右侧互动栏展示（点赞/评论/分享），左下元信息不重复计数；分享按钮使用 `forward-right` 图标（`AppIcon` 的 `forward`），发送按钮使用 `plane-3` 图标（`send`）；右下配乐唱片悬停展示配乐名/作者，点击打开配乐抽屉展示使用该配乐的视频。
 - 弹幕 `offset_time` 按毫秒解析（与请求窗口 `start_time/end_time` 一致）。
 
 ## 代码与验证

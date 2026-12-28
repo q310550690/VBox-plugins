@@ -6,9 +6,12 @@ export { default as MediaCover } from './MediaCover.vue'
 export { default as VideoBuffering } from './VideoBuffering.vue'
 export { default as VideoCommentDrawer } from './VideoCommentDrawer.vue'
 export { default as VideoEpisodeSheet } from './VideoEpisodeSheet.vue'
+export { VIDEO_EMOJI_OPTIONS } from './emoji'
 export type {
   VideoComment,
   VideoCommentPage,
+  VideoDanmaku,
+  VideoDanmakuPage,
   VideoEpisode,
   VideoEpisodeProgress,
 } from './types'

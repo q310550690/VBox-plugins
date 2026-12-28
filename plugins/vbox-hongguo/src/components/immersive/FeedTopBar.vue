@@ -31,25 +31,12 @@ const emit = defineEmits<{
 
 <template>
   <header class="hg-topbar vbox-video-topbar" :class="{ 'is-detail-mode': detailMode }">
-    <template v-if="detailMode">
-      <div class="hg-detail-topbar">
-        <button
-          type="button"
-          class="hg-detail-back"
-          aria-label="退出详情"
-          title="退出详情"
-          @click="emit('exitDetail')"
-        >
-          <AppIcon name="arrowLeft" :size="15" />
-          <span>退出详情</span>
-        </button>
-        <span class="hg-detail-crumb" :title="`剧集详情 ·《${seriesTitle || '红果短剧'}》`">
-          剧集详情 ·《{{ seriesTitle || '红果短剧' }}》
-        </span>
-        <slot name="hud" />
-      </div>
-    </template>
-    <template v-else>
+    <div
+      class="hg-topbar-layer hg-topbar-feed"
+      :class="{ 'is-leaving': detailMode }"
+      :inert="detailMode"
+      :aria-hidden="detailMode ? 'true' : 'false'"
+    >
       <nav class="hg-tabs vbox-segmented" role="tablist" aria-label="视频分类">
         <button
           v-for="tab in tabs"
@@ -123,8 +110,31 @@ const emit = defineEmits<{
         >
           <AppIcon name="user" :size="20" />
         </button>
+      </div>
+    </div>
+
+    <div
+      class="hg-topbar-layer hg-topbar-detail"
+      :class="{ 'is-active': detailMode }"
+      :inert="!detailMode"
+      :aria-hidden="detailMode ? 'false' : 'true'"
+    >
+      <div class="hg-detail-topbar">
+        <button
+          type="button"
+          class="hg-detail-back"
+          aria-label="退出详情"
+          title="退出详情"
+          @click="emit('exitDetail')"
+        >
+          <AppIcon name="arrowLeft" :size="15" />
+          <span>退出详情</span>
+        </button>
+        <span class="hg-detail-crumb" :title="`剧集详情 ·《${seriesTitle || '红果短剧'}》`">
+          剧集详情 ·《{{ seriesTitle || '红果短剧' }}》
+        </span>
         <slot name="hud" />
       </div>
-    </template>
+    </div>
   </header>
 </template>

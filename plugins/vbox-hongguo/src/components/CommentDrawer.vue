@@ -3,13 +3,14 @@
 // Hongguo comments/danmaku drawer wrapper around the shared VBox UI Kit component.
 import { computed } from 'vue'
 import { VideoCommentDrawer } from '@vbox/ui-kit'
-import type { VideoComment, VideoCommentPage } from '@vbox/ui-kit'
+import type { VideoComment, VideoCommentPage, VideoDanmakuPage } from '@vbox/ui-kit'
 import type { CommentItem } from '../api/types'
+import { formatDanmakuText } from '../danmaku-emoji'
 import { formatTime } from '../format'
 import { isAuthExpiredError } from '../services/account'
 import { friendlyServiceError } from '../services/app-response'
 import { likeComment, loadComments, publishComment } from '../services/comments'
-import { sendDanmaku } from '../services/danmaku'
+import { loadDanmakuWindow, sendDanmaku } from '../services/danmaku'
 import { loadFollowedUserIds, setUserFollowed } from '../services/follow'
 import type { HttpFn } from '../protocol/types'
 
@@ -84,6 +85,50 @@ async function toggleKitFollow(userId: string, nextFollowed: boolean): Promise<v
   await setUserFollowed(client, userId, nextFollowed, Date.now())
 }
 
+const DANMAKU_PAGE_LIMIT = 60
+let danmakuPageCount = 0
+
+async function loadKitDanmaku(cursor: string | null): Promise<VideoDanmakuPage> {
+  const client = props.http
+  if (!client || !props.seriesId || !props.episodeId) return { items: [], nextCursor: null }
+  let startMs = 0
+  let apiCursor = ''
+  if (cursor === null) {
+    danmakuPageCount = 0
+  } else {
+    const split = cursor.indexOf(':')
+    if (split >= 0) {
+      startMs = Math.max(0, Math.floor(Number(cursor.slice(0, split)) || 0))
+      apiCursor = cursor.slice(split + 1)
+    }
+  }
+  const durationMs = Math.max(0, Math.floor(props.durationMs || 0))
+  const page = await loadDanmakuWindow(
+    client,
+    props.seriesId,
+    props.episodeId,
+    durationMs,
+    startMs,
+    apiCursor,
+    Date.now(),
+  )
+  danmakuPageCount += 1
+  const nextStart = Math.max(0, Math.floor(page.nextStartMs || 0))
+  const nextHasMore =
+    nextStart > startMs &&
+    danmakuPageCount < DANMAKU_PAGE_LIMIT &&
+    (durationMs <= 0 ? page.hasMore : nextStart < durationMs)
+  return {
+    items: page.items.map((item) => ({
+      id: item.id,
+      offsetMs: item.offsetMs,
+      text: formatDanmakuText(item.text),
+      diggCount: item.diggCount,
+    })),
+    nextCursor: nextHasMore ? `${nextStart}:${page.cursor || ''}` : null,
+  }
+}
+
 async function submitKitDanmaku(text: string, offsetMs: number): Promise<void> {
   const client = props.http
   if (!client) throw new Error('网络未就绪')
@@ -126,6 +171,7 @@ function formatError(failure: unknown, fallback: string): string {
     :reset-key="episodeId"
     :current-time-sec="currentTimeSec"
     :load-comments="loadKitComments"
+    :load-danmaku="loadKitDanmaku"
     :submit-comment="submitKitComment"
     :toggle-comment-like="toggleKitLike"
     :toggle-follow="toggleKitFollow"

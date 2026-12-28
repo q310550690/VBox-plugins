@@ -217,7 +217,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: calc(var(--space-1) / 2) var(--space-1) var(--space-3) 0;
+  padding: calc(var(--space-1) / 2) 0 var(--space-3);
 }
 
 .hg-series-info-hero {

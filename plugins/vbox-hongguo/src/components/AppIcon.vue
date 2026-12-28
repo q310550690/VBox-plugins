@@ -5,8 +5,8 @@ import { computed } from 'vue'
 import { ArrowLeftIcon } from '@solar-icons/vue/linear/arrow-left'
 import { ArrowRightIcon } from '@solar-icons/vue/linear/arrow-right'
 import { CalendarIcon } from '@solar-icons/vue/linear/calendar'
-import { ChatRoundLineIcon } from '@solar-icons/vue/linear/chat-round-line'
-import { ChatDotsIcon } from '@solar-icons/vue/linear/chat-dots'
+import { ChatSquareDotsIcon } from '@solar-icons/vue/linear/chat-square-dots'
+import { ChatSquareLineIcon } from '@solar-icons/vue/linear/chat-square-line'
 import { CheckCircleIcon } from '@solar-icons/vue/linear/check-circle'
 import { ClapperboardIcon } from '@solar-icons/vue/linear/clapperboard'
 import { CloseIcon } from '@solar-icons/vue/linear/close'
@@ -24,6 +24,7 @@ import { LogoutIcon } from '@solar-icons/vue/linear/logout'
 import { MagicWandIcon } from '@solar-icons/vue/linear/magic-wand'
 import { MagnifierIcon } from '@solar-icons/vue/linear/magnifier'
 import { MenuDotsIcon } from '@solar-icons/vue/linear/menu-dots'
+import { ForwardRightIcon } from '@solar-icons/vue/linear/forward-right'
 import { PauseIcon } from '@solar-icons/vue/linear/pause'
 import { Plane3Icon } from '@solar-icons/vue/linear/plane-3'
 import { PlayIcon } from '@solar-icons/vue/linear/play'
@@ -67,6 +68,8 @@ const ICONS = {
   play: PlayIcon,
   pause: PauseIcon,
   heart: HeartIcon,
+  forward: ForwardRightIcon,
+  'forward-right': ForwardRightIcon,
   flame: FlameIcon,
   star: StarIcon,
   copy: CopyIcon,
@@ -81,8 +84,11 @@ const ICONS = {
   arrowLeft: ArrowLeftIcon,
   check: CheckCircleIcon,
   close: CloseIcon,
-  message: ChatRoundLineIcon,
-  danmaku: ChatDotsIcon,
+  message: ChatSquareDotsIcon,
+  comment: ChatSquareDotsIcon,
+  'chat-square-dots': ChatSquareDotsIcon,
+  danmaku: ChatSquareLineIcon,
+  'chat-square-line': ChatSquareLineIcon,
   more: MenuDotsIcon,
   volume: VolumeLoudIcon,
   mute: VolumeCrossIcon,

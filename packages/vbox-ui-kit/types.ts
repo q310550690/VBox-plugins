@@ -21,6 +21,19 @@ export interface VideoCommentPage {
   nextCursor: string | null
 }
 
+export interface VideoDanmaku {
+  id: string
+  /** Offset from the start of the current video, in milliseconds. */
+  offsetMs: number
+  text: string
+  diggCount?: number
+}
+
+export interface VideoDanmakuPage {
+  items: VideoDanmaku[]
+  nextCursor: string | null
+}
+
 export interface VideoEpisode {
   id: string
   /** 1-based episode number shown to users; falls back to index + 1. */

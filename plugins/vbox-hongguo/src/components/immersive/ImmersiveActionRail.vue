@@ -7,20 +7,18 @@ import { formatCount } from '../../format'
 defineProps<{
   liked: boolean
   favorited: boolean
-  danmakuEnabled: boolean
   likeBusy?: boolean
   favoriteBusy?: boolean
   likeCount?: number | null
   favoriteCount?: number | null
   commentCount?: number | null
-  danmakuCount?: number | null
 }>()
 
 const emit = defineEmits<{
   (e: 'like'): void
   (e: 'favorite'): void
   (e: 'comment'): void
-  (e: 'danmaku'): void
+  (e: 'share'): void
 }>()
 
 function hasCount(count: number | null | undefined): count is number {
@@ -82,14 +80,12 @@ function actionTitle(label: string, count: number | null | undefined): string {
     <button
       type="button"
       class="hg-rail-btn"
-      :class="{ 'is-active': danmakuEnabled }"
-      :aria-pressed="danmakuEnabled"
-      :aria-label="`${danmakuEnabled ? '关闭弹幕' : '开启弹幕'}${countSuffix(danmakuCount)}`"
-      :title="actionTitle('弹幕', danmakuCount)"
-      @click="emit('danmaku')"
+      aria-label="分享短剧"
+      title="分享"
+      @click="emit('share')"
     >
-      <span class="hg-rail-icon"><AppIcon name="danmaku" :size="19" /></span>
-      <span class="hg-rail-label">{{ labelCount(danmakuCount, '弹幕') }}</span>
+      <span class="hg-rail-icon"><AppIcon name="forward" :size="19" /></span>
+      <span class="hg-rail-label">分享</span>
     </button>
   </aside>
 </template>
