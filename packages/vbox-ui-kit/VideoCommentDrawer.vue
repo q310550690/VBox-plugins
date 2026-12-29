@@ -21,6 +21,12 @@ const props = withDefaults(
     loadComments?: ((cursor: string | null) => Promise<VideoCommentPage>) | null
     loadDanmaku?: ((cursor: string | null) => Promise<VideoDanmakuPage>) | null
     submitComment?: ((text: string) => Promise<VideoComment | null | void>) | null
+    loadReplies?: ((comment: VideoComment, cursor: string | null) => Promise<VideoCommentPage>) | null
+    submitReply?: ((
+      comment: VideoComment,
+      text: string,
+      replyTo?: VideoComment,
+    ) => Promise<VideoComment | null | void>) | null
     toggleCommentLike?: ((comment: VideoComment, nextLiked: boolean) => Promise<void>) | null
     toggleFollow?: ((userId: string, nextFollowed: boolean) => Promise<void>) | null
     loadFollowedIds?: (() => Promise<string[]>) | null
@@ -31,6 +37,9 @@ const props = withDefaults(
     emptyDanmakuText?: string
     loginHint?: string
     ariaLabel?: string
+    /** 头像防盗链图床的请求头（透传给 MediaCover） */
+    mediaReferer?: string
+    mediaUserAgent?: string
   }>(),
   {
     context: '',
@@ -41,6 +50,8 @@ const props = withDefaults(
     loadComments: null,
     loadDanmaku: null,
     submitComment: null,
+    loadReplies: null,
+    submitReply: null,
     toggleCommentLike: null,
     toggleFollow: null,
     loadFollowedIds: null,
@@ -51,6 +62,8 @@ const props = withDefaults(
     emptyDanmakuText: '还没有弹幕，快来发一条吧',
     loginHint: '登录后即可查看评论、点赞和发表评论。',
     ariaLabel: '评论与弹幕',
+    mediaReferer: '',
+    mediaUserAgent: '',
   },
 )
 
@@ -58,6 +71,7 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'need-login'): void
   (e: 'comment-sent'): void
+  (e: 'reply-sent', comment: VideoComment): void
   (e: 'danmaku-sent', payload: { text: string; offsetMs: number }): void
 }>()
 
@@ -72,6 +86,14 @@ const commentText = ref('')
 const publishing = ref(false)
 const likedIds = ref<Set<string>>(new Set())
 const busyLikeId = ref('')
+const repliesByParent = ref<Record<string, VideoComment[]>>({})
+const replyCursors = ref<Record<string, string | null>>({})
+const repliesOpen = ref<Set<string>>(new Set())
+const repliesLoading = ref<Set<string>>(new Set())
+const repliesLoadingMore = ref<Set<string>>(new Set())
+const repliesErrors = ref<Record<string, string>>({})
+const replyTarget = ref<{ parent: VideoComment; to?: VideoComment } | null>(null)
+let replyToken = 0
 const danmakuItems = ref<VideoDanmaku[]>([])
 const danmakuCursor = ref<string | null>(null)
 const danmakuListLoading = ref(false)
@@ -137,6 +159,7 @@ function formatError(failure: unknown, fallback: string): string {
 
 function resetComments(): void {
   token += 1
+  replyToken += 1
   comments.value = []
   cursor.value = null
   loading.value = false
@@ -145,6 +168,118 @@ function resetComments(): void {
   error.value = ''
   likedIds.value = new Set()
   busyLikeId.value = ''
+  repliesByParent.value = {}
+  replyCursors.value = {}
+  repliesOpen.value = new Set()
+  repliesLoading.value = new Set()
+  repliesLoadingMore.value = new Set()
+  repliesErrors.value = {}
+  replyTarget.value = null
+}
+
+function setSetValue(target: typeof repliesOpen, key: string, active: boolean): void {
+  const next = new Set(target.value)
+  if (active) next.add(key)
+  else next.delete(key)
+  target.value = next
+}
+
+function repliesCount(comment: VideoComment): number {
+  const loaded = repliesByParent.value[comment.id]?.length || 0
+  return Math.max(Number(comment.replyCount) || 0, loaded)
+}
+
+function isRepliesOpen(comment: VideoComment): boolean {
+  return repliesOpen.value.has(comment.id)
+}
+
+async function loadRepliesFor(comment: VideoComment, reset: boolean): Promise<void> {
+  const loader = props.loadReplies
+  if (!loader) return
+  const key = comment.id
+  if (reset) {
+    if (repliesLoading.value.has(key)) return
+    setSetValue(repliesOpen, key, true)
+    setSetValue(repliesLoading, key, true)
+  } else {
+    const cursor = replyCursors.value[key] || null
+    if (!cursor || repliesLoadingMore.value.has(key) || repliesLoading.value.has(key)) return
+    setSetValue(repliesLoadingMore, key, true)
+  }
+  const errors = { ...repliesErrors.value }
+  delete errors[key]
+  repliesErrors.value = errors
+  const currentToken = replyToken
+  const currentResetKey = props.resetKey
+  try {
+    const page = await loader(comment, reset ? null : replyCursors.value[key] || null)
+    if (disposed || currentToken !== replyToken || currentResetKey !== props.resetKey) return
+    const existing = reset ? [] : repliesByParent.value[key] || []
+    const seen = new Set(existing.map((item) => item.id))
+    const merged = existing.slice()
+    for (const item of page.items || []) {
+      if (!item || seen.has(item.id)) continue
+      seen.add(item.id)
+      merged.push(item.parentId ? item : { ...item, parentId: key })
+    }
+    repliesByParent.value = { ...repliesByParent.value, [key]: merged }
+    replyCursors.value = { ...replyCursors.value, [key]: page.nextCursor || null }
+    if (comment.replyCount === undefined || comment.replyCount < merged.length) {
+      comments.value = comments.value.map((item) =>
+        item.id === key ? { ...item, replyCount: Math.max(item.replyCount || 0, merged.length) } : item,
+      )
+    }
+  } catch (failure) {
+    if (disposed || currentToken !== replyToken) return
+    repliesErrors.value = {
+      ...repliesErrors.value,
+      [key]: formatError(failure, '加载回复失败，请稍后重试'),
+    }
+  } finally {
+    if (!disposed) {
+      setSetValue(repliesLoading, key, false)
+      setSetValue(repliesLoadingMore, key, false)
+    }
+  }
+}
+
+function toggleReplies(comment: VideoComment): void {
+  if (repliesOpen.value.has(comment.id)) {
+    setSetValue(repliesOpen, comment.id, false)
+    return
+  }
+  setSetValue(repliesOpen, comment.id, true)
+  if (!repliesByParent.value[comment.id]?.length) void loadRepliesFor(comment, true)
+}
+
+function startReply(parent: VideoComment, to?: VideoComment): void {
+  if (!props.submitReply) return
+  if (!props.loggedIn) {
+    emit('need-login')
+    return
+  }
+  replyTarget.value = { parent, to }
+  emojiTarget.value = null
+  void nextTick(() => commentInputRef.value?.focus())
+}
+
+function cancelReply(): void {
+  replyTarget.value = null
+}
+
+function appendReply(parent: VideoComment, reply: VideoComment): void {
+  const key = parent.id
+  const existing = repliesByParent.value[key] || []
+  if (!existing.some((item) => item.id === reply.id)) {
+    repliesByParent.value = {
+      ...repliesByParent.value,
+      [key]: [...existing, { ...reply, parentId: key }],
+    }
+  }
+  setSetValue(repliesOpen, key, true)
+  comments.value = comments.value.map((item) =>
+    item.id === key ? { ...item, replyCount: Math.max(0, (item.replyCount || 0) + 1) } : item,
+  )
 }
 
 async function loadPage(reset: boolean): Promise<void> {
@@ -344,6 +479,35 @@ async function submitComment(): Promise<void> {
     toast('评论最多 500 字', 'warning')
     return
   }
+  const target = replyTarget.value
+  if (target) {
+    const replySubmitter = props.submitReply
+    if (!replySubmitter) {
+      toast('当前版本暂不支持回复评论', 'info')
+      return
+    }
+    publishing.value = true
+    try {
+      const posted = await replySubmitter(target.parent, text, target.to)
+      if (disposed) return
+      commentText.value = ''
+      replyTarget.value = null
+      if (posted) {
+        appendReply(target.parent, posted)
+      } else {
+        await loadRepliesFor(target.parent, true)
+      }
+      emit('reply-sent', target.parent)
+      toast('回复已发送', 'success')
+    } catch (failure) {
+      if (!disposed) {
+        toast(`回复发送失败：${formatError(failure, '请稍后再试')}`, 'error')
+      }
+    } finally {
+      if (!disposed) publishing.value = false
+    }
+    return
+  }
   const submitter = props.submitComment
   if (!submitter) {
     toast('当前版本暂不支持发表评论', 'info')
@@ -393,11 +557,16 @@ async function toggleCommentLike(comment: VideoComment): Promise<void> {
     if (nextLiked) next.add(comment.id)
     else next.delete(comment.id)
     likedIds.value = next
-    comments.value = comments.value.map((item) =>
+    const nextLikes = (item: VideoComment) =>
       item.id === comment.id
         ? { ...item, likes: Math.max(0, item.likes + (nextLiked ? 1 : -1)) }
-        : item,
-    )
+        : item
+    comments.value = comments.value.map(nextLikes)
+    const updatedReplies: Record<string, VideoComment[]> = {}
+    for (const [key, list] of Object.entries(repliesByParent.value)) {
+      updatedReplies[key] = list.map(nextLikes)
+    }
+    repliesByParent.value = updatedReplies
   } catch (failure) {
     if (!disposed) {
       toast(`评论点赞失败：${formatError(failure, '请稍后再试')}`, 'error')
@@ -620,7 +789,14 @@ onBeforeUnmount(() => {
               <ul v-else class="vbox-video-comment-list">
                 <li v-for="comment in comments" :key="comment.id" class="vbox-video-comment-item">
                   <div class="vbox-video-comment-avatar">
-                    <MediaCover :src="comment.avatarUrl" :alt="`${comment.author} 头像`" ratio="1 / 1" icon="user" />
+                    <MediaCover
+                      :src="comment.avatarUrl"
+                      :alt="`${comment.author} 头像`"
+                      :referer="mediaReferer"
+                      :user-agent="mediaUserAgent"
+                      ratio="1 / 1"
+                      icon="user"
+                    />
                   </div>
                   <div class="vbox-video-comment-body">
                     <div class="vbox-video-comment-meta">
@@ -638,20 +814,142 @@ onBeforeUnmount(() => {
                       </button>
                     </div>
                     <p class="vbox-video-comment-text">{{ comment.text }}</p>
+                    <div class="vbox-video-comment-actions">
+                      <button
+                        type="button"
+                        class="vbox-video-comment-like"
+                        :class="{ 'is-active': likedIds.has(comment.id) }"
+                        :disabled="busyLikeId === comment.id"
+                        @click="toggleCommentLike(comment)"
+                      >
+                        <AppIcon
+                          name="heart"
+                          :size="13"
+                          :weight="likedIds.has(comment.id) ? 'line-duotone' : 'linear'"
+                        />
+                        <span>{{ comment.likes }}</span>
+                      </button>
+                      <button
+                        v-if="submitReply"
+                        type="button"
+                        class="vbox-video-comment-reply-btn"
+                        @click="startReply(comment)"
+                      >
+                        回复
+                      </button>
+                    </div>
                     <button
+                      v-if="loadReplies && (repliesCount(comment) > 0 || isRepliesOpen(comment))"
                       type="button"
-                      class="vbox-video-comment-like"
-                      :class="{ 'is-active': likedIds.has(comment.id) }"
-                      :disabled="busyLikeId === comment.id"
-                      @click="toggleCommentLike(comment)"
+                      class="vbox-video-comment-reply-toggle"
+                      :aria-expanded="isRepliesOpen(comment)"
+                      @click="toggleReplies(comment)"
                     >
-                      <AppIcon
-                        name="heart"
-                        :size="13"
-                        :weight="likedIds.has(comment.id) ? 'line-duotone' : 'linear'"
-                      />
-                      <span>{{ comment.likes }}</span>
+                      {{
+                        isRepliesOpen(comment)
+                          ? '收起回复'
+                          : `查看 ${repliesCount(comment)} 条回复`
+                      }}
                     </button>
+                    <div
+                      v-if="loadReplies && isRepliesOpen(comment)"
+                      class="vbox-video-comment-replies"
+                    >
+                      <div
+                        v-if="repliesLoading.has(comment.id)"
+                        class="vbox-video-reply-state"
+                      >
+                        <AppIcon name="loader" :size="14" class="vbox-video-spin" />
+                        <span>正在加载回复…</span>
+                      </div>
+                      <div
+                        v-else-if="repliesErrors[comment.id] && !(repliesByParent[comment.id] || []).length"
+                        class="vbox-video-reply-state is-error"
+                      >
+                        <span>{{ repliesErrors[comment.id] }}</span>
+                        <button
+                          type="button"
+                          class="vbox-video-comment-reply-btn"
+                          @click="loadRepliesFor(comment, true)"
+                        >
+                          重试
+                        </button>
+                      </div>
+                      <template v-else>
+                        <div
+                          v-for="reply in repliesByParent[comment.id] || []"
+                          :key="reply.id"
+                          class="vbox-video-comment-reply"
+                        >
+                          <div class="vbox-video-comment-reply-avatar">
+                            <MediaCover
+                              :src="reply.avatarUrl"
+                              :alt="`${reply.author} 头像`"
+                              :referer="mediaReferer"
+                              :user-agent="mediaUserAgent"
+                              ratio="1 / 1"
+                              icon="user"
+                            />
+                          </div>
+                          <div class="vbox-video-comment-reply-body">
+                            <div class="vbox-video-comment-meta">
+                              <strong>{{ reply.author }}</strong>
+                              <span>{{ createdAtLabel(reply) }}</span>
+                              <button
+                                v-if="reply.authorId"
+                                type="button"
+                                class="vbox-video-comment-follow"
+                                :class="{ 'is-active': followedIds.has(reply.authorId) }"
+                                :disabled="followBusyId === reply.authorId"
+                                @click="toggleFriendFollow(reply)"
+                              >
+                                {{ followedIds.has(reply.authorId) ? '已关注' : '+ 关注' }}
+                              </button>
+                            </div>
+                            <p class="vbox-video-comment-text">{{ reply.text }}</p>
+                            <div class="vbox-video-comment-actions">
+                              <button
+                                type="button"
+                                class="vbox-video-comment-like"
+                                :class="{ 'is-active': likedIds.has(reply.id) }"
+                                :disabled="busyLikeId === reply.id"
+                                @click="toggleCommentLike(reply)"
+                              >
+                                <AppIcon
+                                  name="heart"
+                                  :size="12"
+                                  :weight="likedIds.has(reply.id) ? 'line-duotone' : 'linear'"
+                                />
+                                <span>{{ reply.likes }}</span>
+                              </button>
+                              <button
+                                v-if="submitReply"
+                                type="button"
+                                class="vbox-video-comment-reply-btn"
+                                @click="startReply(comment, reply)"
+                              >
+                                回复
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                        <div
+                          v-if="repliesErrors[comment.id] && (repliesByParent[comment.id] || []).length"
+                          class="vbox-video-reply-state is-error"
+                        >
+                          <span>{{ repliesErrors[comment.id] }}</span>
+                        </div>
+                        <button
+                          v-if="replyCursors[comment.id]"
+                          type="button"
+                          class="vbox-video-comment-reply-more"
+                          :disabled="repliesLoadingMore.has(comment.id)"
+                          @click="loadRepliesFor(comment, false)"
+                        >
+                          {{ repliesLoadingMore.has(comment.id) ? '加载中…' : '加载更多回复' }}
+                        </button>
+                      </template>
+                    </div>
                   </div>
                 </li>
               </ul>
@@ -672,6 +970,10 @@ onBeforeUnmount(() => {
             </div>
           </ElScrollbar>
           <form class="vbox-video-comment-form" @submit.prevent="submitComment">
+            <div v-if="replyTarget" class="vbox-video-comment-reply-banner">
+              <span>回复 @{{ replyTarget.to?.author || replyTarget.parent.author }}</span>
+              <button type="button" @click="cancelReply">取消回复</button>
+            </div>
             <div class="vbox-video-composer">
               <button
                 type="button"
@@ -689,7 +991,13 @@ onBeforeUnmount(() => {
                 class="vbox-video-composer-input"
                 rows="1"
                 maxlength="500"
-                :placeholder="loggedIn ? '说说你对这一集的看法吧' : '登录后发表评论'"
+                :placeholder="
+                  replyTarget
+                    ? `回复 @${replyTarget.to?.author || replyTarget.parent.author}`
+                    : loggedIn
+                      ? '说说你对这一集的看法吧'
+                      : '登录后发表评论'
+                "
                 aria-label="评论内容"
                 @keydown.enter.exact.prevent="submitComment"
               ></textarea>
@@ -697,8 +1005,8 @@ onBeforeUnmount(() => {
                 type="submit"
                 class="vbox-video-composer-send"
                 :disabled="publishing || !commentText.trim()"
-                :aria-label="publishing ? '发送中' : '发送评论'"
-                :title="publishing ? '发送中' : '发送评论'"
+                :aria-label="publishing ? '发送中' : replyTarget ? '发送回复' : '发送评论'"
+                :title="publishing ? '发送中' : replyTarget ? '发送回复' : '发送评论'"
               >
                 <AppIcon
                   :name="publishing ? 'loader' : 'send'"

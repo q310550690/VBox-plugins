@@ -1,0 +1,41 @@
+{
+  "manifestVersion": 1,
+  "id": "com.example.vbox-renren",
+  "name": "人人视频",
+  "version": "1.0.0",
+  "sdk": "^1.11.0",
+  "entry": "dist/index.html",
+  "icon": "dist/icon.png",
+  "dev": {
+    "url": "http://127.0.0.1:15275"
+  },
+  "description": "人人视频应用：频道货架与海报网格首页、片库筛选、榜单、搜索与联想、多季选集与播放、评论与弹幕、本地续播、滤镜与下载。",
+  "author": {
+    "name": "VBox Plugins"
+  },
+  "license": "GPL-3.0-only",
+  "permissions": ["net", "media", "player", "download", "filters", "storage", "library"],
+  "net": [
+    "api.yichengwlkj.com",
+    "api.rrmj.plus",
+    "static-dm.yichengwlkj.com",
+    "static-dm.lequkeji.com",
+    "mh.yichengwlkj.com",
+    "img.bwcgee.cn",
+    "*.bwcgee.cn",
+    "*.yichengwlkj.com",
+    "*.aliyuncs.com",
+    "*.myqcloud.com"
+  ],
+  "contributes": {
+    "nav": [
+      {
+        "id": "home",
+        "title": "人人视频",
+        "icon": "clapperboard",
+        "page": "home",
+        "order": 95
+      }
+    ]
+  }
+}

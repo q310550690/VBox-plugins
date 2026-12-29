@@ -92,6 +92,7 @@ export function parseAuthor(raw: unknown): DouyinAuthor {
     followingCount: integer(node.following_count ?? node.followingCount),
     totalFavorited: integer(node.total_favorited ?? node.totalFavorited),
     verify: text(node.custom_verify || node.enterprise_verify_reason || node.verify, 80),
+    following: integer(node.follow_status) === 2 || node.following === true || node.following === 1,
   }
 }
 
@@ -314,6 +315,8 @@ export function normalizeAweme(raw: unknown, source: 'related' | 'share' | 'post
     episodeInMix: 0,
     shareUrl: text(node.share_url, 500),
     isImage,
+    userDigged: integer(node.user_digged) === 1 || node.user_digged === true,
+    userCollected: integer(node.user_collected) === 1 || node.user_collected === true,
     source,
   }
 }
@@ -641,30 +644,41 @@ export function parseHotSearch(rootJson: unknown): DouyinHotBoard {
   return { items, updatedAt: integer(data.active_time) || Date.now() }
 }
 
+export function parseCommentNode(entry: unknown, fallbackId = '0'): DouyinComment | null {
+  const node = asObject(entry)
+  if (!node) return null
+  const user = asObject(node.user) ?? {}
+  const id = scalar(node.cid) || scalar(node.cid_str) || scalar(node.id)
+  const content = text(node.text, 1000)
+  if (!id && !content) return null
+  return {
+    id: id || fallbackId,
+    text: content,
+    authorName: text(user.nickname || user.unique_id, 60),
+    authorSecUid: scalar(user.sec_uid) || scalar(user.secUid),
+    authorUid: scalar(user.uid) || scalar(user.user_id),
+    authorUniqueId: text(user.unique_id || user.uniqueId, 60).replace(/^@/, ''),
+    avatar: imageUrl(user.avatar_thumb, user.avatar_medium, user.avatar_larger),
+    // Legacy share API uses camelCase `createTime`; web API uses `create_time`.
+    createdAt: integer(node.create_time ?? node.createTime),
+    likes: integer(node.digg_count),
+    replyCount: integer(node.reply_comment_total ?? node.reply_count),
+    ipLabel: text(node.ip_label, 30),
+  }
+}
+
+export function parsePublishedComment(rootJson: unknown): DouyinComment | null {
+  const root = asObject(rootJson) ?? {}
+  const node = root.comment ?? root.comment_info ?? asObject(root.data)?.comment
+  return parseCommentNode(node)
+}
+
 export function parseComments(rootJson: unknown): DouyinCommentPage {
   const root = asObject(rootJson) ?? {}
   const items: DouyinComment[] = []
   for (const entry of asArray(root.comments)) {
-    const node = asObject(entry)
-    if (!node) continue
-    const user = asObject(node.user) ?? {}
-    const id = scalar(node.cid) || scalar(node.cid_str) || scalar(node.id)
-    const content = text(node.text, 1000)
-    if (!id && !content) continue
-    items.push({
-      id: id || `${items.length}`,
-      text: content,
-      authorName: text(user.nickname || user.unique_id, 60),
-      authorSecUid: scalar(user.sec_uid) || scalar(user.secUid),
-      authorUid: scalar(user.uid) || scalar(user.user_id),
-      authorUniqueId: text(user.unique_id || user.uniqueId, 60).replace(/^@/, ''),
-      avatar: imageUrl(user.avatar_thumb, user.avatar_medium, user.avatar_larger),
-      // Legacy share API uses camelCase `createTime`; web API uses `create_time`.
-      createdAt: integer(node.create_time ?? node.createTime),
-      likes: integer(node.digg_count),
-      replyCount: integer(node.reply_comment_total ?? node.reply_count),
-      ipLabel: text(node.ip_label, 30),
-    })
+    const comment = parseCommentNode(entry, `${items.length}`)
+    if (comment) items.push(comment)
   }
   const hasMore = Boolean(numeric(root.has_more))
   const cursorValue = scalar(root.cursor)

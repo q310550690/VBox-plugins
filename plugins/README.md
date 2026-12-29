@@ -1,11 +1,24 @@
 # plugins
 
+> 新增/修改插件前必读仓库根目录 `AGENTS.md`（UI / 滚动 / 播放页 / 真实探活统一规范）以及目标插件目录内的 `AGENTS.md`。
+
 插件目录名统一使用 `vbox-<名称>`（小写字母、数字和连字符，例如 `vbox-hongguo`）：
 
 - 目录名：`plugins/vbox-hongguo/`
 - Tag 前缀：`vbox-hongguo-v1.0.0`
 - 包文件名：`vbox-hongguo-1.0.0.vboxpkg`
 - `package.json` 的 `name`：`vbox-hongguo`
+
+当前插件：
+
+| 目录 | 说明 | 最低宿主 SDK |
+| --- | --- | --- |
+| `vbox-hello` | 能力演示 | — |
+| `vbox-hongguo` | 红果短剧 | `^1.7.0` |
+| `vbox-douyin` | 抖音 | 见插件清单 |
+| `vbox-renren` | 人人视频（免登录，海报封面墙首页 + 红果式沉浸播放页） | `^1.11.0` |
+
+播放类插件缓存剧目详情与解析后的播放地址时，优先使用宿主 `vbox.player.cache`（SDK 1.12.0+，独立缓存文件、支持 `ttlSec`/`expiresAt`，不占 `vbox.storage` 配额）；通过 `vbox.supports('player.cache')` 检测，旧宿主回退 `vbox.storage` 并自行校验过期。不要缓存 Cookie、账号密码等长期凭据，播放失败/过期时自动失效重解析。
 
 新增插件时：
 

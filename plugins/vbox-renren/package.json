@@ -1,0 +1,26 @@
+{
+  "name": "vbox-renren",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit -p tsconfig.json && vite build",
+    "audit": "node tests/audit-dist.mjs",
+    "package": "node scripts/package.mjs",
+    "test": "tsx tests/protocol.test.ts && tsx tests/api.test.ts && tsx tests/control-highlights.test.ts && tsx tests/watch-history.test.ts && tsx tests/playback-cache.test.ts"
+  },
+  "dependencies": {
+    "@solar-icons/vue": "^2.8.0",
+    "element-plus": "^2.11.0",
+    "vue": "^3.5.47"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.1.1",
+    "fflate": "^0.8.4",
+    "tsx": "^4.23.16",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.3.13"
+  }
+}

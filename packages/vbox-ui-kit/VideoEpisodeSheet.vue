@@ -22,6 +22,9 @@ const props = withDefaults(
     loadingMore?: boolean
     emptyText?: string
     ariaLabel?: string
+    /** 分集封面防盗链图床的请求头 */
+    coverReferer?: string
+    coverUserAgent?: string
   }>(),
   {
     seriesTitle: '',
@@ -33,6 +36,8 @@ const props = withDefaults(
     loadingMore: false,
     emptyText: '该剧集暂无分集信息',
     ariaLabel: '选集',
+    coverReferer: '',
+    coverUserAgent: '',
   },
 )
 
@@ -405,6 +410,8 @@ onBeforeUnmount(() => {
                   <MediaCover
                     :src="entry.episode.cover || seriesCover"
                     :alt="`${episodeHeading(entry.episode, entry.index)} 封面`"
+                    :referer="coverReferer"
+                    :user-agent="coverUserAgent"
                     fill
                     icon="clapperboard"
                   />

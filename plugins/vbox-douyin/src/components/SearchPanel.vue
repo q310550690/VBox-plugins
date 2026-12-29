@@ -9,6 +9,12 @@ import MediaCover from './MediaCover.vue'
 import type { DouyinAweme, DouyinHotBoard } from '../api/types'
 import { DouyinError, friendlyError, type DouyinRequest } from '../services/http'
 import { searchAwemes } from '../services/search'
+import type { SearchFilterOptions } from '../api/endpoints'
+import {
+  pushSearchHistory,
+  readSearchHistory,
+  writeSearchHistory,
+} from '../services/local-state'
 import { formatCount, formatDuration } from '../format'
 
 const props = withDefaults(
@@ -39,8 +45,62 @@ const loadingMore = ref(false)
 const searched = ref(false)
 const errorText = ref('')
 const needLogin = ref(false)
+const searchHistory = ref<string[]>([])
 const inputEl = ref<HTMLInputElement | null>(null)
+const sortType = ref('0')
+const publishTime = ref('0')
+const durationFilter = ref('0')
 let epoch = 0
+
+function currentFilters(): SearchFilterOptions {
+  return {
+    sortType: sortType.value,
+    publishTime: publishTime.value,
+    duration: durationFilter.value,
+  }
+}
+
+function onFilterChange(): void {
+  if (!keyword.value.trim() || !searched.value) return
+  void runSearch(true)
+}
+
+async function loadSearchHistory(): Promise<void> {
+  searchHistory.value = await readSearchHistory()
+}
+
+function rememberKeyword(keyword: string): void {
+  const next = pushSearchHistory(searchHistory.value, keyword)
+  if (next.length === searchHistory.value.length && next.every((item, index) => item === searchHistory.value[index])) {
+    return
+  }
+  searchHistory.value = next
+  void writeSearchHistory(next)
+}
+
+function useHistoryWord(word: string): void {
+  keyword.value = word
+  void runSearch(true)
+}
+
+function clearSearchHistory(): void {
+  searchHistory.value = []
+  void writeSearchHistory([])
+}
+
+function resetSearchState(): void {
+  epoch += 1
+  keyword.value = ''
+  results.value = []
+  cursor.value = 0
+  searchId.value = ''
+  hasMore.value = false
+  loading.value = false
+  loadingMore.value = false
+  searched.value = false
+  errorText.value = ''
+  needLogin.value = false
+}
 
 async function runSearch(reset: boolean): Promise<void> {
   const request = props.request
@@ -56,11 +116,18 @@ async function runSearch(reset: boolean): Promise<void> {
     cursor.value = 0
     searchId.value = ''
     hasMore.value = false
+    rememberKeyword(query)
   } else {
     loadingMore.value = true
   }
   try {
-    const page = await searchAwemes(request, query, reset ? 0 : cursor.value, reset ? '' : searchId.value)
+    const page = await searchAwemes(
+      request,
+      query,
+      reset ? 0 : cursor.value,
+      reset ? '' : searchId.value,
+      currentFilters(),
+    )
     if (token !== epoch) return
     if (reset) {
       results.value = page.items
@@ -113,6 +180,7 @@ watch(
   () => props.open,
   (open) => {
     if (!open) return
+    void loadSearchHistory()
     if (!searched.value && keyword.value.trim()) void runSearch(true)
     void nextTick(() => inputEl.value?.focus())
   },
@@ -150,6 +218,29 @@ watch(
       <ElScrollbar class="dy-panel-body">
         <div class="dy-panel-body-inner">
           <div v-if="!searched" class="dy-hot-section">
+            <div v-if="searchHistory.length" class="dy-search-history">
+              <div class="dy-section-head">
+                <strong>搜索历史</strong>
+                <button
+                  class="dy-inline-btn vbox-btn vbox-btn--sm"
+                  type="button"
+                  @click="clearSearchHistory"
+                >
+                  清空历史
+                </button>
+              </div>
+              <div class="dy-search-history-list">
+                <button
+                  v-for="word in searchHistory"
+                  :key="word"
+                  class="dy-search-chip"
+                  type="button"
+                  @click="useHistoryWord(word)"
+                >
+                  {{ word }}
+                </button>
+              </div>
+            </div>
             <div class="dy-section-head">
               <strong>抖音热榜</strong>
               <button
@@ -181,6 +272,44 @@ watch(
           </div>
 
           <template v-else>
+            <div class="dy-search-result-head">
+              <span>搜索「{{ keyword.trim() }}」</span>
+              <button
+                class="dy-inline-btn vbox-btn vbox-btn--sm"
+                type="button"
+                @click="resetSearchState"
+              >
+                返回热榜
+              </button>
+            </div>
+            <div class="dy-search-filters" role="group" aria-label="搜索筛选">
+              <label class="dy-search-filter">
+                <span>排序</span>
+                <select v-model="sortType" @change="onFilterChange">
+                  <option value="0">综合</option>
+                  <option value="1">最多点赞</option>
+                  <option value="2">最新发布</option>
+                </select>
+              </label>
+              <label class="dy-search-filter">
+                <span>时间</span>
+                <select v-model="publishTime" @change="onFilterChange">
+                  <option value="0">不限</option>
+                  <option value="1">一天内</option>
+                  <option value="2">一周内</option>
+                  <option value="3">半年内</option>
+                </select>
+              </label>
+              <label class="dy-search-filter">
+                <span>时长</span>
+                <select v-model="durationFilter" @change="onFilterChange">
+                  <option value="0">不限</option>
+                  <option value="1">1 分钟内</option>
+                  <option value="2">1-5 分钟</option>
+                  <option value="3">5 分钟以上</option>
+                </select>
+              </label>
+            </div>
             <div v-if="errorText" class="dy-search-error">
               <AppIcon name="alert" :size="18" />
               <span>{{ errorText }}</span>

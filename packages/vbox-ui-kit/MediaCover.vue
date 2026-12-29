@@ -15,10 +15,23 @@ const props = withDefaults(
     fill?: boolean
     /** Show the first character of the title instead of an icon when no cover is available. */
     fallbackText?: string
+    /** Optional Referer forwarded to vbox.media.image() for hotlink-protected CDNs. */
+    referer?: string
+    /** Optional User-Agent forwarded to vbox.media.image() for hotlink-protected CDNs. */
+    userAgent?: string
     /** Render only the image/fallback node for SDK UI Kit containers (.vbox-poster-card__cover). */
     bare?: boolean
   }>(),
-  { src: '', ratio: '2 / 3', icon: 'film', fill: false, fallbackText: '', bare: false },
+  {
+    src: '',
+    ratio: '2 / 3',
+    icon: 'film',
+    fill: false,
+    fallbackText: '',
+    referer: '',
+    userAgent: '',
+    bare: false,
+  },
 )
 
 const CACHE_LIMIT = 160
@@ -45,6 +58,10 @@ function canResolve(): boolean {
   }
 }
 
+function cacheKey(src: string): string {
+  return `${src}\u0000${props.referer}\u0000${props.userAgent}`
+}
+
 async function resolveCover(src: string, token: number): Promise<void> {
   loaded.value = false
   failed.value = false
@@ -52,7 +69,8 @@ async function resolveCover(src: string, token: number): Promise<void> {
     resolvedUrl.value = ''
     return
   }
-  const cached = resolvedCache.get(src)
+  const key = cacheKey(src)
+  const cached = resolvedCache.get(key)
   if (cached) {
     resolvedUrl.value = cached
     return
@@ -65,14 +83,17 @@ async function resolveCover(src: string, token: number): Promise<void> {
   const vbox = getVbox()
   if (!vbox) return
   try {
-    const url = await vbox.media.image({ url: src })
+    const source: VBoxMediaSource = { url: src }
+    if (props.referer) source.referer = props.referer
+    if (props.userAgent) source.userAgent = props.userAgent
+    const url = await vbox.media.image(source)
     if (!mounted || token !== seq) return
     if (typeof url === 'string' && url) {
       if (resolvedCache.size >= CACHE_LIMIT) {
         const first = resolvedCache.keys().next().value
         if (first !== undefined) resolvedCache.delete(first)
       }
-      resolvedCache.set(src, url)
+      resolvedCache.set(key, url)
       resolvedUrl.value = url
     } else {
       failed.value = true
@@ -83,8 +104,8 @@ async function resolveCover(src: string, token: number): Promise<void> {
 }
 
 watch(
-  () => props.src,
-  (src) => {
+  () => [props.src, props.referer, props.userAgent] as const,
+  ([src]) => {
     const token = ++seq
     void resolveCover(src || '', token)
   },

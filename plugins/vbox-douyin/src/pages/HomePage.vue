@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Immersive Douyin feed: guest related-video feed, share-link resolution,
 // host player/controls, danmaku overlay, comments/search sheets and history.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElScrollbar } from 'element-plus'
 import { VideoBuffering } from '@vbox/ui-kit'
 import AppIcon from '../components/AppIcon.vue'
@@ -41,9 +41,22 @@ import { loadUserPosts } from '../services/users'
 import {
   clearWatchRecords,
   loadWatchRecords,
+  removeWatchRecord,
   saveWatchRecord,
   type WatchRecord,
 } from '../services/watch'
+import {
+  defaultDanmakuStyle,
+  defaultPrefs,
+  loadPrefs as loadStoredPrefs,
+  normalizePrefs,
+  savePrefs,
+  type DouyinDanmakuStyle,
+  type DouyinPrefs,
+} from '../services/prefs'
+import { selectStream } from '../services/quality'
+import { setAwemeCollect, setAwemeDigg } from '../services/interactions'
+import { readHotCache, writeHotCache } from '../services/local-state'
 import { formatClock, formatCount, formatDate, formatDuration, formatSpeed } from '../format'
 import { getVbox } from '../vbox-client'
 
@@ -69,6 +82,14 @@ const caps = {
   danmaku: !!vbox && supports('danmaku') && typeof vbox.danmaku?.mount === 'function',
   auth: !!vbox && supports('auth.login') && typeof vbox.auth?.openLogin === 'function',
   library: !!vbox && supports('history') && typeof vbox.history?.record === 'function',
+  favorites:
+    !!vbox &&
+    typeof vbox.favorites?.list === 'function' &&
+    typeof vbox.favorites?.add === 'function' &&
+    typeof vbox.favorites?.remove === 'function',
+  download:
+    !!vbox && supports('download') && typeof vbox.download?.create === 'function',
+  filters: !!vbox && supports('filters'),
   systemClock:
     !!vbox &&
     supports('system.clock') &&
@@ -83,6 +104,7 @@ let disposed = false
 let playToken = 0
 let rawHandle: VBoxPlaybackHandle | null = null
 let handleOffs: Array<() => void> = []
+let autoPausedByHide = false
 
 const awemes = ref<DouyinAweme[]>([])
 const activeIndex = ref(0)
@@ -150,10 +172,27 @@ const clockText = ref('')
 let hudClockTimer: ReturnType<typeof setInterval> | null = null
 let hudClockPending = false
 const activeStreamId = ref('')
-const muted = ref(false)
-const volume = ref(100)
-const miniProgressEnabled = ref(true)
-const danmakuEnabled = ref(true)
+const prefs = reactive<DouyinPrefs>(defaultPrefs())
+const danmakuStyle = reactive<DouyinDanmakuStyle>(defaultDanmakuStyle())
+const muted = computed({ get: () => prefs.muted, set: (value: boolean) => (prefs.muted = value) })
+const volume = computed({ get: () => prefs.volume, set: (value: number) => (prefs.volume = value) })
+const miniProgressEnabled = computed({
+  get: () => prefs.miniProgress,
+  set: (value: boolean) => (prefs.miniProgress = value),
+})
+const danmakuEnabled = computed({
+  get: () => prefs.danmaku,
+  set: (value: boolean) => (prefs.danmaku = value),
+})
+const favoriteIds = ref<string[]>([])
+const favoriteItems = ref<VBoxFavoriteItem[]>([])
+const likeBusy = ref(false)
+const collectBusy = ref(false)
+const favoriteLoading = ref(false)
+const downloadStates = ref<Record<string, { taskId: string; status: VBoxDownloadStatus }>>({})
+const downloadTaskToAweme = new Map<string, string>()
+let stopDownloadWatch: (() => void) | null = null
+const historyTab = ref<'watch' | 'favorite'>('watch')
 const danmakuItems = ref<Array<{ id: string; offsetMs: number; text: string; diggCount: number }>>([])
 
 const feedLoading = ref(false)
@@ -204,7 +243,6 @@ let controlsMountToken = 0
 let danmakuHandle: VBoxDanmakuHandle | null = null
 let danmakuMountToken = 0
 
-const PREFS_KEY = 'douyin.prefs.v1'
 let prefsTimer: ReturnType<typeof setTimeout> | null = null
 
 const highlightPoints = computed<VBoxPlayerControlHighlightPoint[]>(() => {
@@ -310,35 +348,35 @@ function startHudClock(): void {
 /* ---------------- preferences / auth ---------------- */
 
 async function loadPrefs(): Promise<void> {
-  if (!vbox?.storage) return
-  try {
-    const raw = await vbox.storage.get<Record<string, unknown>>(PREFS_KEY)
-    if (!raw || typeof raw !== 'object') return
-    if (typeof raw.danmaku === 'boolean') danmakuEnabled.value = raw.danmaku
-    if (typeof raw.miniProgress === 'boolean') miniProgressEnabled.value = raw.miniProgress
-    if (typeof raw.muted === 'boolean') muted.value = raw.muted
-    if (typeof raw.volume === 'number' && Number.isFinite(raw.volume)) {
-      volume.value = Math.max(0, Math.min(100, raw.volume))
-    }
-  } catch {
-    // prefs are optional
-  }
+  const loaded = normalizePrefs(await loadStoredPrefs())
+  Object.assign(prefs, loaded)
+  Object.assign(danmakuStyle, loaded.danmakuStyle)
 }
 
 function savePrefsSoon(): void {
-  if (!vbox?.storage) return
   if (prefsTimer) clearTimeout(prefsTimer)
   prefsTimer = setTimeout(() => {
     prefsTimer = null
-    void vbox.storage
-      .set(PREFS_KEY, {
-        danmaku: danmakuEnabled.value,
-        miniProgress: miniProgressEnabled.value,
-        muted: muted.value,
-        volume: volume.value,
-      })
-      .catch(() => {})
+    void savePrefs({
+      ...prefs,
+      danmakuStyle: { ...danmakuStyle },
+    })
   }, 250)
+}
+
+function syncDanmakuStyle(): void {
+  if (!danmakuHandle) return
+  void danmakuHandle
+    .update({
+      speed: danmakuStyle.speed,
+      fontSize: danmakuStyle.fontSize,
+      opacity: danmakuStyle.opacity,
+      area: danmakuStyle.area,
+      fontFamily: danmakuStyle.fontFamily,
+      fontWeight: danmakuStyle.fontWeight,
+      color: danmakuStyle.color,
+    })
+    .catch(() => {})
 }
 
 async function refreshAuthStatus(): Promise<void> {
@@ -363,7 +401,9 @@ async function openLogin(): Promise<void> {
     const result = await vbox.auth.openLogin({
       url: 'https://www.douyin.com/',
       readyCookie: 'sessionid',
-      timeoutSecs: 300,
+      timeoutSecs: 180,
+      windowWidth: 1280,
+      windowHeight: 760,
       autoClickText: '登录',
     })
     if (result?.success) {
@@ -379,9 +419,36 @@ async function openLogin(): Promise<void> {
   }
 }
 
+async function logout(): Promise<void> {
+  if (!vbox?.auth || typeof vbox.auth.logout !== 'function') {
+    toast('当前宿主不支持退出登录', 'warning')
+    return
+  }
+  try {
+    let confirmed = true
+    if (vbox.ui && typeof vbox.ui.confirm === 'function') {
+      confirmed = await vbox.ui.confirm({
+        title: '退出登录',
+        message: '确定退出当前抖音登录状态？退出后搜索等需要登录的功能将不可用。',
+        confirmText: '退出登录',
+        cancelText: '取消',
+        danger: true,
+      })
+    }
+    if (!confirmed) return
+    await vbox.auth.logout()
+    loggedIn.value = false
+    toast('已退出抖音登录', 'success')
+  } catch (error) {
+    toast(friendlyError(error, '退出登录失败'), 'error')
+  } finally {
+    void refreshAuthStatus()
+  }
+}
+
 function onLoginClick(): void {
   if (loggedIn.value) {
-    toast('已登录抖音，搜索将使用宿主登录态', 'info')
+    void logout()
     return
   }
   void openLogin()
@@ -914,15 +981,18 @@ function onOpenMixFromAuthor(mix: DouyinMix): void {
 
 /* ---------------- player controls ---------------- */
 
-function pickDefaultStream(aweme: DouyinAweme): DouyinStream | null {
-  if (!aweme.streams.length) return null
-  const h264 = aweme.streams.filter((stream) => stream.codec !== 'H.265')
-  const pool = h264.length ? h264 : aweme.streams
-  return pool.reduce((best, stream) => (stream.height > best.height ? stream : best), pool[0])
+function activeDownloadState(): 'idle' | 'downloading' | 'paused' {
+  const aweme = activeAweme.value
+  if (!aweme) return 'idle'
+  const state = downloadStates.value[aweme.id]
+  if (!state) return 'idle'
+  if (state.status === 'downloading' || state.status === 'queued') return 'downloading'
+  if (state.status === 'paused') return 'paused'
+  return 'idle'
 }
 
 function controlsButtons(): VBoxPlayerControlButton[] {
-  return [
+  const buttons: VBoxPlayerControlButton[] = [
     'prev',
     'play',
     'next',
@@ -931,9 +1001,13 @@ function controlsButtons(): VBoxPlayerControlButton[] {
     'danmaku',
     'mini-progress',
     'quality',
+    'rate',
     'volume',
     'fullscreen',
   ]
+  if (caps.filters) buttons.splice(buttons.length - 2, 0, 'enhance')
+  if (caps.download) buttons.splice(buttons.length - 2, 0, 'download')
+  return buttons
 }
 
 function buildControlsPatch(): VBoxPlayerControlsOptions {
@@ -969,9 +1043,17 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     danmaku: danmakuEnabled.value,
     danmakuInput: true,
     danmakuInputPlaceholder: '发一条友善的弹幕吧',
+    danmakuOpacity: danmakuStyle.opacity,
+    danmakuSpeed: danmakuStyle.speed,
+    danmakuFontSize: danmakuStyle.fontSize,
+    danmakuArea: danmakuStyle.area,
+    danmakuFontFamily: danmakuStyle.fontFamily,
+    danmakuFontWeight: danmakuStyle.fontWeight,
+    danmakuColor: danmakuStyle.color,
     miniProgress: miniProgressEnabled.value,
     chapters,
     highlightPoints: highlightPoints.value,
+    downloadState: activeDownloadState(),
     hidden: !props.pageActive || overlayOpen.value || !aweme || aweme.isImage,
     loading: playState.value === 'opening' || feedLoading.value || mixOpening.value,
   }
@@ -1038,6 +1120,234 @@ function sendDanmakuFromBar(raw: string): void {
   toast('当前版本仅支持弹幕浏览；发送弹幕需要抖音客户端签名，请前往抖音发送', 'info')
 }
 
+function updateDanmakuStyle(patch: Partial<DouyinDanmakuStyle>): void {
+  Object.assign(danmakuStyle, patch)
+  syncDanmakuStyle()
+  syncPlayerControls()
+  savePrefsSoon()
+}
+
+/* ---------------- local favorites + downloads ---------------- */
+
+function favoriteIdOf(aweme: DouyinAweme): string {
+  return `douyin:${aweme.id}`
+}
+
+function isFavoriteAweme(aweme: DouyinAweme | null | undefined): boolean {
+  if (!aweme) return false
+  if (loggedIn.value) return Boolean(aweme.userCollected)
+  return favoriteIds.value.includes(favoriteIdOf(aweme))
+}
+
+async function loadFavorites(): Promise<void> {
+  if (!caps.favorites || !vbox?.favorites?.list) return
+  favoriteLoading.value = true
+  try {
+    const list = await vbox.favorites.list()
+    favoriteItems.value = Array.isArray(list) ? list : []
+    favoriteIds.value = favoriteItems.value.map((item) => item.id)
+  } catch {
+    // favorites are optional
+  } finally {
+    favoriteLoading.value = false
+  }
+}
+
+async function toggleFavorite(aweme: DouyinAweme | null | undefined): Promise<void> {
+  if (!aweme || collectBusy.value) return
+  const want = !isFavoriteAweme(aweme)
+  if (loggedIn.value) {
+    if (!request) {
+      toast('当前缺少网络能力，无法同步抖音收藏', 'warning')
+      return
+    }
+    collectBusy.value = true
+    try {
+      await setAwemeCollect(request, aweme.id, want)
+      aweme.userCollected = want
+      if (want) aweme.stats.collectCount += 1
+      else aweme.stats.collectCount = Math.max(0, aweme.stats.collectCount - 1)
+    } catch (error) {
+      toast(friendlyError(error, want ? '收藏失败' : '取消收藏失败'), 'error')
+      return
+    } finally {
+      collectBusy.value = false
+    }
+  } else if (!caps.favorites || !vbox?.favorites) {
+    toast('当前宿主不支持收藏', 'warning')
+    return
+  }
+  if (caps.favorites && vbox?.favorites) {
+    const id = favoriteIdOf(aweme)
+    const localExists = favoriteIds.value.includes(id)
+    try {
+      if (want && !localExists) {
+        const item = await vbox.favorites.add({
+          id,
+          name: aweme.desc || aweme.author.nickname || '抖音视频',
+          cover: aweme.cover,
+          area: aweme.author.nickname || '',
+          remark: `抖音 · @${aweme.author.nickname || '抖音用户'}`,
+        })
+        favoriteIds.value = [...favoriteIds.value, id]
+        favoriteItems.value = [item, ...favoriteItems.value.filter((row) => row.id !== id)]
+      } else if (!want && localExists) {
+        await vbox.favorites.remove(id)
+        favoriteIds.value = favoriteIds.value.filter((item) => item !== id)
+        favoriteItems.value = favoriteItems.value.filter((row) => row.id !== id)
+      }
+    } catch {
+      // Local library mirror failure must not undo an accepted server action.
+    }
+  }
+  toast(want ? (loggedIn.value ? '已收藏' : '已收藏到 VBox 收藏') : '已取消收藏', want ? 'success' : 'info')
+}
+
+async function removeFavoriteItem(item: VBoxFavoriteItem): Promise<void> {
+  if (!caps.favorites || !vbox?.favorites) return
+  try {
+    const rawId = item.id.replace(/^douyin:/, '')
+    if (loggedIn.value && request && /^\d{10,30}$/.test(rawId)) {
+      await setAwemeCollect(request, rawId, false).catch(() => {})
+    }
+    await vbox.favorites.remove(item.id)
+    favoriteIds.value = favoriteIds.value.filter((id) => id !== item.id)
+    favoriteItems.value = favoriteItems.value.filter((row) => row.id !== item.id)
+    toast('已取消收藏', 'info')
+  } catch (error) {
+    toast(friendlyError(error, '取消收藏失败'), 'error')
+  }
+}
+
+async function openFavoriteItem(item: VBoxFavoriteItem): Promise<void> {
+  if (!request) return
+  historyOpen.value = false
+  const id = item.id.replace(/^douyin:/, '')
+  toast('正在打开收藏的视频…', 'info')
+  try {
+    const aweme = await loadShareDetail(request, id)
+    insertAndPlay(aweme)
+  } catch (error) {
+    toast(friendlyError(error, '打开收藏视频失败'), 'error')
+  }
+}
+
+function initDownloadWatch(): void {
+  if (!caps.download || !vbox?.download?.onChange || stopDownloadWatch) return
+  stopDownloadWatch = vbox.download.onChange((task) => {
+    if (!task?.id) return
+    const awemeId = downloadTaskToAweme.get(task.id)
+    if (!awemeId) return
+    const previous = downloadStates.value[awemeId]
+    downloadStates.value = {
+      ...downloadStates.value,
+      [awemeId]: { taskId: task.id, status: task.status },
+    }
+    if (previous?.status !== task.status) {
+      if (task.status === 'completed') toast('视频下载完成', 'success')
+      else if (task.status === 'failed') toast(`下载失败：${task.error || '请稍后重试'}`, 'error')
+    }
+    syncPlayerControls()
+  })
+  void vbox.download
+    .list()
+    .then((tasks) => {
+      for (const task of tasks || []) {
+        if (!task?.id) continue
+        const awemeId = downloadTaskToAweme.get(task.id)
+        if (!awemeId) continue
+        downloadStates.value = {
+          ...downloadStates.value,
+          [awemeId]: { taskId: task.id, status: task.status },
+        }
+      }
+      syncPlayerControls()
+    })
+    .catch(() => {})
+}
+
+async function enqueueDownload(aweme: DouyinAweme | null | undefined, silent = false): Promise<boolean> {
+  if (!aweme) return false
+  if (!caps.download || !vbox?.download?.create) {
+    toast('当前宿主不支持下载', 'warning')
+    return false
+  }
+  if (aweme.isImage) {
+    if (!silent) toast('图文作品暂不支持下载', 'info')
+    return false
+  }
+  if (downloadStates.value[aweme.id]?.status === 'downloading') {
+    if (!silent) toast('该视频已在下载队列中', 'info')
+    return true
+  }
+  const stream = selectStream(aweme.streams, {
+    preferredId: activeAweme.value?.id === aweme.id ? activeStreamId.value : prefs.qualityId,
+  })
+  if (!stream) {
+    if (!silent) toast('该作品暂无可下载地址', 'warning')
+    return false
+  }
+  try {
+    const task = await vbox.download.create({
+      url: stream.url,
+      title: aweme.desc ? aweme.desc.slice(0, 80) : '抖音视频',
+      seriesTitle: mixMode.value && mixDetail.value?.mix.name ? mixDetail.value.mix.name : undefined,
+      episodeTitle: aweme.desc ? aweme.desc.slice(0, 80) : '抖音视频',
+      cover: aweme.cover,
+      referer: 'https://www.douyin.com/',
+      userAgent: DOUYIN_UA,
+      danmaku:
+        aweme.id === activeAweme.value?.id && danmakuItems.value.length
+          ? danmakuItems.value.map((item) => ({
+              id: item.id,
+              timeMs: item.offsetMs,
+              text: item.text,
+              mode: 'rtl' as const,
+            }))
+          : undefined,
+    })
+    downloadTaskToAweme.set(task.id, aweme.id)
+    downloadStates.value = {
+      ...downloadStates.value,
+      [aweme.id]: { taskId: task.id, status: task.status },
+    }
+    syncPlayerControls()
+    if (!silent) toast('已加入下载队列', 'success')
+    return true
+  } catch (error) {
+    if (!silent) toast(friendlyError(error, '创建下载任务失败'), 'error')
+    return false
+  }
+}
+
+async function downloadAllEpisodes(): Promise<void> {
+  if (mixMode.value && mixEpisodes.value.length) {
+    let count = 0
+    for (const episode of mixEpisodes.value) {
+      if (await enqueueDownload(episode, true)) count += 1
+    }
+    toast(count ? `已加入 ${count} 个下载任务` : '没有可下载的视频', count ? 'success' : 'info')
+    return
+  }
+  await enqueueDownload(activeAweme.value)
+}
+
+async function toggleActiveDownloadPause(resume: boolean): Promise<void> {
+  const aweme = activeAweme.value
+  const state = aweme ? downloadStates.value[aweme.id] : undefined
+  if (!state || !vbox?.download) {
+    toast('当前没有下载任务', 'info')
+    return
+  }
+  try {
+    if (resume) await vbox.download.resume(state.taskId)
+    else await vbox.download.pause(state.taskId)
+    toast(resume ? '已继续下载' : '已暂停下载', 'info')
+  } catch (error) {
+    toast(friendlyError(error, resume ? '继续下载失败' : '暂停下载失败'), 'error')
+  }
+}
+
 function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
   switch (action.type) {
     case 'prev':
@@ -1052,9 +1362,23 @@ function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
     case 'send-danmaku':
       if (typeof action.text === 'string') sendDanmakuFromBar(action.text)
       break
+    case 'download-current':
+      void enqueueDownload(activeAweme.value)
+      break
+    case 'download-all':
+      void downloadAllEpisodes()
+      break
+    case 'download-pause':
+      void toggleActiveDownloadPause(false)
+      break
+    case 'download-resume':
+      void toggleActiveDownloadPause(true)
+      break
     case 'select-quality': {
       const aweme = activeAweme.value
       if (aweme && action.qualityId && action.qualityId !== activeStreamId.value) {
+        prefs.qualityId = action.qualityId
+        savePrefsSoon()
         void startPlayback(aweme, { streamId: action.qualityId, startSec: currentTime.value })
       }
       break
@@ -1063,6 +1387,27 @@ function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
       danmakuEnabled.value = !danmakuEnabled.value
       savePrefsSoon()
       toast(danmakuEnabled.value ? '弹幕已开启' : '弹幕已关闭', 'info')
+      break
+    case 'set-danmaku-opacity':
+      if (typeof action.value === 'number') updateDanmakuStyle({ opacity: action.value })
+      break
+    case 'set-danmaku-speed':
+      if (typeof action.value === 'number') updateDanmakuStyle({ speed: action.value })
+      break
+    case 'set-danmaku-font-size':
+      if (typeof action.value === 'number') updateDanmakuStyle({ fontSize: action.value })
+      break
+    case 'set-danmaku-area':
+      if (action.area) updateDanmakuStyle({ area: action.area })
+      break
+    case 'set-danmaku-font-family':
+      if (action.fontFamily) updateDanmakuStyle({ fontFamily: action.fontFamily })
+      break
+    case 'set-danmaku-font-weight':
+      if (typeof action.fontWeight === 'number') updateDanmakuStyle({ fontWeight: action.fontWeight })
+      break
+    case 'set-danmaku-color':
+      if (typeof action.color === 'string') updateDanmakuStyle({ color: action.color })
       break
     case 'toggle-mini-progress':
       miniProgressEnabled.value = !miniProgressEnabled.value
@@ -1083,6 +1428,12 @@ function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
     case 'mute':
       if (typeof action.muted === 'boolean') muted.value = action.muted
       savePrefsSoon()
+      break
+    case 'rate':
+      if (typeof action.value === 'number' && Number.isFinite(action.value)) {
+        prefs.rate = Math.min(4, Math.max(0.25, Math.round(action.value * 100) / 100))
+        savePrefsSoon()
+      }
       break
     default:
       break
@@ -1151,13 +1502,13 @@ function mountDanmakuOverlay(): void {
     .mount({
       items: danmakuItems.value.map(toSdkDanmakuItem),
       enabled: danmakuVisible(),
-      speed: 150,
-      fontSize: 18,
-      opacity: 0.9,
-      area: 'quarter',
-      fontFamily: 'default',
-      fontWeight: 600,
-      color: '#ffffff',
+      speed: danmakuStyle.speed,
+      fontSize: danmakuStyle.fontSize,
+      opacity: danmakuStyle.opacity,
+      area: danmakuStyle.area,
+      fontFamily: danmakuStyle.fontFamily,
+      fontWeight: danmakuStyle.fontWeight,
+      color: danmakuStyle.color,
     })
     .then((handle) => {
       if (disposed || token !== danmakuMountToken) {
@@ -1251,6 +1602,29 @@ async function stopHandleOnly(): Promise<void> {
   }
 }
 
+function fallbackStreamFor(aweme: DouyinAweme, failedStreamId: string, attempted: string[]): DouyinStream | null {
+  const excluded = [...attempted, failedStreamId]
+  if (excluded.length >= aweme.streams.length) return null
+  return selectStream(aweme.streams, { exclude: excluded })
+}
+
+function tryFallbackPlayback(
+  aweme: DouyinAweme,
+  failedStreamId: string,
+  attempted: string[],
+): boolean {
+  const next = fallbackStreamFor(aweme, failedStreamId, attempted)
+  if (!next) return false
+  const nextAttempted = [...attempted, failedStreamId]
+  toast(`当前清晰度播放失败，正在切换其它清晰度（${next.label}）重试…`, 'info')
+  void startPlayback(aweme, {
+    startSec: currentTime.value,
+    attempted: nextAttempted,
+    streamId: undefined,
+  })
+  return true
+}
+
 function attachHandleEvents(handle: VBoxPlaybackHandle, token: number): void {
   const offs: Array<() => void> = []
   offs.push(
@@ -1285,6 +1659,14 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, token: number): void {
   offs.push(
     handle.on('error', (failure) => {
       if (token !== playToken || rawHandle !== handle) return
+      const attempt = activePlaybackAttempt
+      if (
+        attempt &&
+        attempt.aweme.id === activeAweme.value?.id &&
+        tryFallbackPlayback(attempt.aweme, attempt.streamId, attempt.attempted)
+      ) {
+        return
+      }
       playState.value = 'error'
       playError.value = (failure as { message?: string })?.message || '播放失败，请稍后重试'
       toast(playError.value, 'error')
@@ -1293,9 +1675,32 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, token: number): void {
   handleOffs = offs
 }
 
+let activePlaybackAttempt: { aweme: DouyinAweme; streamId: string; attempted: string[] } | null = null
+
+function nextCandidateAweme(): DouyinAweme | null {
+  if (mixMode.value) return mixEpisodes.value[mixIndex.value + 1] || null
+  if (authorQueueMode.value) return authorQueuePosts.value[authorQueueIndex.value + 1] || null
+  return awemes.value[activeIndex.value + 1] || null
+}
+
+function prefetchNext(): void {
+  if (!vbox?.player || typeof vbox.player.prefetch !== 'function') return
+  const next = nextCandidateAweme()
+  if (!next || next.isImage) return
+  const stream = selectStream(next.streams, { preferredId: prefs.qualityId })
+  if (!stream) return
+  const source: VBoxPlaySource = {
+    url: stream.url,
+    title: next.desc ? next.desc.slice(0, 40) : '抖音视频',
+    referer: 'https://www.douyin.com/',
+    userAgent: DOUYIN_UA,
+  }
+  void vbox.player.prefetch(source).catch(() => {})
+}
+
 async function startPlayback(
   aweme: DouyinAweme,
-  options: { startSec?: number; streamId?: string } = {},
+  options: { startSec?: number; streamId?: string; attempted?: string[] } = {},
 ): Promise<void> {
   if (!vbox || !caps.player) {
     playError.value = '当前 VBox 不支持播放器能力'
@@ -1310,6 +1715,7 @@ async function startPlayback(
   bufferSpeedBps.value = 0
   if (aweme.isImage) {
     activeStreamId.value = ''
+    activePlaybackAttempt = null
     playState.value = 'idle'
     currentTime.value = 0
     duration.value = aweme.durationSec
@@ -1318,17 +1724,21 @@ async function startPlayback(
     syncPlayerControls()
     return
   }
-  const stream =
-    aweme.streams.find((item) => item.id === options.streamId) ||
-    pickDefaultStream(aweme)
+  const attempted = options.attempted ? [...options.attempted] : []
+  const stream = selectStream(aweme.streams, {
+    preferredId: options.streamId || prefs.qualityId,
+    exclude: attempted,
+  })
   if (!stream) {
     activeStreamId.value = ''
+    activePlaybackAttempt = null
     playState.value = 'error'
     playError.value = '该作品暂无可播放地址'
     syncPlayerControls()
     return
   }
   activeStreamId.value = stream.id
+  activePlaybackAttempt = { aweme, streamId: stream.id, attempted }
   const startSec = Math.max(0, Number(options.startSec) || 0)
   playState.value = 'opening'
   currentTime.value = startSec
@@ -1344,6 +1754,7 @@ async function startPlayback(
   const playOptions: VBoxPlayOptions = {
     muted: muted.value,
     volume: volume.value,
+    rate: prefs.rate,
     fit: 'contain',
   }
   if (caps.embed && caps.controls && screenEl.value) playOptions.element = screenEl.value
@@ -1352,6 +1763,7 @@ async function startPlayback(
     handle = await vbox.player.play(source, playOptions)
   } catch (error) {
     if (token === playToken) {
+      if (tryFallbackPlayback(aweme, stream.id, attempted)) return
       playState.value = 'error'
       playError.value = friendlyError(error, '启动播放失败，请稍后重试')
       syncPlayerControls()
@@ -1370,6 +1782,7 @@ async function startPlayback(
   void loadDanmakuFor(aweme, token).then(() => {
     if (token === playToken) syncPlayerControls()
   })
+  prefetchNext()
 }
 
 async function togglePlay(): Promise<void> {
@@ -1463,6 +1876,35 @@ async function loadInitialFeed(): Promise<void> {
   }
 }
 
+async function openDeepLinkVideo(): Promise<void> {
+  if (!request) return
+  const readParam = (): string => {
+    try {
+      const search = new URLSearchParams(window.location.search)
+      const hash = window.location.hash || ''
+      const queryIndex = hash.indexOf('?')
+      const hashParams = new URLSearchParams(queryIndex >= 0 ? hash.slice(queryIndex + 1) : '')
+      return (
+        search.get('video') ||
+        search.get('aweme') ||
+        hashParams.get('video') ||
+        hashParams.get('aweme') ||
+        ''
+      ).trim()
+    } catch {
+      return ''
+    }
+  }
+  const id = readParam()
+  if (!/^\d{15,25}$/.test(id)) return
+  try {
+    const aweme = await loadShareDetail(request, id)
+    insertAndPlay(aweme)
+  } catch (error) {
+    toast(friendlyError(error, '打开指定抖音视频失败'), 'error')
+  }
+}
+
 function retryInitial(): void {
   if (!feed) return
   void stopHandleOnly()
@@ -1548,8 +1990,29 @@ async function refreshHistory(): Promise<void> {
 
 async function openHistory(): Promise<void> {
   historyOpen.value = true
-  await refreshHistory()
+  historyTab.value = 'watch'
+  await Promise.all([refreshHistory(), loadFavorites()])
 }
+
+async function removeHistoryItem(record: WatchRecord): Promise<void> {
+  await removeWatchRecord(record.id)
+  if (caps.library && vbox?.history?.remove) {
+    await vbox.history.remove(`douyin:${record.id}`).catch(() => {})
+  }
+  historyRecords.value = historyRecords.value.filter((item) => item.id !== record.id)
+  toast('已删除这条观看记录', 'info')
+}
+
+const continueRecords = computed(() => {
+  const currentId = activeAweme.value?.id || ''
+  return historyRecords.value
+    .filter((record) => {
+      if (record.id === currentId || record.positionSec <= 5) return false
+      if (record.durationSec > 0 && record.positionSec >= record.durationSec - 3) return false
+      return true
+    })
+    .slice(0, 6)
+})
 
 async function selectHistory(record: WatchRecord): Promise<void> {
   if (!request) return
@@ -1586,11 +2049,21 @@ function openSearch(): void {
   if (!hotBoard.value && !hotLoading.value) void refreshHot()
 }
 
-async function refreshHot(): Promise<void> {
+async function refreshHot(force = false): Promise<void> {
   if (!request) return
+  if (!force) {
+    if (hotBoard.value?.items?.length) return
+    const cached = await readHotCache()
+    if (cached?.items?.length) {
+      hotBoard.value = cached
+      return
+    }
+  }
   hotLoading.value = true
   try {
-    hotBoard.value = await loadHotBoard(request)
+    const board = await loadHotBoard(request)
+    hotBoard.value = board
+    if (board.items.length) void writeHotCache(board)
   } catch {
     if (!hotBoard.value) hotBoard.value = { items: [], updatedAt: Date.now() }
   } finally {
@@ -1723,12 +2196,30 @@ async function copyActiveLink(): Promise<void> {
   toast(`作品链接：${url}`, 'info')
 }
 
-function onLikeClick(): void {
+async function onLikeClick(): Promise<void> {
+  const aweme = activeAweme.value
+  if (!aweme || likeBusy.value) return
   if (!loggedIn.value) {
-    toast('点赞需要先登录抖音账号；当前版本仅支持浏览公开数据', 'info')
+    toast('点赞需要先登录抖音账号', 'warning')
+    void openLogin()
     return
   }
-  toast('点赞需要抖音客户端签名，当前插件暂不支持；请复制作品链接后在抖音中操作', 'info')
+  if (!request) {
+    toast('当前缺少网络能力，无法点赞', 'warning')
+    return
+  }
+  const target = !aweme.userDigged
+  likeBusy.value = true
+  try {
+    await setAwemeDigg(request, aweme.id, target)
+    aweme.userDigged = target
+    aweme.stats.diggCount = Math.max(0, aweme.stats.diggCount + (target ? 1 : -1))
+    toast(target ? '已点赞' : '已取消点赞', 'success')
+  } catch (error) {
+    toast(friendlyError(error, target ? '点赞失败' : '取消点赞失败'), 'error')
+  } finally {
+    likeBusy.value = false
+  }
 }
 
 /* ---------------- gestures / keyboard ---------------- */
@@ -1773,6 +2264,11 @@ function onPointerUp(event: PointerEvent): void {
   pointerId = null
   const dy = event.clientY - pointerStartY
   const dx = event.clientX - pointerStartX
+  if (activeAweme.value?.isImage && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+    suppressStageClickUntil = Date.now() + 350
+    cycleImage(dx < 0 ? 1 : -1)
+    return
+  }
   if (Math.abs(dy) > 70 && Math.abs(dy) > Math.abs(dx) * 1.2) {
     suppressStageClickUntil = Date.now() + 350
     if (dy < 0) void nextVideo()
@@ -1801,6 +2297,13 @@ function onKeydown(event: KeyboardEvent): void {
   if (overlayOpen.value) return
   const target = event.target as HTMLElement | null
   if (target && /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(target.tagName)) return
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    if (activeAweme.value?.isImage) {
+      event.preventDefault()
+      cycleImage(event.key === 'ArrowRight' ? 1 : -1)
+    }
+    return
+  }
   if (event.key === 'ArrowDown' || event.key === 'PageDown') {
     event.preventDefault()
     void nextVideo()
@@ -1887,7 +2390,15 @@ watch(
   () => props.pageActive,
   (active) => {
     if (!active) {
-      void rawHandle?.pause().catch(() => {})
+      if (playState.value === 'playing' && rawHandle) {
+        autoPausedByHide = true
+        void rawHandle.pause().catch(() => {})
+      }
+    } else if (autoPausedByHide) {
+      autoPausedByHide = false
+      if (rawHandle && playState.value === 'paused') {
+        void rawHandle.play().catch(() => {})
+      }
     }
     syncPlayerControls()
     syncDanmakuVisibility()
@@ -1911,8 +2422,12 @@ onMounted(async () => {
   setupControlsVisibility()
   mountPlayerControls()
   mountDanmakuOverlay()
-  void refreshHot()
+  initDownloadWatch()
+  void loadFavorites()
+  void refreshHistory()
+  void refreshHot(false)
   void loadInitialFeed()
+  void openDeepLinkVideo()
 })
 
 onBeforeUnmount(() => {
@@ -1942,6 +2457,15 @@ onBeforeUnmount(() => {
     }
     stopControlsVisibility = null
   }
+  if (stopDownloadWatch) {
+    try {
+      stopDownloadWatch()
+    } catch {
+      // already detached
+    }
+    stopDownloadWatch = null
+  }
+  void savePrefs({ ...prefs, danmakuStyle: { ...danmakuStyle } })
   unmountPlayerControls()
   unmountDanmakuOverlay()
   stopHudClock()
@@ -2071,6 +2595,9 @@ onBeforeUnmount(() => {
           <span class="dy-brand-name">抖音</span>
         </div>
         <nav class="dy-top-actions vbox-toolbar" role="group" aria-label="快捷操作">
+          <button class="dy-top-icon-btn vbox-icon-btn" type="button" aria-label="刷新推荐" title="刷新推荐" @click="retryInitial">
+            <AppIcon name="refresh" :size="20" />
+          </button>
           <button class="dy-top-icon-btn vbox-icon-btn" type="button" aria-label="热榜与搜索" title="热榜 · 搜索" @click="openSearch">
             <AppIcon name="search" :size="20" />
           </button>
@@ -2093,6 +2620,35 @@ onBeforeUnmount(() => {
         </nav>
       </template>
     </header>
+
+    <div
+      v-if="!detailModeActive && !overlayOpen && continueRecords.length"
+      class="dy-continue-rail"
+      :class="{ 'is-hidden': uiHidden }"
+      data-vbox-controls-hover
+      aria-label="继续观看"
+    >
+      <span class="dy-continue-title">继续观看</span>
+      <button
+        v-for="record in continueRecords"
+        :key="record.id"
+        type="button"
+        class="dy-continue-chip"
+        :title="record.desc || '继续观看'"
+        @click="selectHistory(record)"
+      >
+        <span class="dy-continue-cover">
+          <MediaCover :src="record.cover" :alt="record.desc || '视频'" ratio="1 / 1" />
+        </span>
+        <span class="dy-continue-text">
+          <span class="dy-continue-name">{{ record.desc || '无标题作品' }}</span>
+          <span class="dy-continue-progress">
+            已看 {{ formatClock(record.positionSec) }}
+            <template v-if="record.durationSec > 0"> / {{ formatDuration(record.durationSec) }}</template>
+          </span>
+        </span>
+      </button>
+    </div>
 
     <div
       v-if="activeAweme && !activeAweme.isImage"
@@ -2266,8 +2822,40 @@ onBeforeUnmount(() => {
           :fallback-text="(activeAweme.author.nickname || '抖').slice(0, 1)"
         />
       </button>
-      <button class="dy-rail-item" type="button" aria-label="点赞" @click="onLikeClick">
-        <span class="dy-rail-icon"><AppIcon name="heart" :size="20" /></span>
+      <button
+        class="dy-rail-item"
+        :class="{ 'is-active': isFavoriteAweme(activeAweme) }"
+        type="button"
+        :aria-label="isFavoriteAweme(activeAweme) ? '取消收藏' : '收藏'"
+        :aria-pressed="isFavoriteAweme(activeAweme)"
+        :title="isFavoriteAweme(activeAweme) ? '取消收藏' : '收藏'"
+        @click="toggleFavorite(activeAweme)"
+      >
+        <span class="dy-rail-icon">
+          <AppIcon
+            name="star"
+            :size="20"
+            :weight="isFavoriteAweme(activeAweme) ? 'line-duotone' : 'linear'"
+          />
+        </span>
+        <span class="dy-rail-count">{{ isFavoriteAweme(activeAweme) ? '已收藏' : '收藏' }}</span>
+      </button>
+      <button
+        class="dy-rail-item"
+        :class="{ 'is-active': activeAweme.userDigged }"
+        type="button"
+        :aria-label="activeAweme.userDigged ? '取消点赞' : '点赞'"
+        :aria-pressed="activeAweme.userDigged"
+        :disabled="likeBusy"
+        @click="onLikeClick"
+      >
+        <span class="dy-rail-icon">
+          <AppIcon
+            name="heart"
+            :size="20"
+            :weight="activeAweme.userDigged ? 'line-duotone' : 'linear'"
+          />
+        </span>
         <span class="dy-rail-count">{{ formatCount(activeAweme.stats.diggCount) }}</span>
       </button>
       <button class="dy-rail-item" type="button" aria-label="评论" @click="openComments">
@@ -2342,6 +2930,7 @@ onBeforeUnmount(() => {
       :logged-in="loggedIn"
       :request="request"
       :context="commentContext"
+      :duration-sec="activeAweme?.durationSec || 0"
       @close="commentsOpen = false"
       @login="openLogin"
       @open-author="onOpenCommentAuthor"
@@ -2400,7 +2989,7 @@ onBeforeUnmount(() => {
       @close="searchOpen = false"
       @select-aweme="onSelectSearchAweme"
       @login="openLogin"
-      @refresh-hot="refreshHot"
+      @refresh-hot="refreshHot(true)"
     />
 
     <div v-if="pasteOpen" class="dy-modal-backdrop" @click.self="closePaste">
@@ -2430,50 +3019,127 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="historyOpen" class="dy-modal-backdrop" @click.self="historyOpen = false">
-      <section class="dy-history-sheet" role="dialog" aria-label="最近观看">
+      <section class="dy-history-sheet" role="dialog" aria-label="最近观看与收藏">
         <header class="dy-dialog-header">
-          <strong>最近观看</strong>
+          <strong>{{ historyTab === 'watch' ? '最近观看' : '我的收藏' }}</strong>
           <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="关闭" @click="historyOpen = false">
             <AppIcon name="close" :size="18" />
           </button>
         </header>
-        <div v-if="historyLoading" class="dy-drawer-state vbox-empty vbox-empty--plain">
-          <AppIcon name="loader" :size="16" class="dy-spin" />
-          <span>正在读取最近观看…</span>
+        <div class="dy-sheet-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            class="dy-sheet-tab"
+            :class="{ 'is-active': historyTab === 'watch' }"
+            :aria-selected="historyTab === 'watch'"
+            @click="historyTab = 'watch'"
+          >
+            <AppIcon name="history" :size="14" />
+            <span>最近观看</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="dy-sheet-tab"
+            :class="{ 'is-active': historyTab === 'favorite' }"
+            :aria-selected="historyTab === 'favorite'"
+            @click="historyTab = 'favorite'; void loadFavorites()"
+          >
+            <AppIcon name="star" :size="14" />
+            <span>我的收藏</span>
+          </button>
         </div>
-        <div v-else-if="!historyRecords.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
-          <AppIcon name="history" :size="24" />
-          <strong>还没有观看记录</strong>
-          <span>观看视频超过几秒后会自动记录，方便下次继续播放。</span>
-        </div>
-        <ElScrollbar v-else class="dy-history-scroll" max-height="52vh">
-          <ul class="dy-history-list">
-            <li v-for="record in historyRecords" :key="record.id">
-              <button class="dy-history-item" type="button" @click="selectHistory(record)">
-                <div class="dy-history-cover">
-                  <MediaCover :src="record.cover" :alt="record.desc || '视频'" ratio="3 / 4" fill />
-                </div>
-                <div class="dy-history-info">
-                  <p class="dy-history-desc">{{ record.desc || '无标题作品' }}</p>
-                  <span class="dy-history-author">@{{ record.authorName || '抖音用户' }}</span>
-                  <div class="dy-history-progress">
-                    <div
-                      class="dy-history-progress-fill"
-                      :style="{ width: `${record.durationSec > 0 ? Math.min(100, Math.round((record.positionSec / record.durationSec) * 100)) : 0}%` }"
-                    ></div>
+        <template v-if="historyTab === 'watch'">
+          <div v-if="historyLoading" class="dy-drawer-state vbox-empty vbox-empty--plain">
+            <AppIcon name="loader" :size="16" class="dy-spin" />
+            <span>正在读取最近观看…</span>
+          </div>
+          <div v-else-if="!historyRecords.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
+            <AppIcon name="history" :size="24" />
+            <strong>还没有观看记录</strong>
+            <span>观看视频超过几秒后会自动记录，方便下次继续播放。</span>
+          </div>
+          <ElScrollbar v-else class="dy-history-scroll" max-height="52vh">
+            <ul class="dy-history-list">
+              <li v-for="record in historyRecords" :key="record.id" class="dy-history-row">
+                <button class="dy-history-item" type="button" @click="selectHistory(record)">
+                  <div class="dy-history-cover">
+                    <MediaCover :src="record.cover" :alt="record.desc || '视频'" ratio="3 / 4" fill />
                   </div>
-                  <span class="dy-history-time">
-                    {{ formatClock(record.positionSec) }} / {{ formatDuration(record.durationSec) }}
-                  </span>
-                </div>
-              </button>
-            </li>
-          </ul>
-        </ElScrollbar>
+                  <div class="dy-history-info">
+                    <p class="dy-history-desc">{{ record.desc || '无标题作品' }}</p>
+                    <span class="dy-history-author">@{{ record.authorName || '抖音用户' }}</span>
+                    <div class="dy-history-progress">
+                      <div
+                        class="dy-history-progress-fill"
+                        :style="{ width: `${record.durationSec > 0 ? Math.min(100, Math.round((record.positionSec / record.durationSec) * 100)) : 0}%` }"
+                      ></div>
+                    </div>
+                    <span class="dy-history-time">
+                      {{ formatClock(record.positionSec) }} / {{ formatDuration(record.durationSec) }}
+                    </span>
+                  </div>
+                </button>
+                <button
+                  class="dy-history-delete"
+                  type="button"
+                  :aria-label="`删除观看记录：${record.desc || '无标题作品'}`"
+                  title="删除记录"
+                  @click="removeHistoryItem(record)"
+                >
+                  <AppIcon name="trash" :size="14" />
+                </button>
+              </li>
+            </ul>
+          </ElScrollbar>
+        </template>
+        <template v-else>
+          <div v-if="favoriteLoading && !favoriteItems.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
+            <AppIcon name="loader" :size="16" class="dy-spin" />
+            <span>正在读取收藏…</span>
+          </div>
+          <div v-else-if="!favoriteItems.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
+            <AppIcon name="star" :size="24" />
+            <strong>还没有收藏</strong>
+            <span>在视频右侧点击「收藏」，喜欢的视频会保存在这里。</span>
+          </div>
+          <ElScrollbar v-else class="dy-history-scroll" max-height="52vh">
+            <ul class="dy-history-list">
+              <li v-for="item in favoriteItems" :key="item.id" class="dy-history-row">
+                <button class="dy-history-item" type="button" @click="openFavoriteItem(item)">
+                  <div class="dy-history-cover">
+                    <MediaCover :src="item.cover" :alt="item.name || '视频'" ratio="3 / 4" fill />
+                  </div>
+                  <div class="dy-history-info">
+                    <p class="dy-history-desc">{{ item.name || '无标题作品' }}</p>
+                    <span class="dy-history-author">{{ item.remark || item.area || '抖音收藏' }}</span>
+                  </div>
+                </button>
+                <button
+                  class="dy-history-delete"
+                  type="button"
+                  :aria-label="`取消收藏：${item.name || '视频'}`"
+                  title="取消收藏"
+                  @click="removeFavoriteItem(item)"
+                >
+                  <AppIcon name="trash" :size="14" />
+                </button>
+              </li>
+            </ul>
+          </ElScrollbar>
+        </template>
         <footer class="dy-dialog-footer">
-          <button class="dy-secondary-btn vbox-btn" type="button" :disabled="!historyRecords.length" @click="clearHistory">
+          <button
+            v-if="historyTab === 'watch'"
+            class="dy-secondary-btn vbox-btn"
+            type="button"
+            :disabled="!historyRecords.length"
+            @click="clearHistory"
+          >
             清空记录
           </button>
+          <span v-else class="dy-sheet-foot-note">收藏数据同步在 VBox 收藏库</span>
           <button class="dy-primary-btn vbox-btn vbox-btn--primary" type="button" @click="historyOpen = false">关闭</button>
         </footer>
       </section>

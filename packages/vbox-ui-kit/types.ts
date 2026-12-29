@@ -14,6 +14,10 @@ export interface VideoComment {
   likes: number
   liked?: boolean
   followed?: boolean
+  /** Number of replies shown under this top-level comment (optional). */
+  replyCount?: number
+  /** Set on replies when they belong to a top-level comment. */
+  parentId?: string
 }
 
 export interface VideoCommentPage {
@@ -47,4 +51,28 @@ export interface VideoEpisode {
 export interface VideoEpisodeProgress {
   positionSec: number
   durationSec: number
+}
+
+export interface VideoPosterBadge {
+  text: string
+  /** progress = 播放进度胶囊（白字）；rating = 评分（金色） */
+  tone?: 'progress' | 'rating'
+}
+
+/** 海报卡片 / 网格 / 货架共用的数据项。 */
+export interface VideoPosterItem {
+  id: string
+  title: string
+  cover?: string | null
+  subtitle?: string
+  description?: string
+  badge?: string | VideoPosterBadge | null
+  /** 封面底部进度条百分比 0-100（缺省/0 不显示） */
+  progress?: number
+  /** 防盗链图床封面请求头：交给 vbox.media.image() 的 referer / userAgent */
+  coverReferer?: string
+  coverUserAgent?: string
+  hint?: string
+  disabled?: boolean
+  ariaLabel?: string
 }

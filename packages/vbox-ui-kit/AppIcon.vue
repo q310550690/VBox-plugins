@@ -27,6 +27,8 @@ import { CopyIcon } from '@solar-icons/vue/linear/copy'
 import { CopyIcon as CopyDuotoneIcon } from '@solar-icons/vue/line-duotone/copy'
 import { DangerTriangleIcon } from '@solar-icons/vue/linear/danger-triangle'
 import { DangerTriangleIcon as DangerTriangleDuotoneIcon } from '@solar-icons/vue/line-duotone/danger-triangle'
+import { DownloadIcon } from '@solar-icons/vue/linear/download'
+import { DownloadIcon as DownloadDuotoneIcon } from '@solar-icons/vue/line-duotone/download'
 import { FlameIcon } from '@solar-icons/vue/linear/flame'
 import { FlameIcon as FlameDuotoneIcon } from '@solar-icons/vue/line-duotone/flame'
 import { ForwardRightIcon } from '@solar-icons/vue/linear/forward-right'
@@ -153,6 +155,7 @@ const ICONS = {
   filter: { linear: TuningIcon, lineDuotone: TuningDuotoneIcon },
   skipBack: { linear: SkipPreviousIcon, lineDuotone: SkipPreviousDuotoneIcon },
   skipForward: { linear: SkipNextIcon, lineDuotone: SkipNextDuotoneIcon },
+  download: { linear: DownloadIcon, lineDuotone: DownloadDuotoneIcon },
   list: { linear: PlaylistIcon, lineDuotone: PlaylistDuotoneIcon },
   loader: { linear: LoaderIcon, lineDuotone: LoaderDuotoneIcon },
   quality: { linear: HighQualityIcon, lineDuotone: HighQualityDuotoneIcon },

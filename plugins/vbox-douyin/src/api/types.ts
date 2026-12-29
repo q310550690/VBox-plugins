@@ -13,6 +13,8 @@ export interface DouyinAuthor {
   followingCount: number
   totalFavorited: number
   verify: string
+  /** Server reports the current logged-in user follows this author. */
+  following?: boolean
 }
 
 export interface DouyinStream {
@@ -94,6 +96,9 @@ export interface DouyinAweme {
   episodeInMix: number
   shareUrl: string
   isImage: boolean
+  /** Current logged-in user has liked / collected this aweme (when returned by API). */
+  userDigged: boolean
+  userCollected: boolean
   /** Where this object was parsed from (related feed, SSR share page or author posts). */
   source: 'related' | 'share' | 'post'
 }

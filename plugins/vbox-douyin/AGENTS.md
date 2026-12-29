@@ -44,6 +44,6 @@
 
 - `src/protocol/`：签名（`abogus.ts`）、设备参数与查询编码（`device.ts`）、链接解析（`links.ts`）、宿主 crypto 适配（`host-crypto.ts`/`crypto.ts`）。
 - `src/api/`：接口路径（`endpoints.ts`）、响应解析（`normalize.ts`）、类型（`types.ts`）。
-- `src/services/`：宿主网络与签名请求（`http.ts`）、webSign 与访客标识（`websign.ts`）、公开 legacy 请求（`legacy.ts`）、相关推荐队列（`feed.ts`）、分享页详情（`detail.ts`）、合集（`mix.ts`）、作者资料与作品列表（`users.ts`）、配乐视频列表（`music.ts`）、热榜/搜索/评论/弹幕（`hot.ts`/`search.ts`/`comments.ts`/`danmaku.ts`）、高能进度条（`highlights.ts`）、本机最近观看（`watch.ts`）。
+- `src/services/`：宿主网络与签名请求（`http.ts`）、写操作与评论回复（`interactions.ts`）、webSign 与访客标识（`websign.ts`）、公开 legacy 请求（`legacy.ts`）、相关推荐队列（`feed.ts`）、分享页详情（`detail.ts`）、合集（`mix.ts`）、作者资料与作品列表（`users.ts`）、配乐视频列表（`music.ts`）、热榜/搜索/评论/弹幕（`hot.ts`/`search.ts`/`comments.ts`/`danmaku.ts`）、高能进度条（`highlights.ts`）、本机偏好/搜索历史/最近观看（`prefs.ts`/`local-state.ts`/`watch.ts`）、清晰度选择（`quality.ts`）。
 - `src/pages/HomePage.vue`：主页面；`src/components/`：图标/封面/评论抽屉/作者主页/配乐抽屉/选集面板/合集信息/搜索面板。
-- `tests/`：`abogus`、`links`、`normalize`、`feed`、`control-highlights`、`mix-legacy`、`author-posts` 离线测试与 `audit-dist.mjs`。
+- `tests/`：`abogus`、`links`、`normalize`、`feed`、`control-highlights`、`mix-legacy`、`author-posts`、`prefs-quality`、`interactions` 离线测试与 `audit-dist.mjs`。

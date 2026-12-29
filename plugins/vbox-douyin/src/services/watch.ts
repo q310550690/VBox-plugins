@@ -84,6 +84,20 @@ export async function saveWatchRecord(record: Omit<WatchRecord, 'updatedAt'> & {
   }
 }
 
+export async function removeWatchRecord(id: string): Promise<void> {
+  const store = storage()
+  if (!store) return
+  const target = String(id || '').trim()
+  if (!target) return
+  try {
+    const existing = await loadWatchRecords()
+    const next = existing.filter((item) => item.id !== target)
+    await store.set(KEY, next)
+  } catch {
+    // best effort
+  }
+}
+
 export async function clearWatchRecords(): Promise<void> {
   const store = storage()
   if (!store) return

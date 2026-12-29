@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { PATHS, QUERY_DEFAULTS, searchFilterSelected } from '../api/endpoints'
+import {
+  PATHS,
+  QUERY_DEFAULTS,
+  searchFilterSelected,
+  type SearchFilterOptions,
+} from '../api/endpoints'
 import { parseSearchResponse } from '../api/normalize'
 import type { DouyinSearchPage } from '../api/types'
 import { DouyinError, signedJson, standardWebParams, type DouyinRequest } from './http'
@@ -9,6 +14,7 @@ export async function searchAwemes(
   keyword: string,
   offset = 0,
   searchId = '',
+  filters: SearchFilterOptions = {},
 ): Promise<DouyinSearchPage> {
   const query = String(keyword || '').trim()
   if (!query) throw new DouyinError('请输入搜索关键词', 'INVALID_INPUT')
@@ -20,7 +26,7 @@ export async function searchAwemes(
     channel: 'channel_pc_web',
     search_channel: 'aweme_general',
     enable_history: '1',
-    filter_selected: searchFilterSelected(),
+    filter_selected: searchFilterSelected(filters),
     keyword: query,
     search_source: 'tab_search',
     query_correct_type: '1',

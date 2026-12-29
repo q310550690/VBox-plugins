@@ -3,9 +3,16 @@
 // Douyin comments/drawer wrapper around the shared VBox UI Kit component.
 import { ref, watch } from 'vue'
 import { VideoCommentDrawer } from '@vbox/ui-kit'
-import type { VideoComment, VideoCommentPage } from '@vbox/ui-kit'
+import type { VideoComment, VideoCommentPage, VideoDanmakuPage } from '@vbox/ui-kit'
 import type { DouyinComment } from '../api/types'
 import { loadComments } from '../services/comments'
+import { loadDanmaku } from '../services/danmaku'
+import {
+  loadCommentReplies,
+  publishAwemeComment,
+  setAuthorFollow,
+  setCommentDigg,
+} from '../services/interactions'
 import { DouyinError, friendlyError, type DouyinRequest } from '../services/http'
 import { formatDate } from '../format'
 
@@ -17,8 +24,9 @@ const props = withDefaults(
     loggedIn?: boolean
     request: DouyinRequest | null
     context?: string
+    durationSec?: number
   }>(),
-  { commentCount: 0, loggedIn: false, context: '' },
+  { commentCount: 0, loggedIn: false, context: '', durationSec: 0 },
 )
 
 const emit = defineEmits<{
@@ -29,6 +37,7 @@ const emit = defineEmits<{
 
 const restricted = ref(false)
 const emptyText = ref('还没有评论，来抢一个沙发吧')
+const followTargets = new Map<string, { uid?: string; secUid?: string }>()
 
 watch(
   () => props.open,
@@ -41,14 +50,38 @@ watch(
 )
 
 function toVideoComment(item: DouyinComment): VideoComment {
+  const authorId = item.authorSecUid || item.authorUid || ''
+  if (authorId) {
+    followTargets.set(authorId, {
+      uid: item.authorUid || undefined,
+      secUid: item.authorSecUid || undefined,
+    })
+  }
   return {
     id: item.id,
     author: item.authorName || '抖音用户',
-    authorId: item.authorSecUid || item.authorUid || '',
+    authorId,
     avatarUrl: item.avatar,
     text: item.text,
+    createdAt: item.createdAt ? item.createdAt * 1000 : null,
     createdAtText: item.createdAt ? formatDate(item.createdAt) : '',
     likes: item.likes,
+    replyCount: item.replyCount,
+  }
+}
+
+async function loadKitDanmaku(_cursor: string | null): Promise<VideoDanmakuPage> {
+  const request = props.request
+  if (!request || !props.awemeId) return { items: [], nextCursor: null }
+  const page = await loadDanmaku(request, props.awemeId, props.durationSec || 0)
+  return {
+    items: page.items.map((item) => ({
+      id: item.id,
+      offsetMs: item.offsetMs,
+      text: item.text,
+      diggCount: item.diggCount,
+    })),
+    nextCursor: null,
   }
 }
 
@@ -79,20 +112,60 @@ async function loadKitComments(cursor: string | null): Promise<VideoCommentPage>
   }
 }
 
-async function submitUnsupportedComment(): Promise<never> {
-  throw new Error('当前接口暂不支持发表评论，请在抖音客户端发表')
+async function submitKitComment(text: string): Promise<VideoComment | null> {
+  const request = props.request
+  if (!request) throw new Error('当前缺少网络请求上下文，无法发表评论')
+  const posted = await publishAwemeComment(request, props.awemeId, text)
+  return posted ? toVideoComment(posted) : null
 }
 
-async function toggleUnsupportedLike(): Promise<never> {
-  throw new Error('当前接口暂不支持评论点赞，请在抖音客户端操作')
+async function loadKitReplies(
+  comment: VideoComment,
+  cursor: string | null,
+): Promise<VideoCommentPage> {
+  const request = props.request
+  if (!request) throw new Error('当前缺少网络请求上下文，无法加载回复')
+  const page = await loadCommentReplies(
+    request,
+    props.awemeId,
+    comment.id,
+    cursor || '0',
+    20,
+  )
+  return {
+    items: page.items.map(toVideoComment),
+    nextCursor: page.hasMore ? page.cursor || null : null,
+  }
 }
 
-async function toggleUnsupportedFollow(): Promise<never> {
-  throw new Error('当前接口暂不支持关注操作，请在抖音客户端操作')
+async function submitKitReply(
+  comment: VideoComment,
+  text: string,
+  replyTo?: VideoComment,
+): Promise<VideoComment | null> {
+  const request = props.request
+  if (!request) throw new Error('当前缺少网络请求上下文，无法回复评论')
+  const posted = await publishAwemeComment(
+    request,
+    props.awemeId,
+    text,
+    comment.id,
+    replyTo?.id || '',
+  )
+  return posted ? toVideoComment(posted) : null
 }
 
-async function submitUnsupportedDanmaku(): Promise<never> {
-  throw new Error('当前接口暂不支持发送弹幕，请在抖音客户端发送')
+async function toggleKitLike(comment: VideoComment, nextLiked: boolean): Promise<void> {
+  const request = props.request
+  if (!request) throw new Error('当前缺少网络请求上下文，无法点赞评论')
+  await setCommentDigg(request, props.awemeId, comment.id, nextLiked)
+}
+
+async function toggleKitFollow(userId: string, nextFollowed: boolean): Promise<void> {
+  const request = props.request
+  if (!request) throw new Error('当前缺少网络请求上下文，无法关注作者')
+  const target = followTargets.get(userId) || { secUid: userId }
+  await setAuthorFollow(request, target, nextFollowed)
 }
 
 function formatError(error: unknown, fallback: string): string {
@@ -108,10 +181,12 @@ function formatError(error: unknown, fallback: string): string {
     :comments-require-login="false"
     :reset-key="awemeId"
     :load-comments="loadKitComments"
-    :submit-comment="submitUnsupportedComment"
-    :toggle-comment-like="toggleUnsupportedLike"
-    :toggle-follow="toggleUnsupportedFollow"
-    :submit-danmaku="submitUnsupportedDanmaku"
+    :load-danmaku="loadKitDanmaku"
+    :submit-comment="submitKitComment"
+    :load-replies="loadKitReplies"
+    :submit-reply="submitKitReply"
+    :toggle-comment-like="toggleKitLike"
+    :toggle-follow="toggleKitFollow"
     :format-error="formatError"
     :empty-text="emptyText"
     @close="emit('close')"

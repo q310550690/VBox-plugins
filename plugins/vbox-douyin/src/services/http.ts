@@ -187,3 +187,67 @@ export async function signedJson(
 export function standardWebParams(extra: Record<string, string> = {}): Record<string, string> {
   return baseWebParams(extra)
 }
+
+function assertBusinessOk(root: Record<string, any>, label: string): void {
+  if (!root || typeof root !== 'object' || Array.isArray(root)) return
+  const code = Number(root.status_code)
+  if (!Number.isFinite(code) || code === 0) return
+  const rawMessage = typeof root.status_msg === 'string' ? root.status_msg : ''
+  if (code === 2483 || code === 8 || /登录|login/i.test(rawMessage)) {
+    throw new DouyinError('请先登录抖音账号后再操作', 'LOGIN_REQUIRED')
+  }
+  if (code === 12 || /DeviceId/i.test(rawMessage)) {
+    throw new DouyinError('设备校验未通过，请重新登录抖音', 'LOGIN_REQUIRED')
+  }
+  if (/bdturing|captcha|risk|审核|频繁|验证/i.test(rawMessage)) {
+    throw new DouyinError(rawMessage || '触发风控校验', 'CAPTCHA')
+  }
+  throw new DouyinError(rawMessage || `${label}失败（${code}）`, 'BUSINESS_ERROR')
+}
+
+/** Signed POST with form-urlencoded body (write endpoints, requires login cookie). */
+export async function signedPostJson(
+  request: DouyinRequest,
+  path: string,
+  body: Record<string, string>,
+  options: SignedJsonOptions & { query?: Record<string, string>; actionLabel?: string } = {},
+): Promise<Record<string, any>> {
+  const label = options.actionLabel || '抖音操作'
+  const queryParams: Record<string, string> = {
+    ...standardWebParams(options.query || {}),
+    msToken: fakeMsToken(),
+  }
+  const query = encodeQuery(queryParams)
+  const bodyText = encodeQuery(body)
+  const contentType = 'application/x-www-form-urlencoded'
+  const userAgent = options.useMobileUa
+    ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
+    : DOUYIN_UA
+  const abogus = new ABogus(userAgent, { rng: hostRng() }).getValue(query, {
+    body: bodyText,
+    contentType,
+  })
+  const url = `${DOUYIN_HOST}${path}?${query}&a_bogus=${encodeURIComponent(abogus)}`
+  const response = await request({
+    url,
+    method: 'POST',
+    headers: {
+      ...JSON_HEADERS,
+      'Content-Type': contentType,
+      'User-Agent': userAgent,
+      Referer: options.referer || `${DOUYIN_HOST}/`,
+      ...(options.headers || {}),
+    },
+    body: bodyText,
+    timeoutMs: 15_000,
+  })
+  if (response.status < 200 || response.status >= 300) {
+    throw new DouyinError(`${label}返回 HTTP ${response.status}`, 'HTTP_ERROR')
+  }
+  const root = parseJson<Record<string, any>>(response.text, label)
+  assertBusinessOk(root, label)
+  if (!root || typeof root !== 'object' || Array.isArray(root)) {
+    throw new DouyinError(`${label}结果异常`, 'DECODE_ERROR')
+  }
+  return root
+}

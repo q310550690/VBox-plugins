@@ -6,6 +6,9 @@ export { default as MediaCover } from './MediaCover.vue'
 export { default as VideoBuffering } from './VideoBuffering.vue'
 export { default as VideoCommentDrawer } from './VideoCommentDrawer.vue'
 export { default as VideoEpisodeSheet } from './VideoEpisodeSheet.vue'
+export { default as VideoPosterCard } from './VideoPosterCard.vue'
+export { default as VideoPosterGrid } from './VideoPosterGrid.vue'
+export { default as VideoPosterShelf } from './VideoPosterShelf.vue'
 export { VIDEO_EMOJI_OPTIONS } from './emoji'
 export type {
   VideoComment,
@@ -14,4 +17,6 @@ export type {
   VideoDanmakuPage,
   VideoEpisode,
   VideoEpisodeProgress,
+  VideoPosterBadge,
+  VideoPosterItem,
 } from './types'

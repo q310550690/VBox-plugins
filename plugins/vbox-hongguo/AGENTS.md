@@ -11,7 +11,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - `src/docs/plugins/ai-development.md`（完整开发规范、常见陷阱与本文件模板）
 - 本目录的 `THIRD_PARTY_NOTICES.md`（上游 GPL-3.0-only 来源与端口说明）
 
-如果这些文件不在仓库内，先向用户索要最新版本；不要凭记忆写 API。当前宿主 SDK 为 **1.9.0**。
+如果这些文件不在仓库内，先向用户索要最新版本；不要凭记忆写 API。当前宿主 SDK 为 **1.12.0**（UI Kit 1.3.0）。
 
 ## 硬性规则
 
@@ -20,11 +20,11 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - 协议加密原语只用宿主注入的同步 `window.vbox.crypto`（经 `src/protocol/crypto.ts` 门面）：`Buffer`、哈希、AES-CBC、gzip、随机数、base64/hex、`parseExactJSON`。`src/` 中禁止再引入 `buffer` / `@noble/*` / `fflate`；它们仅可作为 `tests/node-host-crypto.ts` 的测试依赖。
 - 使用 `crypto` 能力前先用 `vbox.supports('crypto')` / `vbox.crypto` 判空；缺失时禁用解析并提示升级 VBox，不得静默退回 bundler 内加密库。
 - 不读取、写入或伪造 Cookie / 令牌 / 密码（仅由宿主 `vbox.auth` 管理隔离 Cookie 容器并按清单受控桥接），不绕过登录、验证码、风控、DRM 或付费墙；匿名设备注册仅用于普通匿名解析。
-- 下载只用 `vbox.download`；存储只用 `vbox.storage`。`hongguo.state.v1` 只保存视频 ID、模式、清晰度摘要等非敏感元数据；`hongguo.identity.v1` 只保存匿名设备注册返回的 `deviceID` / `installID` / `cdid` / `egdi`；`hongguo.watch.v1` 只保存观看节点（短剧 ID、标题、封面、分集 ID/下标、位置与时长、分集进度）；`hongguo.handoff.v1` 只保存主窗口 → 独立窗口的状态接力快照；`hongguo.feed.v1` / `hongguo.prefs.v1` 只保存队列缓存与界面偏好；`hongguo.reservations.v1` / `hongguo.following.v1`（登录账号使用 `hongguo.following.v1.<账号ID>`）/ `hongguo.followed-users.v1` 只保存本机预约、按账号作用域的追更列表与已关注创作者 ID 缓存（短剧 ID、标题、封面、集数与发布时间提示）。任何存储都**不保存**播放地址、解密密钥、Cookie、登录令牌或密码。
-- 宿主 SDK 已提供 `media.image` / `media.prefetch` / `media.stream`、`auth.openLogin/status/logout` 与清单 `auth.cookieBridge`、`files.pick*`、`player.tracks`、`history` / `favorites`（`library` 权限）、`system.clock` 以及播放/下载的 CENC `decryptKey`；需要新能力时先在 VBox 宿主 SDK 补全并测试，不在插件中绕过。
+- 下载只用 `vbox.download`；存储用 `vbox.storage`，播放详情/解析选项缓存优先 `vbox.player.cache`（SDK 1.12.0+，独立文件不占 `storage` 配额），旧宿主检测 `vbox.supports('player.cache')` 后回退 `vbox.storage`（`src/services/playback-cache.ts` 负责自动迁移并清理 `hongguo.detail-cache.v1` / `hongguo.options-cache.v1`）。`hongguo.state.v1` 只保存视频 ID、模式、清晰度摘要等非敏感元数据；`hongguo.identity.v1` 只保存匿名设备注册返回的 `deviceID` / `installID` / `cdid` / `egdi`；`hongguo.watch.v1` 只保存观看节点（短剧 ID、标题、封面、分集 ID/下标、位置与时长、分集进度）；`hongguo.handoff.v1` 只保存主窗口 → 独立窗口的状态接力快照；`hongguo.feed.v1` / `hongguo.prefs.v1` 只保存队列缓存与界面偏好；`hongguo.reservations.v1` / `hongguo.following.v1`（登录账号使用 `hongguo.following.v1.<账号ID>`）/ `hongguo.followed-users.v1` 只保存本机预约、按账号作用域的追更列表与已关注创作者 ID 缓存（短剧 ID、标题、封面、集数与发布时间提示）。任何存储都**不保存**播放地址、解密密钥、Cookie、登录令牌或密码。
+- 宿主 SDK 已提供 `media.image` / `media.prefetch` / `media.stream`、`auth.openLogin/status/logout` 与清单 `auth.cookieBridge`、`files.pick*`、`player.tracks`、`player.cache`（详情/解析选项持久化）、`history` / `favorites`（`library` 权限）、`system.clock` 以及播放/下载的 CENC `decryptKey`；需要新能力时先在 VBox 宿主 SDK 补全并测试，不在插件中绕过。
 - 不依赖 VBox 内部 CSS / 组件；UI 组件优先使用随包打包的 Element Plus（`src/main.ts` 引入 `element-plus/dist/index.css`，插件在 `:root` 用 VBox token 映射 `--el-*`），图标用自建内联 SVG（`src/components/AppIcon.vue`）；所有样式只用 VBox 主题 token（`--surface-*`、`--text-*`、`--accent*`、`--fs-*`、`--radius-*` 等），页面根节点保持透明，不使用远程字体 / CDN。
 - 清单权限最小化：`net`、`media`、`player`、`download`、`filters`、`storage`、`auth`、`library`；`net` 逐主机列出，禁止裸 `*` 宽泛通配，CDN 仅用必要的子域通配并写明理由。
-- 宿主能力（含 `player.embed` / `player.controls` / `danmaku` / `media.stream` / `system.clock` / `ui.kit`）仍一律先用 `vbox.supports()` 或方法存在性检测并准备降级；`player.embed` 不支持时降级为 `vbox.player.play(source)` 覆盖层播放。滤镜使用宿主 `vbox.filters`（`list/apply/clear`），需先检测能力与已安装滤镜包，缺失时显示空态，不伪造滤镜。`decryptKey` 随播放源或下载请求传给宿主，用于 CENC（AES-128-CTR）加密 MP4 的本地解密；不要宣称支持 HLS/DRM 加密流。
+- 宿主能力（含 `player.embed` / `player.controls` / `danmaku` / `player.cache` / `media.stream` / `system.clock` / `ui.kit`）仍一律先用 `vbox.supports()` 或方法存在性检测并准备降级；`player.embed` 不支持时降级为 `vbox.player.play(source)` 覆盖层播放。滤镜使用宿主 `vbox.filters`（`list/apply/clear`），需先检测能力与已安装滤镜包，缺失时显示空态，不伪造滤镜。`decryptKey` 随播放源或下载请求传给宿主，用于 CENC（AES-128-CTR）加密 MP4 的本地解密；不要宣称支持 HLS/DRM 加密流。
 - 使用 hash 路由与 `base: './'`；Vue 只用预编译 SFC（`<script setup lang="ts">`），不使用运行时模板编译。
 - 所有监听 / 定时器 / 观察者 / 播放句柄 / 下载订阅 / 滤镜会话在页面卸载时清理（`HomePage.vue` 与各页面 `onBeforeUnmount`）。
 - 不自行升级插件 `version`（当前 `1.0.2`）或发布包，除非用户明确要求。

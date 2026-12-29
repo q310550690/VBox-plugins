@@ -8,6 +8,7 @@ import AppIcon from './AppIcon.vue'
 import MediaCover from './MediaCover.vue'
 import type { DouyinAuthor, DouyinAuthorPlayback, DouyinAweme, DouyinMix } from '../api/types'
 import { friendlyError, type DouyinRequest } from '../services/http'
+import { setAuthorFollow } from '../services/interactions'
 import { loadUserPosts, loadUserProfile } from '../services/users'
 import { formatCount, formatDuration } from '../format'
 import { getVbox } from '../vbox-client'
@@ -34,6 +35,8 @@ const vbox = getVbox()
 const profile = ref<DouyinAuthor | null>(null)
 const loading = ref(false)
 const error = ref('')
+const following = ref(false)
+const followBusy = ref(false)
 let token = 0
 
 const posts = ref<DouyinAweme[]>([])
@@ -58,6 +61,14 @@ function toast(message: string, type: VBoxToastType = 'info'): void {
 }
 
 const current = computed(() => profile.value || props.author)
+
+watch(
+  () => current.value?.following,
+  (value) => {
+    following.value = Boolean(value)
+  },
+  { immediate: true },
+)
 
 const profileUrl = computed(() => {
   const secUid = current.value?.secUid || ''
@@ -223,12 +234,34 @@ function onPostClick(index: number): void {
   })
 }
 
-function onFollow(): void {
+async function onFollow(): Promise<void> {
   if (!props.loggedIn) {
     toast('关注需要登录抖音账号', 'warning')
+    emit('login')
     return
   }
-  toast('关注需要抖音客户端签名，当前插件暂不支持；可在抖音网页版或客户端操作', 'info')
+  const target = current.value
+  if (!target || followBusy.value) return
+  if (!props.request) {
+    toast('当前缺少网络能力，无法关注作者', 'warning')
+    return
+  }
+  const next = !following.value
+  followBusy.value = true
+  try {
+    await setAuthorFollow(
+      props.request,
+      { uid: target.uid || undefined, secUid: target.secUid || undefined },
+      next,
+    )
+    following.value = next
+    if (profile.value) profile.value.following = next
+    toast(next ? '已关注作者' : '已取消关注', 'success')
+  } catch (failure) {
+    toast(friendlyError(failure, next ? '关注失败' : '取消关注失败'), 'error')
+  } finally {
+    followBusy.value = false
+  }
 }
 
 function onMessage(): void {
@@ -338,9 +371,16 @@ function openMix(): void {
             <p v-else class="dy-author-signature is-empty">TA 还没有填写简介</p>
 
             <div class="dy-author-actions">
-              <button class="dy-primary-btn vbox-btn vbox-btn--primary" type="button" @click="onFollow">
-                <AppIcon name="userPlus" :size="14" />
-                <span>关注</span>
+              <button
+                class="vbox-btn"
+                :class="following ? 'dy-secondary-btn vbox-btn' : 'dy-primary-btn vbox-btn--primary'"
+                type="button"
+                :disabled="followBusy"
+                :aria-pressed="following"
+                @click="onFollow"
+              >
+                <AppIcon :name="following ? 'userCheck' : 'userPlus'" :size="14" />
+                <span>{{ following ? '已关注' : '关注' }}</span>
               </button>
               <button class="dy-secondary-btn vbox-btn" type="button" @click="onMessage">
                 <AppIcon name="message" :size="14" />

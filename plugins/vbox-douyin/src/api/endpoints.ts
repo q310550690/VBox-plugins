@@ -15,7 +15,16 @@ export const PATHS = {
   userPosts: '/aweme/v1/web/aweme/post/',
   musicAweme: '/aweme/v1/web/music/aweme/',
   queryUser: '/aweme/v1/web/query/user/',
+  commentReplies: '/aweme/v1/web/comment/list/reply/',
+  digg: '/aweme/v1/web/commit/item/digg/',
+  collect: '/aweme/v1/web/aweme/collect/',
+  followUser: '/aweme/v1/web/commit/follow/user/',
+  publishComment: '/aweme/v1/web/comment/publish',
+  commentDigg: '/aweme/v1/web/comment/digg',
 } as const
+
+export const LOGIN_URL = `${DOUYIN_HOST}/`
+export const LOGIN_READY_COOKIE = 'sessionid'
 
 export function shareVideoUrl(awemeId: string): string {
   return `${IES_HOST}/share/video/${encodeURIComponent(awemeId)}/`
@@ -48,11 +57,23 @@ export const JSON_HEADERS: Record<string, string> = {
   'sec-fetch-site': 'same-origin',
 }
 
-function searchFilter(): string {
+export interface SearchFilterOptions {
+  /** 0 综合 / 1 最多点赞 / 2 最新 */
+  sortType?: string | number
+  /** 0 不限 / 1 一天内 / 2 一周内 / 3 半年内 */
+  publishTime?: string | number
+  /** 0 不限 / 1 一分钟内 / 2 1-5 分钟 / 3 5 分钟以上 */
+  duration?: string | number
+}
+
+export function buildSearchFilter(options: SearchFilterOptions = {}): string {
+  const sortType = Number(options.sortType)
+  const publishTime = Number(options.publishTime)
+  const duration = Number(options.duration)
   return JSON.stringify({
-    sort_type: '0',
-    publish_time: '0',
-    filter_duration: '',
+    sort_type: [0, 1, 2].includes(sortType) ? String(sortType) : '0',
+    publish_time: [0, 1, 2, 3].includes(publishTime) ? String(publishTime) : '0',
+    filter_duration: [0, 1, 2, 3].includes(duration) && duration > 0 ? String(duration) : '',
     search_range: '',
     content_type: '',
   })
@@ -66,6 +87,6 @@ export const QUERY_DEFAULTS = {
   searchVersionName: '19.6.0',
 } as const
 
-export function searchFilterSelected(): string {
-  return searchFilter()
+export function searchFilterSelected(options: SearchFilterOptions = {}): string {
+  return buildSearchFilter(options)
 }

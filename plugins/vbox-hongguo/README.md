@@ -49,10 +49,10 @@ VBox 应用型插件，插件 id：`com.example.vbox-hongguo`。提供与 VBox �
 | --- | --- |
 | `net` | `vbox.net.request` 匿名设备注册 / 推荐 / 找剧分类筛选 / 搜索与联想 / 榜单页面 / 详情 / 评论 / 弹幕 / 账号接口；`vbox.player` / `vbox.download` 加载白名单内媒体地址也需要 |
 | `media` | 封面 / 头像图片宿主代理（`vbox.media.image`）；CENC 媒体流由宿主在 `player.play` / `download.create` 内调度 |
-| `player` | `vbox.player.play`（`player.embed` 内嵌播放或覆盖层回退）、`vbox.player.controls`、`vbox.danmaku` |
+| `player` | `vbox.player.play`（`player.embed` 内嵌播放或覆盖层回退）、`vbox.player.controls`、`vbox.danmaku`、`vbox.player.cache`（SDK 1.12.0+ 详情/解析选项持久化，旧宿主回退 `vbox.storage`） |
 | `download` | `vbox.download.create/list/pause/resume/cancel/retry/onChange` |
 | `filters` | `vbox.filters.list/apply/clear` 应用宿主已安装的 GLSL 着色器 / FFmpeg lavfi 滤镜包 |
-| `storage` | `vbox.storage.get/set/remove` 保存历史与偏好（`hongguo.state.v1`）、匿名身份（`hongguo.identity.v1`）、观看节点（`hongguo.watch.v1`）、推荐流状态（`hongguo.feed.v1`）、偏好（`hongguo.prefs.v1`）、本机预约（`hongguo.reservations.v1`）、按账号作用域的追更（`hongguo.following.v1` 或 `hongguo.following.v1.<账号ID>`）、已关注创作者缓存（`hongguo.followed-users.v1`）与独立窗口接力快照（`hongguo.handoff.v1`） |
+| `storage` | `vbox.storage.get/set/remove` 保存历史与偏好（`hongguo.state.v1`）、匿名身份（`hongguo.identity.v1`）、观看节点（`hongguo.watch.v1`）、推荐流状态（`hongguo.feed.v1`）、偏好（`hongguo.prefs.v1`）、本机预约（`hongguo.reservations.v1`）、按账号作用域的追更（`hongguo.following.v1` 或 `hongguo.following.v1.<账号ID>`）、已关注创作者缓存（`hongguo.followed-users.v1`）与独立窗口接力快照（`hongguo.handoff.v1`）；旧宿主上的详情/解析选项缓存 `hongguo.detail-cache.v1` / `hongguo.options-cache.v1` 会在支持 `player.cache` 后自动迁移并清理 |
 | `auth` | 「我的」页的 `vbox.auth.openLogin/status/logout` 与宿主受控 Cookie 桥接 |
 | `library` | `vbox.history.record/list/remove` 等云端观看历史同步（失败静默降级） |
 
@@ -68,9 +68,9 @@ VBox 应用型插件，插件 id：`com.example.vbox-hongguo`。提供与 VBox �
 - `*.qznovelvod.com`：最终媒体播放地址所在 CDN 主机（不同清晰度分布在不同 `v5-*.qznovelvod.com` 子域，使用子域通配；仅匹配子域，不匹配裸域）。
 - `*.byteimg.com`、`*.fqnovelpic.com`、`*.douyinpic.com`、`*.pstatp.com`：封面 / 头像图床子域通配，仅用于 `media.image` / 图片代理，不匹配裸域。
 
-宿主 SDK 能力说明（当前宿主 SDK 1.9.0）：`player.surface`、`player.tracks`、`player.controls`（含 `episodesExternal` / `loading` / `hovering` / `onVisibility` / `data-vbox-controls-hover`，以及进度条章节 `chapters` / 高能 `highlightPoints`）、`danmaku`、`media.prefetch` / `media.stream`、`files.pick`、`history` / `favorites`、`system.clock`、`ui.kit`、`app.windowKind` 均已由宿主实现；本插件当前按需使用 `player.embed` / `player.controls` / `danmaku` / `media.image` / `filters` / `crypto` / `history` / `system.clock` / `storage` / `auth`，调用前均用 `vbox.supports()` 或方法存在性检测并准备降级。`vbox.filters` 仅在宿主实现且已安装滤镜包时提供可用项，缺失时显示空态。
+宿主 SDK 能力说明（当前宿主 SDK 1.12.0）：`player.surface`、`player.tracks`、`player.cache`、`player.controls`（含 `episodesExternal` / `loading` / `hovering` / `onVisibility` / `data-vbox-controls-hover`，以及进度条章节 `chapters` / 高能 `highlightPoints`）、`danmaku`、`media.prefetch` / `media.stream`、`files.pick`、`history` / `favorites`、`system.clock`、`ui.kit`、`app.windowKind` 均已由宿主实现；本插件当前按需使用 `player.embed` / `player.controls` / `player.cache` / `danmaku` / `media.image` / `filters` / `crypto` / `history` / `system.clock` / `storage` / `auth`，调用前均用 `vbox.supports()` 或方法存在性检测并准备降级。`vbox.filters` 仅在宿主实现且已安装滤镜包时提供可用项，缺失时显示空态。
 
-> SDK 要求：`plugin.json` 声明 `"sdk": "^1.7.0"`（VBox SDK 最低 1.7.0；低于该版本的宿主会拒绝安装/加载，因为缺失控件显隐同步、独立窗口角色与 UI Kit 等能力会导致功能不完整）。
+> SDK 要求：`plugin.json` 声明 `"sdk": "^1.7.0"`（VBox SDK 最低 1.7.0；低于该版本的宿主会拒绝安装/加载，因为缺失控件显隐同步、独立窗口角色与 UI Kit 等能力会导致功能不完整；`player.cache` 在旧宿主上自动回退 `vbox.storage`）。
 
 ## 开发与构建
 

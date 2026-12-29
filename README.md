@@ -16,7 +16,8 @@ VBox-plugins/
 │  ├─ README.md
 │  ├─ vbox-hello/              # 能力演示静态插件
 │  ├─ vbox-hongguo/            # 红果短剧插件
-│  └─ vbox-douyin/             # 抖音插件
+│  ├─ vbox-douyin/             # 抖音插件
+│  └─ vbox-renren/             # 人人视频插件（免登录 MVP）
 ├─ catalog/
 │  └─ index.json               # 插件仓库索引（VBox schemaVersion 1），由发布流程自动更新
 ├─ scripts/
@@ -48,9 +49,9 @@ VBox 插件开发文档与 SDK 类型声明来自 VBox 主仓库 `src/docs/plugi
 
 ### 视频插件共享 UI Kit
 
-`packages/vbox-ui-kit/` 提供可跨视频插件复用的 Vue 组件（`VideoCommentDrawer` 评论/弹幕抽屉、`VideoEpisodeSheet` 虚拟化选集面板、`VideoBuffering` 加载胶囊、`MediaCover`、`AppIcon`），视觉样式与覆盖层动画由 VBox 宿主注入的 `.vbox-video-*` 公共类提供（`VBox/src/styles/vbox-ui-kit.css`）。
+`packages/vbox-ui-kit/` 提供可跨视频插件复用的 Vue 组件（`VideoCommentDrawer` 评论/回复/弹幕抽屉、`VideoEpisodeSheet` 虚拟化选集面板、`VideoBuffering` 加载胶囊、`VideoPosterCard` / `VideoPosterGrid` / `VideoPosterShelf` 海报卡片、网格与横向货架、`MediaCover`、`AppIcon`），视觉样式与覆盖层动画由 VBox 宿主注入的 `.vbox-video-*` / `.vbox-poster-*` 公共类提供（`VBox/src/styles/vbox-ui-kit.css`）。UI Kit 1.3.0 起 `VideoCommentDrawer` 支持传入 `loadReplies` / `submitReply` 回调展开、分页加载与发表评论回复；UI Kit 1.4.0 补齐海报货架/网格布局，包含骨架屏、空态、错误重试与触底加载更多。
 
-新视频插件复用方式：在 `vite.config.ts` 中把 `@vbox/ui-kit` 指向 `../../packages/vbox-ui-kit/index.ts`，并在 `tsconfig.json` 的 `paths` 中添加 `"@vbox/ui-kit": ["../../packages/vbox-ui-kit/index.ts"]`；样式不要另写一套，直接使用宿主 UI Kit 的 `.vbox-video-*` 类。参考 `plugins/vbox-hongguo/src/components/EpisodeSheet.vue`、`CommentDrawer.vue` 与 `plugins/vbox-douyin/` 同名文件。
+新视频插件复用方式：在 `vite.config.ts` 中把 `@vbox/ui-kit` 指向 `../../packages/vbox-ui-kit/index.ts`，并在 `tsconfig.json` 的 `paths` 中添加 `"@vbox/ui-kit": ["../../packages/vbox-ui-kit/index.ts"]`；样式不要另写一套，直接使用宿主 UI Kit 的 `.vbox-video-*` / `.vbox-poster-*` 类。参考 `plugins/vbox-renren/src/pages/HomePage.vue` 的货架 + 网格首页，与 `plugins/vbox-hongguo/src/components/EpisodeSheet.vue`、`CommentDrawer.vue`。
 
 ## 发布插件
 
