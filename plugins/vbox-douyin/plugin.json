@@ -24,7 +24,13 @@
     "*.douyinvod.com",
     "*.douyinpic.com",
     "*.byteimg.com",
-    "*.snssdk.com"
+    "*.snssdk.com",
+    "*.douyincdn.com",
+    "*.idouyinvod.com",
+    "*.ctlcdn.net",
+    "*.jspcdn.cn",
+    "*.ydycdn.cn",
+    "*.zjcdn.com"
   ],
   "auth": {
     "cookieBridge": [

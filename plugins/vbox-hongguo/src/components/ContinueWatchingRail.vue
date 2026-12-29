@@ -67,10 +67,7 @@ function clampOffset(value: number): number {
   return Math.max(0, Math.min(maxOffset(), value))
 }
 
-/**
- * 用 transform 平移代替原生 scrollLeft：宿主 SDK 会把 iframe 内任何 scroll
- * 当成页面滚动并触发视频冻结帧降级，横向滚轮滚动会导致背景视频反复隐藏/恢复而闪烁。
- */
+/** 用 transform 平移代替原生 scrollLeft，避免横向滚轮触发原生滚动与布局抖动。 */
 function onRailWheel(event: WheelEvent): void {
   const viewport = viewportRef.value
   if (!viewport) return
@@ -109,7 +106,6 @@ onBeforeUnmount(() => {
     v-if="records.length"
     class="hg-continue-rail"
     data-vbox-controls-hover
-    data-vbox-scroll-ignore
     role="region"
     aria-label="继续观看"
   >

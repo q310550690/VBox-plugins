@@ -343,7 +343,6 @@ onBeforeUnmount(() => {
       <div class="vbox-video-episode-backdrop" @click="emit('close')"></div>
       <section
         class="vbox-video-episode-sheet"
-        data-vbox-scroll-ignore
         role="dialog"
         aria-modal="true"
         :aria-label="ariaLabel"

@@ -19,6 +19,8 @@ import type {
   DouyinMixAwemePage,
   DouyinMixDetail,
   DouyinMusic,
+  DouyinPreview,
+  DouyinPreviewSheet,
   DouyinSearchPage,
   DouyinStream,
 } from './types'
@@ -145,7 +147,7 @@ function parseStreams(raw: Json, source: 'related' | 'share' | 'post'): DouyinSt
     if (bitrate > 0) detailParts.push(`${Math.round(bitrate / 1000)} kbps`)
     best.set(key, {
       id: `br-${key}`,
-      label: height > 0 ? `${label} · ${codec}` : `默认 · ${codec}`,
+      label,
       detail: detailParts.join(' · '),
       url,
       width,
@@ -194,6 +196,40 @@ function parseStreams(raw: Json, source: 'related' | 'share' | 'post'): DouyinSt
   return streams
 }
 
+function chapterStartSec(node: Json, durationSec: number): number | null {
+  const timeKeys = [
+    'timestamp',
+    'chapter_time',
+    'start_time',
+    'start_sec',
+    'startTime',
+    'time',
+    'offset_time',
+  ] as const
+  let key = ''
+  let rawValue: unknown
+  for (const candidate of timeKeys) {
+    if (node[candidate] !== undefined && node[candidate] !== null) {
+      key = candidate
+      rawValue = node[candidate]
+      break
+    }
+  }
+  if (rawValue === undefined || rawValue === null) return null
+  const raw = numeric(rawValue)
+  if (!Number.isFinite(raw) || raw < 0) return null
+  let start = raw
+  if (key === 'timestamp') {
+    // chapter_list.timestamp is emitted in milliseconds by Douyin Web.
+    if (raw >= 100) start = raw / 1000
+  } else if (raw > durationSec && raw >= 100 && raw / 1000 <= durationSec + 1) {
+    // Legacy chapter_time fields mix seconds and milliseconds.
+    start = raw / 1000
+  }
+  if (!Number.isFinite(start) || start < 0 || start > durationSec + 0.5) return null
+  return Math.min(start, durationSec)
+}
+
 function parseChapters(raw: Json, durationSec: number): DouyinChapter[] {
   const list = asArray(raw.chapter_list)
   if (!list.length || durationSec <= 0) return []
@@ -201,22 +237,19 @@ function parseChapters(raw: Json, durationSec: number): DouyinChapter[] {
   for (const item of list) {
     const node = asObject(item)
     if (!node) continue
-    const title = text(node.chapter_title || node.title || node.chapter_desc || node.desc || node.name, 60)
-    const rawTime =
-      node.chapter_time ??
-      node.start_time ??
-      node.start_sec ??
-      node.startTime ??
-      node.time ??
-      node.offset_time
-    let start = numeric(rawTime)
-    if (!Number.isFinite(start) || start < 0) continue
-    if (start > durationSec * 2 + 10 && start >= 1000) start /= 1000
-    if (start > durationSec) continue
-    chapters.push({
+    const title = text(
+      node.desc || node.chapter_title || node.title || node.chapter_desc || node.name,
+      60,
+    )
+    const start = chapterStartSec(node, durationSec)
+    if (start === null) continue
+    const image = imageUrl(node.url, node.image, node.cover, node.icon)
+    const chapter: DouyinChapter = {
       startSec: Math.round(start * 1000) / 1000,
       title: title || `章节 ${chapters.length + 1}`,
-    })
+    }
+    if (/^https?:\/\//i.test(image)) chapter.image = image
+    chapters.push(chapter)
   }
   chapters.sort((left, right) => left.startSec - right.startSec)
   const deduped: DouyinChapter[] = []
@@ -229,6 +262,57 @@ function parseChapters(raw: Json, durationSec: number): DouyinChapter[] {
     deduped[index].endSec = next ? next.startSec : Math.round(durationSec * 1000) / 1000
   }
   return deduped.slice(0, 200)
+}
+
+function parsePreview(video: Json): DouyinPreview | null {
+  const list = asArray(video.big_thumbs)
+  if (!list.length) return null
+  const sheets: DouyinPreviewSheet[] = []
+  let intervalSec = 0
+  let totalFrames = 0
+  for (const entry of list) {
+    if (sheets.length >= 64 || totalFrames >= 5000) break
+    const node = asObject(entry)
+    if (!node) continue
+    const interval = numeric(node.interval)
+    const cols = integer(node.img_x_len)
+    const rows = integer(node.img_y_len)
+    const cellWidth = integer(node.img_x_size)
+    const cellHeight = integer(node.img_y_size)
+    if (!Number.isFinite(interval) || interval <= 0 || interval > 3600) continue
+    if (cols < 1 || cols > 32 || rows < 1 || rows > 32) continue
+    if (cellWidth <= 0 || cellWidth > 4096 || cellHeight <= 0 || cellHeight > 4096) continue
+    if (!intervalSec) intervalSec = interval
+    if (Math.abs(interval - intervalSec) > 0.001) continue
+    const urlList = asArray(node.img_urls)
+      .map((item) => firstUrl(item).trim())
+      .filter((url) => /^https?:\/\//i.test(url))
+    if (!urlList.length) {
+      const single = imageUrl(node.img_url)
+      if (single) urlList.push(single)
+    }
+    if (!urlList.length) continue
+    const perSheet = cols * rows
+    const total = Math.min(5000, integer(node.img_num) || perSheet * urlList.length)
+    for (const url of urlList) {
+      if (sheets.length >= 64 || totalFrames >= total || totalFrames >= 5000) break
+      const frameCount = Math.min(perSheet, total - totalFrames, 5000 - totalFrames)
+      if (frameCount < 1) break
+      const sheet: DouyinPreviewSheet = {
+        url,
+        cols,
+        rows,
+        cellWidth,
+        cellHeight,
+        frameCount,
+      }
+      if (totalFrames > 0) sheet.startSec = Math.round(totalFrames * intervalSec * 1000) / 1000
+      sheets.push(sheet)
+      totalFrames += frameCount
+    }
+  }
+  if (!sheets.length || intervalSec <= 0) return null
+  return { intervalSec: Math.round(intervalSec * 1000) / 1000, sheets }
 }
 
 function parseImages(raw: Json): DouyinImage[] {
@@ -311,6 +395,7 @@ export function normalizeAweme(raw: unknown, source: 'related' | 'share' | 'post
     },
     hashtags: parseHashtags(node),
     chapters: parseChapters(node, durationSec),
+    preview: parsePreview(video),
     mix,
     episodeInMix: 0,
     shareUrl: text(node.share_url, 500),
@@ -318,6 +403,7 @@ export function normalizeAweme(raw: unknown, source: 'related' | 'share' | 'post
     userDigged: integer(node.user_digged) === 1 || node.user_digged === true,
     userCollected: integer(node.user_collected) === 1 || node.user_collected === true,
     source,
+    isLive: false,
   }
 }
 
@@ -545,6 +631,156 @@ export function parseRelatedResponse(rootJson: unknown): RelatedParseResult {
     statusCode: numeric(root.status_code),
     statusMessage,
   }
+}
+
+export interface FeedPageParseResult {
+  items: DouyinAweme[]
+  cursor: number
+  hasMore: boolean
+  statusCode: number
+  statusMessage: string
+}
+
+/** 精选频道 feed (`/aweme/v1/web/channel/feed/`)：按 refresh_index 翻页，无游标。 */
+export function parseChannelFeedResponse(rootJson: unknown): FeedPageParseResult {
+  const root = asObject(rootJson) ?? {}
+  const statusCode = numeric(root.status_code)
+  const statusMessage = text(root.status_msg, 120)
+  if (statusCode !== 0) {
+    return { items: [], cursor: 0, hasMore: false, statusCode, statusMessage }
+  }
+  const items: DouyinAweme[] = []
+  const seen = new Set<string>()
+  for (const entry of asArray(root.aweme_list)) {
+    const aweme = normalizeAweme(entry, 'related')
+    if (!aweme || seen.has(aweme.id)) continue
+    seen.add(aweme.id)
+    items.push(aweme)
+  }
+  return { items, cursor: 0, hasMore: items.length > 0, statusCode, statusMessage }
+}
+
+/** 关注 / 朋友 feed：条目位于 `data[].aweme`，分页用 `cursor`。 */
+export function parseFlowFeedResponse(rootJson: unknown): FeedPageParseResult {
+  const root = asObject(rootJson) ?? {}
+  const statusCode = numeric(root.status_code)
+  const statusMessage = text(root.status_msg, 120)
+  if (statusCode !== 0) {
+    return { items: [], cursor: 0, hasMore: false, statusCode, statusMessage }
+  }
+  const items: DouyinAweme[] = []
+  const seen = new Set<string>()
+  for (const entry of asArray(root.data)) {
+    const node = asObject(entry)
+    const aweme = normalizeAweme(node?.aweme, 'related')
+    if (!aweme || seen.has(aweme.id)) continue
+    seen.add(aweme.id)
+    items.push(aweme)
+  }
+  const cursor = integer(root.cursor)
+  return {
+    items,
+    cursor,
+    hasMore: Boolean(numeric(root.has_more)) && items.length > 0,
+    statusCode,
+    statusMessage,
+  }
+}
+
+function liveStreamUrl(streamUrl: Json): string {
+  const hls = text(streamUrl.hls_pull_url, 3000)
+  if (/^https?:\/\//i.test(hls)) return hls
+  const flv = asObject(streamUrl.flv_pull_url)
+  if (flv) {
+    for (const key of ['FULL_HD1', 'HD1', 'SD1', 'SD2']) {
+      const value = flv[key]
+      const url = typeof value === 'string' ? value : firstUrl(value)
+      if (/^https?:\/\//i.test(url)) return url
+    }
+    for (const value of Object.values(flv)) {
+      const url = typeof value === 'string' ? value : firstUrl(value)
+      if (/^https?:\/\//i.test(url)) return url
+    }
+  }
+  const rtmp = text(streamUrl.rtmp_pull_url, 3000)
+  return /^https?:\/\//i.test(rtmp) ? rtmp : ''
+}
+
+export interface LiveFeedParseResult {
+  items: DouyinAweme[]
+  statusCode: number
+  statusMessage: string
+}
+
+/** 直播推荐 (`/webcast/feed/`)：把直播间归一化为可播放的合成作品（isLive=true）。 */
+export function parseLiveFeedResponse(rootJson: unknown): LiveFeedParseResult {
+  const root = asObject(rootJson) ?? {}
+  const statusCode = numeric(root.status_code)
+  const statusMessage = text(root.status_msg, 120)
+  if (statusCode !== 0) {
+    return { items: [], statusCode, statusMessage }
+  }
+  const items: DouyinAweme[] = []
+  const seen = new Set<string>()
+  for (const entry of asArray(root.data)) {
+    const wrapper = asObject(entry)
+    const room = asObject(wrapper?.data)
+    if (!room) continue
+    const roomId = scalar(room.id_str) || scalar(room.id)
+    const id = roomId ? `live-${roomId}` : ''
+    if (!id || seen.has(id)) continue
+    const streamUrl = liveStreamUrl(asObject(room.stream_url) ?? {})
+    if (!streamUrl) continue
+    const author = parseAuthor(room.owner)
+    if (!author.uid) author.uid = scalar(room.owner_user_id)
+    if (!author.nickname) author.nickname = '抖音直播'
+    const webRid = scalar(wrapper?.web_rid) || scalar(asObject(room.owner)?.web_rid)
+    const cover = imageUrl(room.cover, room.dynamic_cover, room.vertical_cover_uri, author.avatar)
+    seen.add(id)
+    items.push({
+      id,
+      desc: text(room.title, 300) || `${author.nickname} 的直播`,
+      createTime: integer(room.create_time),
+      author,
+      durationSec: 0,
+      width: 0,
+      height: 0,
+      cover,
+      streams: [
+        {
+          id: 'live-hls',
+          label: '直播',
+          detail: 'HLS 直播流',
+          url: streamUrl,
+          width: 0,
+          height: 0,
+          bitrate: 0,
+          codec: '',
+        },
+      ],
+      playUri: '',
+      images: [],
+      music: null,
+      stats: {
+        diggCount: integer(room.like_count),
+        commentCount: 0,
+        shareCount: 0,
+        collectCount: 0,
+      },
+      hashtags: [],
+      chapters: [],
+      preview: null,
+      mix: null,
+      episodeInMix: 0,
+      shareUrl: webRid ? `https://live.douyin.com/${encodeURIComponent(webRid)}` : 'https://live.douyin.com/',
+      isImage: false,
+      userDigged: false,
+      userCollected: false,
+      source: 'related',
+      isLive: true,
+    })
+  }
+  return { items, statusCode, statusMessage }
 }
 
 export interface ShareParseResult {

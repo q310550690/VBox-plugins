@@ -3,9 +3,12 @@ import assert from 'node:assert/strict'
 import {
   extractRouterData,
   normalizeAweme,
+  parseChannelFeedResponse,
   parseComments,
   parseDanmakuPage,
+  parseFlowFeedResponse,
   parseHotSearch,
+  parseLiveFeedResponse,
   parseRelatedResponse,
   parseSearchResponse,
   parseShareHtml,
@@ -105,8 +108,11 @@ async function main(): Promise<void> {
     assert.equal(aweme.streams.length, 2)
     assert.equal(aweme.streams[0].height, 2160)
     assert.equal(aweme.streams[0].codec, 'H.265')
+    assert.equal(aweme.streams[0].label, '2160P')
+    assert.match(aweme.streams[0].detail || '', /H\.265/)
     assert.equal(aweme.streams[1].height, 1080)
     assert.equal(aweme.streams[1].codec, 'H.264')
+    assert.equal(aweme.streams[1].label, '1080P')
     assert.equal(aweme.streams[1].url, 'https://v26-web.douyinvod.com/h264-1080-hi')
     assert.match(aweme.streams[1].detail || '', /2000 kbps/)
     // API chapters are kept and ms/seconds values normalized by duration.
@@ -116,6 +122,84 @@ async function main(): Promise<void> {
         [5, 20, '开场'],
         [20, 32, '中段'],
         [32, 39.937, '结尾'],
+      ],
+    )
+    assert.equal(aweme.preview, null)
+  })
+
+  await test('Web 详情章节 timestamp（毫秒）与 big_thumbs 拼图预览', () => {
+    const raw = {
+      ...RAW,
+      aweme_id: '7722067898705153321',
+      video: {
+        ...RAW.video,
+        duration: 463936,
+        big_thumbs: [
+          {
+            duration: 463.9,
+            fext: 'jpg',
+            img_num: 54,
+            img_x_len: 5,
+            img_y_len: 5,
+            img_x_size: 240,
+            img_y_size: 136,
+            interval: 3.003,
+            img_url: 'https://p3-sign.douyinpic.com/s0.jpg',
+            img_urls: [
+              'https://p3-sign.douyinpic.com/s0.jpg',
+              'https://p3-sign.douyinpic.com/s1.jpg',
+              'https://p3-sign.douyinpic.com/s2.jpg',
+            ],
+          },
+        ],
+      },
+      chapter_list: [
+        {
+          desc: '开场',
+          detail: '',
+          timestamp: 4000,
+          url: 'https://p3-pc-sign.douyinpic.com/c0.jpg',
+        },
+        {
+          desc: '物业的违规行为',
+          detail: '说明',
+          timestamp: 140000,
+          url: 'https://p3-pc-sign.douyinpic.com/c1.jpg',
+        },
+        {
+          desc: '结尾',
+          timestamp: 463000,
+          url: 'https://p3-pc-sign.douyinpic.com/c2.jpg',
+        },
+      ],
+    }
+    const aweme = normalizeAweme(raw, 'share')
+    assert.ok(aweme)
+    assert.deepEqual(
+      aweme.chapters.map((item) => [item.startSec, item.endSec, item.title, item.image]),
+      [
+        [4, 140, '开场', 'https://p3-pc-sign.douyinpic.com/c0.jpg'],
+        [140, 463, '物业的违规行为', 'https://p3-pc-sign.douyinpic.com/c1.jpg'],
+        [463, 463.936, '结尾', 'https://p3-pc-sign.douyinpic.com/c2.jpg'],
+      ],
+    )
+    assert.ok(aweme.preview)
+    assert.equal(aweme.preview.intervalSec, 3.003)
+    assert.equal(aweme.preview.sheets.length, 3)
+    assert.deepEqual(
+      aweme.preview.sheets.map((sheet) => [sheet.frameCount, sheet.startSec]),
+      [
+        [25, undefined],
+        [25, 75.075],
+        [4, 150.15],
+      ],
+    )
+    assert.deepEqual(
+      aweme.preview.sheets.map((sheet) => [sheet.cols, sheet.rows, sheet.cellWidth, sheet.cellHeight]),
+      [
+        [5, 5, 240, 136],
+        [5, 5, 240, 136],
+        [5, 5, 240, 136],
       ],
     )
   })
@@ -311,6 +395,67 @@ async function main(): Promise<void> {
     assert.equal(author?.nickname, '绿茵')
     assert.equal(author?.awemeCount, 726)
     assert.equal(parseUserProfile({}), null)
+  })
+
+  await test('精选 / 关注朋友 / 直播流解析', () => {
+    const channel = parseChannelFeedResponse({
+      status_code: 0,
+      aweme_list: [RAW, RAW, { aweme_id: '' }],
+    })
+    assert.equal(channel.items.length, 1)
+    assert.equal(channel.hasMore, true)
+
+    const flow = parseFlowFeedResponse({
+      status_code: 0,
+      cursor: 1798549650137,
+      has_more: 1,
+      data: [
+        { aweme: RAW, feed_type: 1 },
+        { aweme: RAW },
+        { aweme: null },
+      ],
+    })
+    assert.equal(flow.items.length, 1)
+    assert.equal(flow.cursor, 1798549650137)
+    assert.equal(flow.hasMore, true)
+
+    const live = parseLiveFeedResponse({
+      status_code: 0,
+      data: [
+        {
+          rid: 'rid-1',
+          web_rid: '12345',
+          data: {
+            id_str: '9001',
+            title: '测试直播间',
+            status: 2,
+            like_count: 12,
+            cover: { url_list: ['https://p11-webcast-sign.douyinpic.com/cover.webp'] },
+            owner: {
+              nickname: '主播甲',
+              sec_uid: 'MS4wLjABAAAA-live',
+              avatar_thumb: { url_list: ['https://p3.douyinpic.com/avatar.jpeg'] },
+              web_rid: '12345',
+            },
+            stream_url: {
+              hls_pull_url: 'https://pull-hls-d11.douyincdn.com/live/index.m3u8',
+              flv_pull_url: { HD1: 'https://pull-flv-d11.douyincdn.com/live/stream.flv' },
+            },
+          },
+        },
+        { rid: 'empty', data: null },
+      ],
+    })
+    assert.equal(live.items.length, 1)
+    const room = live.items[0]
+    assert.equal(room.id, 'live-9001')
+    assert.equal(room.isLive, true)
+    assert.equal(room.desc, '测试直播间')
+    assert.equal(room.author.nickname, '主播甲')
+    assert.equal(room.author.secUid, 'MS4wLjABAAAA-live')
+    assert.equal(room.cover, 'https://p11-webcast-sign.douyinpic.com/cover.webp')
+    assert.equal(room.streams[0].url, 'https://pull-hls-d11.douyincdn.com/live/index.m3u8')
+    assert.equal(room.shareUrl, 'https://live.douyin.com/12345')
   })
 }
 

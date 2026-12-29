@@ -201,11 +201,13 @@ watch(
             maxlength="100"
             placeholder="搜索抖音视频、作者（需要登录）"
             enterkeyhint="search"
+            @keydown.enter.prevent="onSubmit"
           />
           <button
             class="dy-search-submit vbox-btn vbox-btn--primary"
-            type="submit"
+            type="button"
             :disabled="loading || !keyword.trim()"
+            @click="onSubmit"
           >
             {{ loading ? '搜索中…' : '搜索' }}
           </button>

@@ -4,15 +4,18 @@
 // host player/controls, danmaku overlay, comments/search sheets and history.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElScrollbar } from 'element-plus'
-import { VideoBuffering } from '@vbox/ui-kit'
+import { VideoBuffering, VideoPosterGrid } from '@vbox/ui-kit'
+import type { VideoPosterItem } from '@vbox/ui-kit'
 import AppIcon from '../components/AppIcon.vue'
 import AuthorSheet from '../components/AuthorSheet.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
+import ContinueWatchingRail from '../components/ContinueWatchingRail.vue'
 import EpisodeSheet from '../components/EpisodeSheet.vue'
 import MediaCover from '../components/MediaCover.vue'
 import MixInfoSheet from '../components/MixInfoSheet.vue'
 import MusicSheet from '../components/MusicSheet.vue'
 import SearchPanel from '../components/SearchPanel.vue'
+import MinePage from './MinePage.vue'
 import type {
   DouyinAuthor,
   DouyinAuthorPlayback,
@@ -27,7 +30,13 @@ import type {
 import { DOUYIN_UA } from '../protocol/device'
 import { loadDanmaku } from '../services/danmaku'
 import { loadShareDetail, resolveShareInput } from '../services/detail'
-import { DouyinFeedSource } from '../services/feed'
+import {
+  DouyinFeedSource,
+  loadFeaturedFeed,
+  loadFollowFeed,
+  loadFriendFeed,
+  loadLiveFeed,
+} from '../services/feed'
 import { buildHighlightTrack } from '../services/highlights'
 import { loadHotBoard } from '../services/hot'
 import {
@@ -52,12 +61,28 @@ import {
   normalizePrefs,
   savePrefs,
   type DouyinDanmakuStyle,
+  type DouyinFeedTab,
   type DouyinPrefs,
 } from '../services/prefs'
-import { selectStream } from '../services/quality'
+import {
+  URI_FALLBACK_STREAM_ID,
+  selectFallbackStream,
+  selectPlaybackStream,
+} from '../services/quality'
+import {
+  forgetUriFallbackCache,
+  resolveUriFallbackStreamsCached,
+} from '../services/stream-resolver'
 import { setAwemeCollect, setAwemeDigg } from '../services/interactions'
 import { readHotCache, writeHotCache } from '../services/local-state'
-import { formatClock, formatCount, formatDate, formatDuration, formatSpeed } from '../format'
+import {
+  formatClock,
+  formatCount,
+  formatDate,
+  formatDuration,
+  formatRelativeTime,
+  formatSpeed,
+} from '../format'
 import { getVbox } from '../vbox-client'
 
 const props = withDefaults(defineProps<{ pageActive?: boolean }>(), { pageActive: true })
@@ -105,10 +130,71 @@ let playToken = 0
 let rawHandle: VBoxPlaybackHandle | null = null
 let handleOffs: Array<() => void> = []
 let autoPausedByHide = false
+let autoPausedByMine = false
+let pendingActiveStart = false
 
-const awemes = ref<DouyinAweme[]>([])
-const activeIndex = ref(0)
+interface FeedTabState {
+  items: DouyinAweme[]
+  index: number
+  cursor: number
+  refreshIndex: number
+  hasMore: boolean
+  loaded: boolean
+  loading: boolean
+  loadingMore: boolean
+  error: string
+}
+
+function createFeedTabState(): FeedTabState {
+  return {
+    items: [],
+    index: 0,
+    cursor: 0,
+    refreshIndex: 0,
+    hasMore: true,
+    loaded: false,
+    loading: false,
+    loadingMore: false,
+    error: '',
+  }
+}
+
+const FEED_TAB_META: Record<DouyinFeedTab, { label: string }> = {
+  recommend: { label: '推荐' },
+  featured: { label: '精选' },
+  follow: { label: '关注' },
+  friend: { label: '朋友' },
+  live: { label: '直播' },
+}
+
+const tabFeeds = reactive<Record<DouyinFeedTab, FeedTabState>>({
+  recommend: createFeedTabState(),
+  featured: createFeedTabState(),
+  follow: createFeedTabState(),
+  friend: createFeedTabState(),
+  live: createFeedTabState(),
+})
+const activeTab = ref<DouyinFeedTab>('recommend')
+const activeFeedState = computed<FeedTabState>(() => tabFeeds[activeTab.value])
+const awemes = computed<DouyinAweme[]>(() => activeFeedState.value.items)
+const activeIndex = computed<number>({
+  get: () => activeFeedState.value.index,
+  set: (value: number) => {
+    activeFeedState.value.index = Math.max(0, Math.floor(Number(value) || 0))
+  },
+})
 const feedAweme = computed<DouyinAweme | null>(() => awemes.value[activeIndex.value] || null)
+const activeTabLabel = computed(() => FEED_TAB_META[activeTab.value].label)
+const feedLoading = computed(() => activeFeedState.value.loading)
+const feedError = computed(() => activeFeedState.value.error)
+const activeFeedLoaded = computed(
+  () => activeFeedState.value.loaded && !activeFeedState.value.loading,
+)
+const tabNeedsLogin = computed(
+  () =>
+    (activeTab.value === 'follow' || activeTab.value === 'friend') &&
+    !loggedIn.value,
+)
 
 /* ---------------- mix (collection) state ---------------- */
 
@@ -142,13 +228,28 @@ const detailModeActive = computed(
   () => (mixMode.value && !!mixDetail.value) || authorQueueMode.value,
 )
 
-const activeAweme = computed<DouyinAweme | null>(() => {
-  if (mixMode.value) return mixEpisodes.value[mixIndex.value] || null
-  if (authorQueueMode.value) return authorQueuePosts.value[authorQueueIndex.value] || null
-  return feedAweme.value
+const feedQueue = computed<DouyinAweme[]>(() => {
+  if (mixMode.value) return mixEpisodes.value
+  if (authorQueueMode.value) return authorQueuePosts.value
+  return awemes.value
 })
+const activeQueueIndex = computed<number>(() => {
+  if (mixMode.value) return mixIndex.value
+  if (authorQueueMode.value) return authorQueueIndex.value
+  return activeIndex.value
+})
+const queueModeKey = computed(() =>
+  mixMode.value ? 'mix' : authorQueueMode.value ? 'author' : 'feed',
+)
+const activeAweme = computed<DouyinAweme | null>(
+  () => feedQueue.value[activeQueueIndex.value] || null,
+)
 const activeImageIndex = ref(0)
 const descExpanded = ref(false)
+function slideCover(item: DouyinAweme): string {
+  if (item.isImage) return item.images[0]?.url || item.cover
+  return item.cover
+}
 const posterSrc = computed(() => {
   const aweme = activeAweme.value
   if (!aweme) return ''
@@ -161,6 +262,9 @@ const activeImage = computed(() => {
   return aweme.images[activeImageIndex.value] || aweme.images[0] || null
 })
 
+const feedScrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
+const feedViewport = ref<HTMLElement | null>(null)
+// 固定的 libmpv 挖空元素：不随 feed 滚动/切换移动，切换期间由封面过渡遮挡。
 const screenEl = ref<HTMLElement | null>(null)
 const playState = ref<VBoxPlaybackState>('idle')
 const playError = ref('')
@@ -189,21 +293,18 @@ const favoriteItems = ref<VBoxFavoriteItem[]>([])
 const likeBusy = ref(false)
 const collectBusy = ref(false)
 const favoriteLoading = ref(false)
+const favoriteError = ref('')
 const downloadStates = ref<Record<string, { taskId: string; status: VBoxDownloadStatus }>>({})
 const downloadTaskToAweme = new Map<string, string>()
 let stopDownloadWatch: (() => void) | null = null
 const historyTab = ref<'watch' | 'favorite'>('watch')
 const danmakuItems = ref<Array<{ id: string; offsetMs: number; text: string; diggCount: number }>>([])
 
-const feedLoading = ref(false)
-const feedError = ref('')
-const loadingMore = ref(false)
-let morePromise: Promise<boolean> | null = null
-
 const commentsOpen = ref(false)
 const searchOpen = ref(false)
 const pasteOpen = ref(false)
 const historyOpen = ref(false)
+const mineOpen = ref(false)
 const episodesOpen = ref(false)
 const mixInfoOpen = ref(false)
 const authorOpen = ref(false)
@@ -216,6 +317,7 @@ const overlayOpen = computed(
     searchOpen.value ||
     pasteOpen.value ||
     historyOpen.value ||
+    mineOpen.value ||
     episodesOpen.value ||
     mixInfoOpen.value ||
     authorOpen.value ||
@@ -233,6 +335,36 @@ const historyRecords = ref<WatchRecord[]>([])
 const historyLoading = ref(false)
 
 const loggedIn = ref(false)
+
+const orderedTabs = computed(() => {
+  const order =
+    Array.isArray(prefs.feedTabOrder) && prefs.feedTabOrder.length
+      ? prefs.feedTabOrder
+      : (Object.keys(FEED_TAB_META) as DouyinFeedTab[])
+  const keys = order.filter((key): key is DouyinFeedTab => key in FEED_TAB_META)
+  for (const key of Object.keys(FEED_TAB_META) as DouyinFeedTab[]) {
+    if (!keys.includes(key)) keys.push(key)
+  }
+  return keys.map((key) => ({ key, label: FEED_TAB_META[key].label }))
+})
+
+const draggingTab = ref<DouyinFeedTab | null>(null)
+const tabDropTarget = ref<DouyinFeedTab | null>(null)
+let tabClickSuppressUntil = 0
+let tabDragState: {
+  source: DouyinFeedTab
+  pointerId: number
+  startX: number
+  startY: number
+  dragging: boolean
+} | null = null
+
+const CONTINUE_AUTO_HIDE_MS = 5000
+const continueOpen = ref(false)
+let continueAutoShown = false
+let continueHideTimer: ReturnType<typeof setTimeout> | null = null
+let continueActivityBound = false
+let lastContinueActivityAt = 0
 
 const controlsVisible = ref(true)
 let stopControlsVisibility: (() => void) | null = null
@@ -254,9 +386,40 @@ const highlightPoints = computed<VBoxPlayerControlHighlightPoint[]>(() => {
 const uiHidden = computed(
   () => playState.value === 'playing' && !controlsVisible.value && !overlayOpen.value,
 )
-const showCenterPlay = computed(
-  () => !!activeAweme.value && !activeAweme.value.isImage && (playState.value === 'paused' || playState.value === 'ended'),
+const videoVisible = computed(
+  () =>
+    !!activeAweme.value &&
+    !activeAweme.value.isImage &&
+    !playError.value &&
+    (playState.value === 'playing' || playState.value === 'paused'),
 )
+/** Cover transition: hide the live/libmpv frame while the feed is moving or a new source is opening. */
+const COVER_MIN_HOLD_MS = 100
+const feedCoverHold = ref(false)
+let coverReleaseTimer: ReturnType<typeof setTimeout> | null = null
+function clearCoverReleaseTimer(): void {
+  if (coverReleaseTimer) {
+    clearTimeout(coverReleaseTimer)
+    coverReleaseTimer = null
+  }
+}
+function beginCoverHold(): void {
+  clearCoverReleaseTimer()
+  feedCoverHold.value = true
+}
+function scheduleCoverRelease(delay = COVER_MIN_HOLD_MS, token = playToken): void {
+  clearCoverReleaseTimer()
+  if (!feedCoverHold.value) return
+  coverReleaseTimer = setTimeout(() => {
+    coverReleaseTimer = null
+    if (disposed || token !== playToken) return
+    // 拖拽或滚动还没结束、或新视频仍在打开时不揭幕，交给 settle / playing 事件兜底。
+    if (feedDragging || feedScrollTimer) return
+    const active = activeAweme.value
+    if (active && !active.isImage && !active.isLive && playState.value === 'opening') return
+    feedCoverHold.value = false
+  }, Math.max(0, delay))
+}
 const showOpening = computed(
   () => !!activeAweme.value && !activeAweme.value.isImage && playState.value === 'opening' && !playError.value,
 )
@@ -269,7 +432,7 @@ const bufferingPending = computed(
 )
 const bufferingLabel = computed(() => {
   if (mixOpening.value) return '正在加载合集…'
-  if (feedLoading.value && !activeAweme.value) return '正在加载抖音推荐…'
+  if (feedLoading.value && !activeAweme.value) return `正在加载${activeTabLabel.value}…`
   return '正在打开视频…'
 })
 watch(
@@ -446,14 +609,6 @@ async function logout(): Promise<void> {
   }
 }
 
-function onLoginClick(): void {
-  if (loggedIn.value) {
-    void logout()
-    return
-  }
-  void openLogin()
-}
-
 /* ---------------- mix (collection) helpers ---------------- */
 
 const mixTotalEpisodes = computed(() => {
@@ -531,7 +686,8 @@ const canNextControl = computed(() => {
       (authorQueueHasMore.value && !authorQueueRestricted.value)
     )
   }
-  return true
+  const state = activeFeedState.value
+  return state.index < state.items.length - 1 || state.hasMore
 })
 
 const mixStripEl = ref<HTMLElement | null>(null)
@@ -752,14 +908,14 @@ async function stepMix(delta: number, auto = false): Promise<void> {
     if (delta > 0 && mixHasMore.value) {
       const added = await loadMoreMix()
       if (added && targetIndex < mixEpisodes.value.length) {
-        selectMixEpisode(targetIndex)
+        goToSlide(targetIndex)
         return
       }
     }
     if (!auto) toast('已经是最后一集', 'info')
     return
   }
-  selectMixEpisode(targetIndex)
+  goToSlide(targetIndex)
 }
 
 function openMixFromCurrent(): void {
@@ -924,7 +1080,7 @@ async function stepAuthorQueue(delta: number, auto = false): Promise<void> {
     if (delta > 0 && authorQueueHasMore.value) {
       const added = await loadMoreAuthorPosts()
       if (added && targetIndex < authorQueuePosts.value.length) {
-        selectAuthorPost(targetIndex)
+        goToSlide(targetIndex)
         return
       }
     }
@@ -938,7 +1094,7 @@ async function stepAuthorQueue(delta: number, auto = false): Promise<void> {
     }
     return
   }
-  selectAuthorPost(targetIndex)
+  goToSlide(targetIndex)
 }
 
 function openAuthor(author: DouyinAuthor | null | undefined): void {
@@ -991,7 +1147,8 @@ function activeDownloadState(): 'idle' | 'downloading' | 'paused' {
   return 'idle'
 }
 
-function controlsButtons(): VBoxPlayerControlButton[] {
+function controlsButtons(live = false): VBoxPlayerControlButton[] {
+  if (live) return ['play', 'replay', 'volume', 'fullscreen']
   const buttons: VBoxPlayerControlButton[] = [
     'prev',
     'play',
@@ -1012,36 +1169,54 @@ function controlsButtons(): VBoxPlayerControlButton[] {
 
 function buildControlsPatch(): VBoxPlayerControlsOptions {
   const aweme = activeAweme.value
-  const qualities: VBoxPlayerControlQuality[] = aweme && !aweme.isImage
+  const isLive = Boolean(aweme?.isLive)
+  const qualities: VBoxPlayerControlQuality[] = aweme && !aweme.isImage && !isLive
     ? aweme.streams.map((stream) => ({
         id: stream.id,
         label: stream.label,
         detail: stream.detail || undefined,
       }))
     : []
-  const chapters: VBoxPlayerControlChapter[] = aweme?.chapters?.length
-    ? aweme.chapters.map((chapter) => ({
-        startSec: chapter.startSec,
-        endSec: chapter.endSec,
-        title: chapter.title,
-      }))
-    : []
+  const chapters: VBoxPlayerControlChapter[] =
+    aweme?.chapters?.length && !isLive
+      ? aweme.chapters.map((chapter) => ({
+          startSec: chapter.startSec,
+          endSec: chapter.endSec,
+          title: chapter.title,
+          ...(chapter.image ? { image: chapter.image } : {}),
+        }))
+      : []
+  const preview: VBoxPlayerControlPreview | null =
+    aweme?.preview && !isLive && !aweme.isImage
+      ? {
+          intervalSec: aweme.preview.intervalSec,
+          sheets: aweme.preview.sheets.map((sheet) => ({
+            url: sheet.url,
+            cols: sheet.cols,
+            rows: sheet.rows,
+            cellWidth: sheet.cellWidth,
+            cellHeight: sheet.cellHeight,
+            ...(sheet.startSec !== undefined ? { startSec: sheet.startSec } : {}),
+            ...(sheet.frameCount !== undefined ? { frameCount: sheet.frameCount } : {}),
+          })),
+        }
+      : null
   const episodes: VBoxPlayerControlEpisode[] = mixMode.value
     ? mixEpisodes.value.map((item, index) => ({
         title: `第${mixEpisodeNumber(item, index)}集`,
       }))
     : []
   return {
-    buttons: controlsButtons(),
+    buttons: controlsButtons(isLive),
     episodes,
     episodesExternal: true,
     activeEpisode: mixMode.value ? mixIndex.value : -1,
     prevDisabled: !canPrevControl.value,
     nextDisabled: !canNextControl.value,
     qualities,
-    activeQuality: activeStreamId.value,
-    danmaku: danmakuEnabled.value,
-    danmakuInput: true,
+    activeQuality: isLive ? '' : activeStreamId.value,
+    danmaku: isLive ? false : danmakuEnabled.value,
+    danmakuInput: !isLive,
     danmakuInputPlaceholder: '发一条友善的弹幕吧',
     danmakuOpacity: danmakuStyle.opacity,
     danmakuSpeed: danmakuStyle.speed,
@@ -1050,9 +1225,10 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     danmakuFontFamily: danmakuStyle.fontFamily,
     danmakuFontWeight: danmakuStyle.fontWeight,
     danmakuColor: danmakuStyle.color,
-    miniProgress: miniProgressEnabled.value,
+    miniProgress: isLive ? false : miniProgressEnabled.value,
     chapters,
-    highlightPoints: highlightPoints.value,
+    highlightPoints: isLive ? [] : highlightPoints.value,
+    preview,
     downloadState: activeDownloadState(),
     hidden: !props.pageActive || overlayOpen.value || !aweme || aweme.isImage,
     loading: playState.value === 'opening' || feedLoading.value || mixOpening.value,
@@ -1135,19 +1311,32 @@ function favoriteIdOf(aweme: DouyinAweme): string {
 
 function isFavoriteAweme(aweme: DouyinAweme | null | undefined): boolean {
   if (!aweme) return false
-  if (loggedIn.value) return Boolean(aweme.userCollected)
-  return favoriteIds.value.includes(favoriteIdOf(aweme))
+  if (favoriteIds.value.includes(favoriteIdOf(aweme))) return true
+  return loggedIn.value && Boolean(aweme.userCollected)
+}
+
+function cleanFavoriteText(value: unknown, max: number): string {
+  return String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .trim()
+    .slice(0, max)
 }
 
 async function loadFavorites(): Promise<void> {
-  if (!caps.favorites || !vbox?.favorites?.list) return
+  if (!caps.favorites || !vbox?.favorites?.list) {
+    favoriteItems.value = []
+    favoriteIds.value = []
+    favoriteError.value = '当前宿主不支持收藏'
+    return
+  }
   favoriteLoading.value = true
+  favoriteError.value = ''
   try {
     const list = await vbox.favorites.list()
     favoriteItems.value = Array.isArray(list) ? list : []
     favoriteIds.value = favoriteItems.value.map((item) => item.id)
-  } catch {
-    // favorites are optional
+  } catch (error) {
+    favoriteError.value = friendlyError(error, '读取收藏失败')
   } finally {
     favoriteLoading.value = false
   }
@@ -1155,65 +1344,98 @@ async function loadFavorites(): Promise<void> {
 
 async function toggleFavorite(aweme: DouyinAweme | null | undefined): Promise<void> {
   if (!aweme || collectBusy.value) return
-  const want = !isFavoriteAweme(aweme)
+  const id = favoriteIdOf(aweme)
+  const localExists = favoriteIds.value.includes(id)
+  const remoteExists = loggedIn.value && Boolean(aweme.userCollected)
+  const want = !(localExists || remoteExists)
+  collectBusy.value = true
+  let remoteError = ''
+  let remoteAccepted = !loggedIn.value
   if (loggedIn.value) {
     if (!request) {
+      collectBusy.value = false
       toast('当前缺少网络能力，无法同步抖音收藏', 'warning')
       return
     }
-    collectBusy.value = true
     try {
       await setAwemeCollect(request, aweme.id, want)
+      remoteAccepted = true
       aweme.userCollected = want
       if (want) aweme.stats.collectCount += 1
       else aweme.stats.collectCount = Math.max(0, aweme.stats.collectCount - 1)
     } catch (error) {
-      toast(friendlyError(error, want ? '收藏失败' : '取消收藏失败'), 'error')
-      return
-    } finally {
-      collectBusy.value = false
+      remoteError = friendlyError(error, want ? '收藏失败' : '取消收藏失败')
     }
-  } else if (!caps.favorites || !vbox?.favorites) {
-    toast('当前宿主不支持收藏', 'warning')
-    return
   }
+  let localError = ''
+  let localChanged = false
   if (caps.favorites && vbox?.favorites) {
-    const id = favoriteIdOf(aweme)
-    const localExists = favoriteIds.value.includes(id)
     try {
       if (want && !localExists) {
         const item = await vbox.favorites.add({
           id,
-          name: aweme.desc || aweme.author.nickname || '抖音视频',
+          name: cleanFavoriteText(aweme.desc || aweme.author.nickname || '抖音视频', 200) || '抖音视频',
           cover: aweme.cover,
-          area: aweme.author.nickname || '',
-          remark: `抖音 · @${aweme.author.nickname || '抖音用户'}`,
+          area: cleanFavoriteText(aweme.author.nickname, 32),
+          remark: cleanFavoriteText(`抖音 · @${aweme.author.nickname || '抖音用户'}`, 200),
         })
-        favoriteIds.value = [...favoriteIds.value, id]
+        favoriteIds.value = [...favoriteIds.value.filter((row) => row !== id), id]
         favoriteItems.value = [item, ...favoriteItems.value.filter((row) => row.id !== id)]
+        favoriteError.value = ''
+        localChanged = true
       } else if (!want && localExists) {
         await vbox.favorites.remove(id)
-        favoriteIds.value = favoriteIds.value.filter((item) => item !== id)
+        favoriteIds.value = favoriteIds.value.filter((row) => row !== id)
         favoriteItems.value = favoriteItems.value.filter((row) => row.id !== id)
+        localChanged = true
       }
-    } catch {
-      // Local library mirror failure must not undo an accepted server action.
+    } catch (error) {
+      localError = friendlyError(error, want ? '保存到 VBox 收藏失败' : '从 VBox 收藏移除失败')
     }
+  } else if (!loggedIn.value) {
+    localError = '当前宿主不支持收藏'
   }
-  toast(want ? (loggedIn.value ? '已收藏' : '已收藏到 VBox 收藏') : '已取消收藏', want ? 'success' : 'info')
+  collectBusy.value = false
+  if (want) {
+    if (localChanged && remoteError) {
+      toast(`抖音收藏同步失败（${remoteError}），已保存到 VBox 收藏`, 'warning')
+    } else if (remoteAccepted && !localError) {
+      toast(loggedIn.value ? '已收藏' : '已收藏到 VBox 收藏', 'success')
+    } else if (localChanged || localExists) {
+      toast(loggedIn.value ? '已收藏' : '已收藏到 VBox 收藏', 'success')
+    } else {
+      toast(remoteError || localError || '收藏失败', 'error')
+    }
+  } else if (remoteError && localChanged) {
+    toast(`抖音取消收藏同步失败（${remoteError}），已从 VBox 收藏移除`, 'warning')
+  } else if (remoteError) {
+    toast(remoteError, 'error')
+  } else if (localError) {
+    toast(localError, 'error')
+  } else {
+    toast('已取消收藏', 'info')
+  }
 }
 
 async function removeFavoriteItem(item: VBoxFavoriteItem): Promise<void> {
   if (!caps.favorites || !vbox?.favorites) return
-  try {
-    const rawId = item.id.replace(/^douyin:/, '')
-    if (loggedIn.value && request && /^\d{10,30}$/.test(rawId)) {
-      await setAwemeCollect(request, rawId, false).catch(() => {})
+  let remoteError = ''
+  const rawId = item.id.replace(/^douyin:/, '')
+  if (loggedIn.value && request && /^\d{10,30}$/.test(rawId)) {
+    try {
+      await setAwemeCollect(request, rawId, false)
+    } catch (error) {
+      remoteError = friendlyError(error, '取消抖音收藏失败')
     }
+  }
+  try {
     await vbox.favorites.remove(item.id)
     favoriteIds.value = favoriteIds.value.filter((id) => id !== item.id)
     favoriteItems.value = favoriteItems.value.filter((row) => row.id !== item.id)
-    toast('已取消收藏', 'info')
+    const current = activeAweme.value
+    if (current && current.id === rawId) current.userCollected = false
+    if (remoteError) toast(`已从 VBox 收藏移除，但抖音取消收藏同步失败（${remoteError}）`, 'warning')
+    else toast('已取消收藏', 'info')
   } catch (error) {
     toast(friendlyError(error, '取消收藏失败'), 'error')
   }
@@ -1280,9 +1502,13 @@ async function enqueueDownload(aweme: DouyinAweme | null | undefined, silent = f
     if (!silent) toast('该视频已在下载队列中', 'info')
     return true
   }
-  const stream = selectStream(aweme.streams, {
+  let stream = selectPlaybackStream(aweme, {
     preferredId: activeAweme.value?.id === aweme.id ? activeStreamId.value : prefs.qualityId,
   })
+  if (stream && stream.id === URI_FALLBACK_STREAM_ID && request) {
+    const candidates = await resolveUriFallbackStreamsCached(request, aweme)
+    if (candidates.length) stream = candidates[0]
+  }
   if (!stream) {
     if (!silent) toast('该作品暂无可下载地址', 'warning')
     return false
@@ -1386,7 +1612,6 @@ function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
     case 'toggle-danmaku':
       danmakuEnabled.value = !danmakuEnabled.value
       savePrefsSoon()
-      toast(danmakuEnabled.value ? '弹幕已开启' : '弹幕已关闭', 'info')
       break
     case 'set-danmaku-opacity':
       if (typeof action.value === 'number') updateDanmakuStyle({ opacity: action.value })
@@ -1532,7 +1757,7 @@ function unmountDanmakuOverlay(): void {
 }
 
 async function loadDanmakuFor(aweme: DouyinAweme, token: number): Promise<void> {
-  if (!request || aweme.isImage) {
+  if (!request || aweme.isImage || aweme.isLive) {
     danmakuItems.value = []
     syncDanmakuItems()
     return
@@ -1552,21 +1777,126 @@ async function loadDanmakuFor(aweme: DouyinAweme, token: number): Promise<void> 
 
 /* ---------------- feed / playback ---------------- */
 
-async function doEnsureMore(): Promise<boolean> {
-  if (!feed) return false
-  loadingMore.value = true
-  try {
+/* ---------------- tab feeds / playback ---------------- */
+
+let morePromise: Promise<boolean> | null = null
+
+function uniqueAdditions(existing: DouyinAweme[], incoming: DouyinAweme[]): DouyinAweme[] {
+  const seen = new Set(existing.map((item) => item.id))
+  const additions: DouyinAweme[] = []
+  for (const item of incoming) {
+    if (!item || seen.has(item.id)) continue
+    seen.add(item.id)
+    additions.push(item)
+  }
+  return additions
+}
+
+async function fetchTabPage(
+  tab: DouyinFeedTab,
+  reset: boolean,
+): Promise<{ items: DouyinAweme[]; hasMore: boolean }> {
+  const state = tabFeeds[tab]
+  if (!request) {
+    throw new DouyinError(
+      !caps.crypto
+        ? '当前 VBox 不支持 SDK 加密原语，无法生成抖音请求签名'
+        : '当前 VBox 缺少网络能力，无法加载抖音',
+      'UNSUPPORTED',
+    )
+  }
+  if (tab === 'recommend') {
+    if (!feed) throw new DouyinError('当前 VBox 缺少网络能力，无法加载抖音', 'UNSUPPORTED')
+    if (reset) {
+      feed.reset()
+      state.refreshIndex = 0
+    }
     const items = await feed.next()
-    if (disposed) return false
-    if (!items.length) return false
-    awemes.value.push(...items)
+    return { items, hasMore: true }
+  }
+  if (tab === 'featured') {
+    const nextIndex = reset ? 1 : state.refreshIndex + 1
+    const page = await loadFeaturedFeed(request, nextIndex)
+    state.refreshIndex = nextIndex
+    state.cursor = nextIndex
+    return { items: page.items, hasMore: page.hasMore && page.items.length > 0 }
+  }
+  if (tab === 'follow') {
+    const page = await loadFollowFeed(request, reset ? 0 : state.cursor)
+    state.cursor = page.cursor
+    return { items: page.items, hasMore: page.hasMore }
+  }
+  if (tab === 'friend') {
+    const page = await loadFriendFeed(request, reset ? 0 : state.cursor)
+    state.cursor = page.cursor
+    return { items: page.items, hasMore: page.hasMore }
+  }
+  const page = await loadLiveFeed(request)
+  return { items: page.items, hasMore: false }
+}
+
+async function loadTabFeed(
+  tab: DouyinFeedTab,
+  options: { force?: boolean } = {},
+): Promise<boolean> {
+  const state = tabFeeds[tab]
+  const force = Boolean(options.force)
+  if (state.loading) return false
+  if (!force && state.loaded) return true
+  if ((tab === 'follow' || tab === 'friend') && !loggedIn.value) {
+    state.items = []
+    state.index = 0
+    state.cursor = 0
+    state.hasMore = false
+    state.loaded = true
+    state.error = ''
     return true
+  }
+  state.loading = true
+  state.error = ''
+  if (force) {
+    state.items = []
+    state.index = 0
+    state.cursor = 0
+    state.hasMore = true
+    state.loaded = false
+  }
+  try {
+    const page = await fetchTabPage(tab, true)
+    if (disposed) return false
+    state.items = page.items
+    state.index = 0
+    state.hasMore = page.hasMore
+    state.loaded = true
+    return page.items.length > 0
   } catch (error) {
-    if (!awemes.value.length) feedError.value = friendlyError(error, '加载推荐失败')
+    state.error = friendlyError(error, `加载${FEED_TAB_META[tab].label}失败`)
+    state.loaded = true
+    return false
+  } finally {
+    state.loading = false
+  }
+}
+
+async function doEnsureMore(): Promise<boolean> {
+  const tab = activeTab.value
+  const state = tabFeeds[tab]
+  if (!request || state.loadingMore || !state.hasMore) return false
+  if ((tab === 'follow' || tab === 'friend') && !loggedIn.value) return false
+  state.loadingMore = true
+  try {
+    const page = await fetchTabPage(tab, false)
+    if (disposed) return false
+    const additions = uniqueAdditions(state.items, page.items)
+    if (additions.length) state.items.push(...additions)
+    state.hasMore = page.hasMore && additions.length > 0
+    return additions.length > 0
+  } catch (error) {
+    if (!state.items.length) state.error = friendlyError(error, `加载${FEED_TAB_META[tab].label}失败`)
     else toast(friendlyError(error, '加载更多失败'), 'error')
     return false
   } finally {
-    loadingMore.value = false
+    state.loadingMore = false
   }
 }
 
@@ -1576,6 +1906,141 @@ function ensureMore(): Promise<boolean> {
     morePromise = null
   })
   return morePromise
+}
+
+async function activateTab(tab: DouyinFeedTab, options: { force?: boolean } = {}): Promise<void> {
+  if (overlayOpen.value) return
+  const force = Boolean(options.force)
+  const switching = tab !== activeTab.value
+  const state = tabFeeds[tab]
+  if (!switching && !force && state.loaded) return
+  if (switching || force) {
+    void persistWatch(true)
+    playToken += 1
+    await stopHandleOnly()
+    playState.value = 'idle'
+    currentTime.value = 0
+    duration.value = 0
+    descExpanded.value = false
+    if (switching) activeTab.value = tab
+    if (switching) hideContinueBar()
+  }
+  if (switching || force || !state.loaded) {
+    const ok = await loadTabFeed(tab, { force })
+    if (disposed || activeTab.value !== tab) return
+    if (!ok && state.error) {
+      syncPlayerControls()
+      syncDanmakuVisibility()
+      return
+    }
+  }
+  await nextTick()
+  if (disposed || activeTab.value !== tab) return
+  const target = state.items[state.index] || state.items[0]
+  if (target) {
+    state.index = Math.max(0, state.items.indexOf(target))
+    if (!props.pageActive) {
+      pendingActiveStart = true
+      syncPlayerControls()
+      syncDanmakuVisibility()
+      return
+    }
+    pendingActiveStart = false
+    await startPlayback(target)
+    if (state.items.length > 0 && state.index >= state.items.length - 3) void ensureMore()
+  } else {
+    pendingActiveStart = false
+    syncPlayerControls()
+    syncDanmakuVisibility()
+  }
+}
+
+function retryInitial(): void {
+  if (mixMode.value) {
+    resetMixState()
+  }
+  if (authorQueueMode.value) {
+    resetAuthorQueueState()
+  }
+  void activateTab(activeTab.value, { force: true })
+}
+
+function onFeedTabClick(tab: DouyinFeedTab): void {
+  if (Date.now() < tabClickSuppressUntil) return
+  if (mixMode.value || authorQueueMode.value) {
+    resetMixState()
+    resetAuthorQueueState()
+  }
+  if (tab === activeTab.value) {
+    void activateTab(tab, { force: true })
+    return
+  }
+  void activateTab(tab)
+}
+
+function reorderFeedTab(source: DouyinFeedTab, target: DouyinFeedTab): void {
+  if (source === target) return
+  const order = orderedTabs.value.map((item) => item.key)
+  const from = order.indexOf(source)
+  const to = order.indexOf(target)
+  if (from < 0 || to < 0) return
+  order.splice(from, 1)
+  order.splice(to, 0, source)
+  prefs.feedTabOrder = order
+  savePrefsSoon()
+}
+
+function onTabPointerDown(event: PointerEvent, tab: DouyinFeedTab): void {
+  if (event.button !== 0 || orderedTabs.value.length < 2) return
+  tabDragState = {
+    source: tab,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    dragging: false,
+  }
+  tabDropTarget.value = null
+  try {
+    ;(event.currentTarget as HTMLElement | null)?.setPointerCapture(event.pointerId)
+  } catch {
+    // Pointer capture is best-effort.
+  }
+}
+
+function onTabPointerMove(event: PointerEvent): void {
+  const drag = tabDragState
+  if (!drag || event.pointerId !== drag.pointerId) return
+  const dx = event.clientX - drag.startX
+  const dy = event.clientY - drag.startY
+  if (!drag.dragging) {
+    if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy)) return
+    drag.dragging = true
+    draggingTab.value = drag.source
+  }
+  const targetEl = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null
+  const target = targetEl?.closest<HTMLElement>('[data-dy-tab]')?.dataset.dyTab as
+    | DouyinFeedTab
+    | undefined
+  tabDropTarget.value = target && target !== drag.source ? target : null
+  event.preventDefault()
+}
+
+function onTabPointerUp(event: PointerEvent): void {
+  const drag = tabDragState
+  if (!drag || event.pointerId !== drag.pointerId) return
+  tabDragState = null
+  draggingTab.value = null
+  const target = tabDropTarget.value
+  tabDropTarget.value = null
+  if (!drag.dragging) return
+  tabClickSuppressUntil = Date.now() + 350
+  if (target && target !== drag.source) reorderFeedTab(drag.source, target)
+}
+
+function onTabPointerCancel(): void {
+  tabDragState = null
+  draggingTab.value = null
+  tabDropTarget.value = null
 }
 
 function detachHandleEvents(): void {
@@ -1602,25 +2067,42 @@ async function stopHandleOnly(): Promise<void> {
   }
 }
 
-function fallbackStreamFor(aweme: DouyinAweme, failedStreamId: string, attempted: string[]): DouyinStream | null {
-  const excluded = [...attempted, failedStreamId]
-  if (excluded.length >= aweme.streams.length) return null
-  return selectStream(aweme.streams, { exclude: excluded })
+function fallbackStreamFor(
+  aweme: DouyinAweme,
+  failedStreamId: string,
+  attempted: string[],
+): DouyinStream | null {
+  return selectFallbackStream(aweme, failedStreamId, attempted)
 }
 
 function tryFallbackPlayback(
   aweme: DouyinAweme,
   failedStreamId: string,
   attempted: string[],
+  uriQueue: string[] = [],
 ): boolean {
   const next = fallbackStreamFor(aweme, failedStreamId, attempted)
-  if (!next) return false
+  if (!next) {
+    if (failedStreamId === URI_FALLBACK_STREAM_ID && uriQueue.length) {
+      const [nextUrl, ...rest] = uriQueue
+      void startPlayback(aweme, {
+        startSec: currentTime.value,
+        attempted,
+        uriFallback: true,
+        uriUrl: nextUrl,
+        uriQueue: rest,
+      })
+      return true
+    }
+    return false
+  }
   const nextAttempted = [...attempted, failedStreamId]
-  toast(`当前清晰度播放失败，正在切换其它清晰度（${next.label}）重试…`, 'info')
+  const useUriFallback = next.id === URI_FALLBACK_STREAM_ID
   void startPlayback(aweme, {
     startSec: currentTime.value,
     attempted: nextAttempted,
     streamId: undefined,
+    uriFallback: useUriFallback,
   })
   return true
 }
@@ -1634,6 +2116,12 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, token: number): void {
       if (state !== 'playing' && state !== 'opening') bufferSpeedBps.value = 0
       if (state === 'playing' && playError.value) playError.value = ''
       if (state === 'paused' || state === 'ended') void persistWatch(true)
+      if (state === 'playing') {
+        scheduleNeighborPrefetch(150)
+        scheduleCoverRelease(COVER_MIN_HOLD_MS, token)
+      } else if (state === 'ended' || state === 'error' || state === 'idle') {
+        cancelNeighborPrefetch()
+      }
       syncPlayerControls()
     }),
   )
@@ -1663,10 +2151,16 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, token: number): void {
       if (
         attempt &&
         attempt.aweme.id === activeAweme.value?.id &&
-        tryFallbackPlayback(attempt.aweme, attempt.streamId, attempt.attempted)
+        tryFallbackPlayback(
+          attempt.aweme,
+          attempt.streamId,
+          attempt.attempted,
+          attempt.uriQueue,
+        )
       ) {
         return
       }
+      if (attempt) forgetUriFallbackCache(attempt.aweme.id)
       playState.value = 'error'
       playError.value = (failure as { message?: string })?.message || '播放失败，请稍后重试'
       toast(playError.value, 'error')
@@ -1675,38 +2169,127 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, token: number): void {
   handleOffs = offs
 }
 
-let activePlaybackAttempt: { aweme: DouyinAweme; streamId: string; attempted: string[] } | null = null
+let activePlaybackAttempt: {
+  aweme: DouyinAweme
+  streamId: string
+  attempted: string[]
+  uriQueue: string[]
+} | null = null
 
-function nextCandidateAweme(): DouyinAweme | null {
-  if (mixMode.value) return mixEpisodes.value[mixIndex.value + 1] || null
-  if (authorQueueMode.value) return authorQueuePosts.value[authorQueueIndex.value + 1] || null
-  return awemes.value[activeIndex.value + 1] || null
+/* ---------------- neighbor prefetch (next 3 videos, like hongguo) ---------------- */
+
+const NEIGHBOR_PREFETCH_COUNT = 3
+const NEIGHBOR_PREFETCH_DELAY_MS = 350
+const MEDIA_PREFETCH_RETRY_MS = 30_000
+let neighborPrefetchTimer: ReturnType<typeof setTimeout> | null = null
+let neighborPrefetchRound = 0
+const prefetchedMedia = new Set<string>()
+const prefetchFailedAt = new Map<string, number>()
+
+function cancelNeighborPrefetch(): void {
+  if (neighborPrefetchTimer) {
+    clearTimeout(neighborPrefetchTimer)
+    neighborPrefetchTimer = null
+  }
 }
 
-function prefetchNext(): void {
-  if (!vbox?.player || typeof vbox.player.prefetch !== 'function') return
-  const next = nextCandidateAweme()
-  if (!next || next.isImage) return
-  const stream = selectStream(next.streams, { preferredId: prefs.qualityId })
-  if (!stream) return
+function queueNeighborAwemes(count = NEIGHBOR_PREFETCH_COUNT): DouyinAweme[] {
+  const queue = feedQueue.value
+  const index = activeQueueIndex.value
+  if (!queue.length || index < 0) return []
+  return queue.slice(index + 1, index + 1 + count).filter(Boolean)
+}
+
+function prefetchNeighborCovers(items: DouyinAweme[]): void {
+  if (!vbox?.media || typeof vbox.media.prefetch !== 'function') return
+  const urls = items.map((item) => slideCover(item)).filter((url) => !!url)
+  if (!urls.length) return
+  void vbox.media
+    .prefetch(
+      urls.map((url) => ({ url })),
+      { concurrency: 3 },
+    )
+    .catch(() => {})
+}
+
+function prefetchNeighborMedia(url: string, item: DouyinAweme): void {
+  const host = vbox?.player
+  if (!host || typeof host.prefetch !== 'function' || !url) return
+  if (prefetchedMedia.has(url)) return
+  const failedAt = prefetchFailedAt.get(url) || 0
+  if (Date.now() - failedAt < MEDIA_PREFETCH_RETRY_MS) return
+  if (prefetchedMedia.size > 384) prefetchedMedia.clear()
+  prefetchedMedia.add(url)
   const source: VBoxPlaySource = {
-    url: stream.url,
-    title: next.desc ? next.desc.slice(0, 40) : '抖音视频',
+    url,
+    title: item.desc ? item.desc.slice(0, 40) : '抖音视频',
     referer: 'https://www.douyin.com/',
     userAgent: DOUYIN_UA,
   }
-  void vbox.player.prefetch(source).catch(() => {})
+  void host
+    .prefetch(source)
+    .then((started) => {
+      if (started) prefetchFailedAt.delete(url)
+      else {
+        prefetchedMedia.delete(url)
+        prefetchFailedAt.set(url, Date.now())
+      }
+    })
+    .catch(() => {
+      prefetchedMedia.delete(url)
+      prefetchFailedAt.set(url, Date.now())
+    })
+}
+
+async function warmNeighborAweme(item: DouyinAweme): Promise<void> {
+  if (!request || item.isImage || item.isLive) return
+  const stream = selectPlaybackStream(item, { preferredId: prefs.qualityId })
+  if (!stream) return
+  if (stream.id !== URI_FALLBACK_STREAM_ID) {
+    prefetchNeighborMedia(stream.url, item)
+    return
+  }
+  // Pre-resolve 1080p/720p/540p redirect targets so switching does not wait
+  // on redirect round-trips; result is cached by stream-resolver.
+  const candidates = await resolveUriFallbackStreamsCached(request, item)
+  if (disposed) return
+  if (candidates.length) prefetchNeighborMedia(candidates[0].url, item)
+}
+
+function scheduleNeighborPrefetch(delay = NEIGHBOR_PREFETCH_DELAY_MS): void {
+  cancelNeighborPrefetch()
+  if (disposed || !request) return
+  const neighbors = queueNeighborAwemes()
+  if (!neighbors.length) return
+  prefetchNeighborCovers(neighbors)
+  const token = playToken
+  const round = ++neighborPrefetchRound
+  neighborPrefetchTimer = setTimeout(() => {
+    neighborPrefetchTimer = null
+    if (disposed || token !== playToken || round !== neighborPrefetchRound) return
+    const active = activeAweme.value
+    if (active && !active.isImage && !active.isLive && playState.value !== 'playing') return
+    for (const item of queueNeighborAwemes()) void warmNeighborAweme(item)
+  }, Math.max(0, delay))
 }
 
 async function startPlayback(
   aweme: DouyinAweme,
-  options: { startSec?: number; streamId?: string; attempted?: string[] } = {},
+  options: {
+    startSec?: number
+    streamId?: string
+    attempted?: string[]
+    uriFallback?: boolean
+    uriUrl?: string
+    uriQueue?: string[]
+  } = {},
 ): Promise<void> {
   if (!vbox || !caps.player) {
     playError.value = '当前 VBox 不支持播放器能力'
     return
   }
   const token = ++playToken
+  beginCoverHold()
   activeImageIndex.value = 0
   descExpanded.value = false
   await stopHandleOnly()
@@ -1714,6 +2297,8 @@ async function startPlayback(
   playError.value = ''
   bufferSpeedBps.value = 0
   if (aweme.isImage) {
+    clearCoverReleaseTimer()
+    feedCoverHold.value = false
     activeStreamId.value = ''
     activePlaybackAttempt = null
     playState.value = 'idle'
@@ -1722,13 +2307,27 @@ async function startPlayback(
     danmakuItems.value = []
     syncDanmakuItems()
     syncPlayerControls()
+    scheduleNeighborPrefetch(150)
     return
   }
   const attempted = options.attempted ? [...options.attempted] : []
-  const stream = selectStream(aweme.streams, {
-    preferredId: options.streamId || prefs.qualityId,
-    exclude: attempted,
-  })
+  let uriQueue: string[] = options.uriQueue ? [...options.uriQueue] : []
+  let stream: DouyinStream | null = options.uriUrl
+    ? {
+        id: URI_FALLBACK_STREAM_ID,
+        label: '自动线路',
+        detail: '兼容播放线路',
+        url: options.uriUrl,
+        width: aweme.width,
+        height: aweme.height,
+        bitrate: 0,
+        codec: '',
+      }
+    : selectPlaybackStream(aweme, {
+        preferredId: options.streamId || prefs.qualityId,
+        exclude: attempted,
+        uriFallback: options.uriFallback,
+      })
   if (!stream) {
     activeStreamId.value = ''
     activePlaybackAttempt = null
@@ -1737,17 +2336,26 @@ async function startPlayback(
     syncPlayerControls()
     return
   }
-  activeStreamId.value = stream.id
-  activePlaybackAttempt = { aweme, streamId: stream.id, attempted }
   const startSec = Math.max(0, Number(options.startSec) || 0)
   playState.value = 'opening'
   currentTime.value = startSec
   duration.value = aweme.durationSec || 0
   syncPlayerControls()
+  if (!options.uriUrl && stream.id === URI_FALLBACK_STREAM_ID && request) {
+    const candidates = await resolveUriFallbackStreamsCached(request, aweme)
+    if (token !== playToken || disposed) return
+    if (candidates.length) {
+      stream = candidates[0]
+      uriQueue = candidates.slice(1).map((item) => item.url)
+    }
+  }
+  activeStreamId.value = stream.id
+  activePlaybackAttempt = { aweme, streamId: stream.id, attempted, uriQueue }
+  syncPlayerControls()
   const source: VBoxPlaySource = {
     url: stream.url,
-    title: aweme.desc ? aweme.desc.slice(0, 40) : '抖音视频',
-    referer: 'https://www.douyin.com/',
+    title: aweme.desc ? aweme.desc.slice(0, 40) : aweme.isLive ? '抖音直播' : '抖音视频',
+    referer: aweme.isLive ? 'https://live.douyin.com/' : 'https://www.douyin.com/',
     userAgent: DOUYIN_UA,
   }
   if (startSec > 0) source.startSec = startSec
@@ -1757,13 +2365,17 @@ async function startPlayback(
     rate: prefs.rate,
     fit: 'contain',
   }
-  if (caps.embed && caps.controls && screenEl.value) playOptions.element = screenEl.value
+  await nextTick()
+  if (token !== playToken || disposed) return
+  const screen = screenEl.value
+  if (caps.embed && caps.controls && screen) playOptions.element = screen
   let handle: VBoxPlaybackHandle
   try {
     handle = await vbox.player.play(source, playOptions)
   } catch (error) {
     if (token === playToken) {
-      if (tryFallbackPlayback(aweme, stream.id, attempted)) return
+      if (tryFallbackPlayback(aweme, stream.id, attempted, uriQueue)) return
+      forgetUriFallbackCache(aweme.id)
       playState.value = 'error'
       playError.value = friendlyError(error, '启动播放失败，请稍后重试')
       syncPlayerControls()
@@ -1777,12 +2389,13 @@ async function startPlayback(
   rawHandle = handle
   playState.value = handle.state || 'opening'
   attachHandleEvents(handle, token)
+  if (playState.value === 'playing') scheduleCoverRelease(COVER_MIN_HOLD_MS, token)
   syncPlayerControls()
   if (!props.pageActive) void handle.pause().catch(() => {})
   void loadDanmakuFor(aweme, token).then(() => {
     if (token === playToken) syncPlayerControls()
   })
-  prefetchNext()
+  scheduleNeighborPrefetch()
 }
 
 async function togglePlay(): Promise<void> {
@@ -1800,12 +2413,13 @@ async function togglePlay(): Promise<void> {
 }
 
 function switchTo(index: number): void {
-  const target = awemes.value[index]
+  const state = activeFeedState.value
+  const target = state.items[index]
   if (!target) return
   void persistWatch(true)
-  activeIndex.value = index
+  state.index = index
   void startPlayback(target)
-  if (index >= awemes.value.length - 3) void ensureMore()
+  if (index >= state.items.length - 3) void ensureMore()
 }
 
 async function nextVideo(auto = false): Promise<void> {
@@ -1818,16 +2432,17 @@ async function nextVideo(auto = false): Promise<void> {
     await stepAuthorQueue(1, auto)
     return
   }
-  if (activeIndex.value + 1 < awemes.value.length) {
-    switchTo(activeIndex.value + 1)
+  const state = activeFeedState.value
+  if (state.index + 1 < state.items.length) {
+    goToSlide(state.index + 1)
     return
   }
   const added = await ensureMore()
-  if (added && activeIndex.value + 1 < awemes.value.length) {
-    switchTo(activeIndex.value + 1)
+  if (added && state.index + 1 < state.items.length) {
+    goToSlide(state.index + 1)
     return
   }
-  if (!auto && awemes.value.length) toast('没有更多视频了', 'info')
+  if (!auto && state.items.length) toast('没有更多视频了', 'info')
 }
 
 function prevVideo(): void {
@@ -1841,39 +2456,14 @@ function prevVideo(): void {
     return
   }
   if (activeIndex.value > 0) {
-    switchTo(activeIndex.value - 1)
+    goToSlide(activeIndex.value - 1)
     return
   }
   toast('已经是第一个视频', 'info')
 }
 
 async function loadInitialFeed(): Promise<void> {
-  if (!feed) {
-    feedError.value = !caps.crypto
-      ? '当前 VBox 不支持 SDK 加密原语，无法生成抖音请求签名'
-      : '当前 VBox 缺少网络能力，无法加载抖音'
-    feedLoading.value = false
-    return
-  }
-  feedLoading.value = true
-  feedError.value = ''
-  try {
-    const items = await feed.next()
-    if (disposed) return
-    if (!items.length) {
-      feedError.value = '暂无推荐视频，请稍后重试'
-      return
-    }
-    awemes.value = items
-    activeIndex.value = 0
-    feedLoading.value = false
-    await nextTick()
-    void startPlayback(items[0])
-  } catch (error) {
-    feedError.value = friendlyError(error, '加载推荐视频失败')
-  } finally {
-    feedLoading.value = false
-  }
+  await activateTab('recommend')
 }
 
 async function openDeepLinkVideo(): Promise<void> {
@@ -1905,31 +2495,25 @@ async function openDeepLinkVideo(): Promise<void> {
   }
 }
 
-function retryInitial(): void {
-  if (!feed) return
-  void stopHandleOnly()
-  resetMixState()
-  resetAuthorQueueState()
-  feed.reset()
-  awemes.value = []
-  activeIndex.value = 0
-  void loadInitialFeed()
-}
-
 function insertAndPlay(aweme: DouyinAweme, startSec = 0): void {
   void persistWatch(true)
   if (mixMode.value) resetMixState()
   if (authorQueueMode.value) resetAuthorQueueState()
-  const existingIndex = awemes.value.findIndex((item) => item.id === aweme.id)
+  const tab: DouyinFeedTab = activeTab.value === 'live' ? 'recommend' : activeTab.value
+  if (tab !== activeTab.value) activeTab.value = tab
+  const state = tabFeeds[tab]
+  const existingIndex = state.items.findIndex((item) => item.id === aweme.id)
   if (existingIndex >= 0) {
-    activeIndex.value = existingIndex
-    void startPlayback(awemes.value[existingIndex], { startSec })
+    state.index = existingIndex
+    void startPlayback(state.items[existingIndex], { startSec })
     return
   }
-  const insertAt = awemes.value.length ? Math.min(activeIndex.value + 1, awemes.value.length) : 0
-  awemes.value.splice(insertAt, 0, aweme)
-  feed?.markSeen(aweme.id)
-  activeIndex.value = insertAt
+  const insertAt = state.items.length
+    ? Math.min(state.index + 1, state.items.length)
+    : 0
+  state.items.splice(insertAt, 0, aweme)
+  if (tab === 'recommend') feed?.markSeen(aweme.id)
+  state.index = insertAt
   void nextTick().then(() => startPlayback(aweme, { startSec }))
 }
 
@@ -1940,7 +2524,7 @@ let watchSaveInFlight = false
 
 async function persistWatch(force = false): Promise<void> {
   const aweme = activeAweme.value
-  if (!aweme || !rawHandle) return
+  if (!aweme || !rawHandle || aweme.isLive) return
   const now = Date.now()
   if (!force && now - lastWatchSave < 5000) return
   if (watchSaveInFlight) return
@@ -1949,16 +2533,22 @@ async function persistWatch(force = false): Promise<void> {
   if (time <= 1 || !total) return
   lastWatchSave = now
   watchSaveInFlight = true
+  const record: WatchRecord = {
+    id: aweme.id,
+    desc: aweme.desc,
+    authorName: aweme.author.nickname,
+    authorAvatar: aweme.author.avatar,
+    cover: aweme.cover,
+    positionSec: Math.round(time),
+    durationSec: Math.round(total),
+    updatedAt: now,
+  }
   try {
-    await saveWatchRecord({
-      id: aweme.id,
-      desc: aweme.desc,
-      authorName: aweme.author.nickname,
-      authorAvatar: aweme.author.avatar,
-      cover: aweme.cover,
-      positionSec: Math.round(time),
-      durationSec: Math.round(total),
-    })
+    await saveWatchRecord(record)
+    historyRecords.value = [
+      record,
+      ...historyRecords.value.filter((item) => item.id !== record.id),
+    ].slice(0, 24)
     if (caps.library && vbox?.history?.record) {
       await vbox.history
         .record({
@@ -1989,9 +2579,15 @@ async function refreshHistory(): Promise<void> {
 }
 
 async function openHistory(): Promise<void> {
+  hideContinueBar()
   historyOpen.value = true
   historyTab.value = 'watch'
   await Promise.all([refreshHistory(), loadFavorites()])
+}
+
+function openHistoryTab(tab: 'watch' | 'favorite'): void {
+  historyTab.value = tab
+  if (tab === 'favorite') void loadFavorites()
 }
 
 async function removeHistoryItem(record: WatchRecord): Promise<void> {
@@ -2014,9 +2610,81 @@ const continueRecords = computed(() => {
     .slice(0, 6)
 })
 
+const displayContinueRecords = computed(() =>
+  detailModeActive.value ? [] : continueRecords.value,
+)
+const hasContinueRecords = computed(() => displayContinueRecords.value.length > 0)
+const showContinueBar = computed(() => continueOpen.value && hasContinueRecords.value)
+
+function clearContinueHideTimer(): void {
+  if (continueHideTimer !== null) {
+    clearTimeout(continueHideTimer)
+    continueHideTimer = null
+  }
+}
+
+function scheduleContinueHide(delay = CONTINUE_AUTO_HIDE_MS): void {
+  clearContinueHideTimer()
+  continueHideTimer = setTimeout(() => {
+    continueHideTimer = null
+    continueOpen.value = false
+  }, delay)
+}
+
+function onContinueActivity(): void {
+  if (!continueOpen.value) return
+  const now = Date.now()
+  if (now - lastContinueActivityAt < 120) return
+  lastContinueActivityAt = now
+  scheduleContinueHide()
+}
+
+function bindContinueActivity(active: boolean): void {
+  if (typeof window === 'undefined' || active === continueActivityBound) return
+  continueActivityBound = active
+  if (active) {
+    window.addEventListener('pointermove', onContinueActivity, { passive: true })
+    window.addEventListener('pointerdown', onContinueActivity, { passive: true })
+    window.addEventListener('wheel', onContinueActivity, { passive: true })
+    window.addEventListener('keydown', onContinueActivity)
+    window.addEventListener('touchstart', onContinueActivity, { passive: true })
+  } else {
+    window.removeEventListener('pointermove', onContinueActivity)
+    window.removeEventListener('pointerdown', onContinueActivity)
+    window.removeEventListener('wheel', onContinueActivity)
+    window.removeEventListener('keydown', onContinueActivity)
+    window.removeEventListener('touchstart', onContinueActivity)
+  }
+}
+
+function hideContinueBar(): void {
+  clearContinueHideTimer()
+  continueOpen.value = false
+}
+
+function openContinueBar(): void {
+  if (!hasContinueRecords.value || detailModeActive.value) return
+  continueOpen.value = true
+  lastContinueActivityAt = 0
+  scheduleContinueHide()
+}
+
+function maybeAutoShowContinue(): void {
+  if (continueAutoShown || !props.pageActive || detailModeActive.value) return
+  if (!hasContinueRecords.value) return
+  continueAutoShown = true
+  openContinueBar()
+}
+
+function onContinueResume(record: WatchRecord): void {
+  hideContinueBar()
+  void selectHistory(record)
+}
+
 async function selectHistory(record: WatchRecord): Promise<void> {
   if (!request) return
   historyOpen.value = false
+  hideContinueBar()
   toast('正在打开最近观看的视频…', 'info')
   try {
     const aweme = await loadShareDetail(request, record.id)
@@ -2034,7 +2702,100 @@ async function selectHistory(record: WatchRecord): Promise<void> {
 async function clearHistory(): Promise<void> {
   await clearWatchRecords()
   historyRecords.value = []
+  hideContinueBar()
   toast('最近观看已清空', 'info')
+}
+
+const watchPosters = computed<VideoPosterItem[]>(() =>
+  historyRecords.value.map((record) => {
+    const pct =
+      record.durationSec > 0
+        ? Math.max(0, Math.min(100, Math.round((record.positionSec / record.durationSec) * 100)))
+        : 0
+    const progressText =
+      record.durationSec > 0
+        ? `${formatClock(record.positionSec)} / ${formatClock(record.durationSec)}`
+        : formatClock(record.positionSec)
+    return {
+      id: record.id,
+      title: record.desc || '无标题作品',
+      cover: record.cover,
+      subtitle: `@${record.authorName || '抖音用户'} · 已看 ${progressText}`,
+      description: record.updatedAt ? `观看于 ${formatRelativeTime(record.updatedAt)}` : undefined,
+      progress: pct,
+      badge: pct > 0 ? `${pct}%` : null,
+      hint: `继续观看 ${record.desc || '作品'}`,
+    }
+  }),
+)
+
+const favoritePosters = computed<VideoPosterItem[]>(() =>
+  favoriteItems.value.map((item) => ({
+    id: item.id,
+    title: item.name || '抖音收藏',
+    cover: item.cover || '',
+    subtitle: item.remark || item.area || '抖音收藏',
+    description: item.createdAt ? `收藏于 ${formatRelativeTime(item.createdAt)}` : undefined,
+    hint: `播放 ${item.name || '收藏视频'}`,
+  })),
+)
+
+function openWatchPoster(item: VideoPosterItem): void {
+  const record = historyRecords.value.find((row) => row.id === item.id)
+  if (record) void selectHistory(record)
+}
+
+function deleteWatchPoster(item: VideoPosterItem): void {
+  const record = historyRecords.value.find((row) => row.id === item.id)
+  if (record) void removeHistoryItem(record)
+}
+
+function openFavoritePoster(item: VideoPosterItem): void {
+  const favorite = favoriteItems.value.find((row) => row.id === item.id)
+  if (favorite) void openFavoriteItem(favorite)
+}
+
+function deleteFavoritePoster(item: VideoPosterItem): void {
+  const favorite = favoriteItems.value.find((row) => row.id === item.id)
+  if (favorite) void removeFavoriteItem(favorite)
+}
+
+/* ---------------- mine (own Douyin profile) ---------------- */
+
+function openMine(): void {
+  hideContinueBar()
+  mineOpen.value = true
+  void refreshAuthStatus()
+  void loadFavorites()
+}
+
+function closeMine(): void {
+  if (!mineOpen.value) return
+  mineOpen.value = false
+  if (
+    !activeFeedState.value.loaded &&
+    activeTab.value !== 'recommend' &&
+    !mixMode.value &&
+    !authorQueueMode.value
+  ) {
+    void activateTab(activeTab.value, { force: true })
+  }
+}
+
+function onPlayOwnPost(payload: DouyinAuthorPlayback): void {
+  autoPausedByMine = false
+  mineOpen.value = false
+  onPlayAuthorPost(payload)
+}
+
+function onOpenFavoriteFromMine(item: VBoxFavoriteItem): void {
+  autoPausedByMine = false
+  mineOpen.value = false
+  void openFavoriteItem(item)
+}
+
+function onRemoveFavoriteFromMine(item: VBoxFavoriteItem): void {
+  void removeFavoriteItem(item)
 }
 
 /* ---------------- overlays ---------------- */
@@ -2109,6 +2870,10 @@ function onSelectSearchAweme(aweme: DouyinAweme): void {
 }
 
 function closeOverlays(): void {
+  if (mineOpen.value) {
+    closeMine()
+    return
+  }
   if (authorOpen.value) {
     authorOpen.value = false
     return
@@ -2222,63 +2987,316 @@ async function onLikeClick(): Promise<void> {
   }
 }
 
-/* ---------------- gestures / keyboard ---------------- */
+/* ---------------- vertical swipe feed (mirrors hongguo) ---------------- */
 
-let wheelLockedAt = 0
-function onWheel(event: WheelEvent): void {
-  if (overlayOpen.value) return
-  if (Math.abs(event.deltaY) < 16) return
-  const now = Date.now()
-  if (now - wheelLockedAt < 550) {
-    event.preventDefault()
-    return
-  }
-  wheelLockedAt = now
-  event.preventDefault()
-  if (event.deltaY > 0) void nextVideo()
-  else prevVideo()
-}
-
-let pointerStartY = 0
-let pointerStartX = 0
-let pointerActive = false
-let pointerId: number | null = null
+const FEED_DRAG_AXIS_PX = 8
+const FEED_DRAG_THRESHOLD_PX = 6
+let wheelLockUntil = 0
+let feedScrollTimer: ReturnType<typeof setTimeout> | null = null
+let feedSnapTimer: ReturnType<typeof setTimeout> | null = null
+let feedSmoothScrollTarget = -1
+let feedSmoothScrollUntil = 0
+let feedDragging = false
+let feedDragMoved = false
+let feedDragAxis: 'none' | 'x' | 'y' = 'none'
+let feedDragStartX = 0
+let feedDragStartY = 0
+let feedDragStartScroll = 0
+let feedDragPointerId = -1
 let suppressStageClickUntil = 0
 
-function isInteractiveTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false
-  return !!target.closest('button, a, input, textarea, select, [data-dy-no-swipe]')
+function feedWrap(): HTMLElement | null {
+  return feedScrollRef.value?.wrapRef ?? null
 }
 
-function onPointerDown(event: PointerEvent): void {
-  if (overlayOpen.value || event.button !== 0 || isInteractiveTarget(event.target)) return
-  pointerId = event.pointerId
-  pointerStartY = event.clientY
-  pointerStartX = event.clientX
-  pointerActive = true
+function clearFeedScrollTimer(): void {
+  if (feedScrollTimer) {
+    clearTimeout(feedScrollTimer)
+    feedScrollTimer = null
+  }
 }
 
-function onPointerUp(event: PointerEvent): void {
-  if (!pointerActive || event.pointerId !== pointerId) return
-  pointerActive = false
-  pointerId = null
-  const dy = event.clientY - pointerStartY
-  const dx = event.clientX - pointerStartX
-  if (activeAweme.value?.isImage && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-    suppressStageClickUntil = Date.now() + 350
-    cycleImage(dx < 0 ? 1 : -1)
+function clearFeedSnapTimer(): void {
+  if (feedSnapTimer) {
+    clearTimeout(feedSnapTimer)
+    feedSnapTimer = null
+  }
+}
+
+function markFeedSnapping(wrap: HTMLElement): void {
+  clearFeedSnapTimer()
+  wrap.classList.add('is-snapping')
+  feedSnapTimer = setTimeout(() => {
+    feedSnapTimer = null
+    wrap.classList.remove('is-snapping')
+  }, 520)
+}
+
+function scrollToSlide(index: number, smooth = false): void {
+  const wrap = feedWrap()
+  if (!wrap) return
+  const queue = feedQueue.value
+  if (!queue.length) return
+  const height = wrap.clientHeight
+  if (height <= 0) return
+  const clamped = Math.max(0, Math.min(queue.length - 1, index))
+  const top = clamped * height
+  if (smooth) {
+    feedSmoothScrollTarget = clamped
+    feedSmoothScrollUntil = Date.now() + 700
+    markFeedSnapping(wrap)
+  } else if (feedSmoothScrollTarget === clamped || Date.now() >= feedSmoothScrollUntil) {
+    feedSmoothScrollTarget = -1
+  }
+  if (Math.abs(wrap.scrollTop - top) <= 1) return
+  wrap.scrollTo({
+    top,
+    behavior: smooth ? 'smooth' : 'auto',
+  })
+}
+
+function maybeLoadMoreAt(index: number): void {
+  const queue = feedQueue.value
+  if (!queue.length) return
+  if (mixMode.value) {
+    if (index >= queue.length - 2 && mixHasMore.value && !mixLoadingMore.value) {
+      void loadMoreMix()
+    }
     return
   }
-  if (Math.abs(dy) > 70 && Math.abs(dy) > Math.abs(dx) * 1.2) {
-    suppressStageClickUntil = Date.now() + 350
-    if (dy < 0) void nextVideo()
-    else prevVideo()
+  if (authorQueueMode.value) {
+    if (
+      index >= queue.length - 2 &&
+      authorQueueHasMore.value &&
+      !authorQueueRestricted.value &&
+      !authorQueueLoadingMore.value
+    ) {
+      void loadMoreAuthorPosts()
+    }
+    return
+  }
+  if (index >= queue.length - 3) void ensureMore()
+}
+
+function activateQueueIndex(index: number): void {
+  if (mixMode.value) {
+    selectMixEpisode(index)
+    return
+  }
+  if (authorQueueMode.value) {
+    selectAuthorPost(index)
+    return
+  }
+  switchTo(index)
+}
+
+function syncSlideFromScroll(forcedIndex?: number): void {
+  if (disposed || feedDragging) return
+  const wrap = feedWrap()
+  const queue = feedQueue.value
+  if (!wrap || !queue.length) return
+  const height = Math.max(1, wrap.clientHeight)
+  const raw = forcedIndex === undefined ? Math.round(wrap.scrollTop / height) : forcedIndex
+  const index = Math.max(0, Math.min(queue.length - 1, raw))
+  maybeLoadMoreAt(index)
+  if (index !== activeQueueIndex.value) {
+    activateQueueIndex(index)
+  } else if (feedCoverHold.value && playState.value !== 'opening') {
+    // 回到原页：当前句柄一直在播放，封面保持约 100ms 后直接揭幕，不重新打开视频。
+    scheduleCoverRelease(COVER_MIN_HOLD_MS)
   }
 }
 
-function onPointerCancel(): void {
-  pointerActive = false
-  pointerId = null
+function onFeedScroll(): void {
+  beginCoverHold()
+  clearFeedScrollTimer()
+  feedScrollTimer = setTimeout(() => {
+    feedScrollTimer = null
+    syncSlideFromScroll()
+  }, 140)
+}
+
+function goToSlide(index: number): void {
+  const queue = feedQueue.value
+  if (!queue.length) return
+  const target = Math.max(0, Math.min(queue.length - 1, index))
+  wheelLockUntil = Date.now() + 460
+  maybeLoadMoreAt(target)
+  if (target === activeQueueIndex.value) return
+  beginCoverHold()
+  scrollToSlide(target, true)
+}
+
+function isInteractiveFeedTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return !!target.closest(
+    'button, a, input, textarea, select, label, [role="button"], [role="slider"], [data-dy-no-swipe]',
+  )
+}
+
+function onFeedPointerDown(event: PointerEvent): void {
+  if (overlayOpen.value) return
+  if (event.pointerType !== 'mouse' || event.button !== 0) return
+  if (isInteractiveFeedTarget(event.target)) return
+  const wrap = feedWrap()
+  const content = feedViewport.value
+  if (!wrap || !content) return
+  clearFeedScrollTimer()
+  clearFeedSnapTimer()
+  wrap.classList.remove('is-snapping')
+  feedDragging = true
+  feedDragMoved = false
+  feedDragAxis = 'none'
+  feedDragStartX = event.clientX
+  feedDragStartY = event.clientY
+  feedDragStartScroll = wrap.scrollTop
+  feedDragPointerId = event.pointerId
+  wrap.classList.add('is-dragging')
+  content.classList.add('is-dragging')
+  try {
+    content.setPointerCapture(event.pointerId)
+  } catch {
+    // Pointer capture unavailable.
+  }
+}
+
+function onFeedPointerMove(event: PointerEvent): void {
+  if (!feedDragging || event.pointerId !== feedDragPointerId) return
+  const dx = event.clientX - feedDragStartX
+  const dy = event.clientY - feedDragStartY
+  if (feedDragAxis === 'none') {
+    if (Math.abs(dx) < FEED_DRAG_AXIS_PX && Math.abs(dy) < FEED_DRAG_AXIS_PX) return
+    feedDragAxis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+  }
+  if (feedDragAxis === 'x') {
+    if (Math.abs(dx) > FEED_DRAG_THRESHOLD_PX) feedDragMoved = true
+    return
+  }
+  const wrap = feedWrap()
+  if (!wrap) return
+  beginCoverHold()
+  if (Math.abs(dy) > FEED_DRAG_THRESHOLD_PX) feedDragMoved = true
+  wrap.scrollTop = feedDragStartScroll - dy
+}
+
+function snapFeedAfterDrag(index: number, wrap: HTMLElement, fromScrollTop: number): void {
+  const queue = feedQueue.value
+  if (!queue.length) return
+  const clamped = Math.max(0, Math.min(queue.length - 1, index))
+  const height = Math.max(1, wrap.clientHeight)
+  const top = clamped * height
+  const alreadyThere = Math.abs(fromScrollTop - top) <= 1
+  const sameItem = clamped === activeQueueIndex.value
+  wheelLockUntil = Date.now() + 360
+  scrollToSlide(clamped, true)
+  if (alreadyThere || !sameItem) {
+    clearFeedScrollTimer()
+    syncSlideFromScroll(clamped)
+    return
+  }
+  // 回弹到原视频：先播完返回动画，再安排封面淡出，避免动画途中提前露出固定视频层。
+  let settled = false
+  let fallbackTimer = 0
+  const settle = (): void => {
+    if (settled) return
+    settled = true
+    window.clearTimeout(fallbackTimer)
+    wrap.removeEventListener('scrollend', settle)
+    if (feedDragging) return
+    clearFeedScrollTimer()
+    syncSlideFromScroll(clamped)
+  }
+  fallbackTimer = window.setTimeout(settle, 480)
+  try {
+    wrap.addEventListener('scrollend', settle, { once: true })
+  } catch {
+    // Older Chromium without scrollend falls back to the timeout above.
+  }
+}
+
+function onFeedPointerUp(event: PointerEvent): void {
+  if (!feedDragging || event.pointerId !== feedDragPointerId) return
+  const wrap = feedWrap()
+  const content = feedViewport.value
+  const dx = event.clientX - feedDragStartX
+  const axis = feedDragAxis
+  const moved = feedDragMoved
+  // 必须在移除 is-dragging 之前记录滚动位置：否则 scroll-snap 会先瞬间吸回。
+  const fromScrollTop = wrap ? wrap.scrollTop : 0
+  const queue = feedQueue.value
+  const willSnap = axis === 'y' && moved && !!wrap && queue.length > 0
+  if (willSnap) markFeedSnapping(wrap)
+  feedDragging = false
+  feedDragMoved = false
+  feedDragAxis = 'none'
+  feedDragPointerId = -1
+  wrap?.classList.remove('is-dragging')
+  content?.classList.remove('is-dragging')
+  try {
+    content?.releasePointerCapture(event.pointerId)
+  } catch {
+    // No capture to release.
+  }
+  if (axis === 'x') {
+    if (moved) suppressStageClickUntil = Date.now() + 320
+    if (activeAweme.value?.isImage && Math.abs(dx) > 60) {
+      cycleImage(dx < 0 ? 1 : -1)
+    }
+    return
+  }
+  if (axis !== 'y' || !wrap) return
+  if (moved) suppressStageClickUntil = Date.now() + 320
+  if (!moved || !willSnap) return
+  const height = Math.max(1, wrap.clientHeight)
+  const index = Math.max(
+    0,
+    Math.min(queue.length - 1, Math.round(fromScrollTop / height)),
+  )
+  snapFeedAfterDrag(index, wrap, fromScrollTop)
+}
+
+function onFeedPointerCancel(event: PointerEvent): void {
+  if (!feedDragging || event.pointerId !== feedDragPointerId) return
+  const wrap = feedWrap()
+  const content = feedViewport.value
+  const fromScrollTop = wrap ? wrap.scrollTop : 0
+  const queue = feedQueue.value
+  const willSnap = !!wrap && queue.length > 0
+  if (willSnap) markFeedSnapping(wrap)
+  feedDragging = false
+  feedDragMoved = false
+  feedDragAxis = 'none'
+  feedDragPointerId = -1
+  wrap?.classList.remove('is-dragging')
+  content?.classList.remove('is-dragging')
+  try {
+    content?.releasePointerCapture(event.pointerId)
+  } catch {
+    // No capture to release.
+  }
+  if (!willSnap) return
+  const height = Math.max(1, wrap.clientHeight)
+  const index = Math.max(
+    0,
+    Math.min(queue.length - 1, Math.round(fromScrollTop / height)),
+  )
+  snapFeedAfterDrag(index, wrap, fromScrollTop)
+}
+
+function onWheel(event: WheelEvent): void {
+  if (overlayOpen.value) return
+  if (
+    event.target instanceof Element &&
+    event.target.closest('.dy-continue-rail, .dy-mix-strip, [data-dy-no-swipe]')
+  ) {
+    return
+  }
+  if (!event.deltaY || Math.abs(event.deltaY) < 4) return
+  event.preventDefault()
+  if (Date.now() < wheelLockUntil) return
+  wheelLockUntil = Date.now() + 460
+  if (event.deltaY > 0) void nextVideo()
+  else prevVideo()
 }
 
 function onStageClick(): void {
@@ -2390,10 +3408,15 @@ watch(
   () => props.pageActive,
   (active) => {
     if (!active) {
+      hideContinueBar()
       if (playState.value === 'playing' && rawHandle) {
         autoPausedByHide = true
         void rawHandle.pause().catch(() => {})
       }
+    } else if (pendingActiveStart) {
+      pendingActiveStart = false
+      const target = activeAweme.value
+      if (target && !rawHandle) void startPlayback(target)
     } else if (autoPausedByHide) {
       autoPausedByHide = false
       if (rawHandle && playState.value === 'paused') {
@@ -2405,6 +3428,43 @@ watch(
   },
 )
 
+watch(mineOpen, (open) => {
+  if (open) {
+    if (playState.value === 'playing' && rawHandle) {
+      autoPausedByMine = true
+      void rawHandle.pause().catch(() => {})
+    }
+  } else if (autoPausedByMine) {
+    autoPausedByMine = false
+    if (rawHandle) void rawHandle.play().catch(() => {})
+  }
+  syncPlayerControls()
+  syncDanmakuVisibility()
+})
+
+watch(continueOpen, (open) => {
+  bindContinueActivity(open)
+  if (open) scheduleContinueHide()
+  else clearContinueHideTimer()
+})
+
+watch(hasContinueRecords, (has) => {
+  if (!has) hideContinueBar()
+})
+
+watch(detailModeActive, (detail) => {
+  if (detail) hideContinueBar()
+})
+
+watch(loggedIn, () => {
+  if (activeTab.value !== 'follow' && activeTab.value !== 'friend') return
+  if (mineOpen.value) {
+    tabFeeds[activeTab.value].loaded = false
+    return
+  }
+  void activateTab(activeTab.value, { force: true })
+})
+
 watch(
   () => props.pageActive && detailModeActive.value,
   (active) => {
@@ -2412,6 +3472,31 @@ watch(
     else stopHudClock()
   },
   { immediate: true },
+)
+
+// Keep the slide scroller aligned with programmatic index/queue changes
+// (tab switch, history/search insert, entering/exiting mix or author queue).
+watch(
+  () => [
+    activeTab.value,
+    queueModeKey.value,
+    activeQueueIndex.value,
+    activeAweme.value?.id || '',
+    feedQueue.value.length,
+  ] as const,
+  () => {
+    void nextTick(() => {
+      if (disposed) return
+      const wrap = feedWrap()
+      if (!wrap) return
+      const height = wrap.clientHeight
+      if (height <= 0) return
+      const target = activeQueueIndex.value
+      if (target === feedSmoothScrollTarget && Date.now() < feedSmoothScrollUntil) return
+      const desired = target * height
+      if (Math.abs(wrap.scrollTop - desired) > 3) scrollToSlide(target, false)
+    })
+  },
 )
 
 onMounted(async () => {
@@ -2424,7 +3509,7 @@ onMounted(async () => {
   mountDanmakuOverlay()
   initDownloadWatch()
   void loadFavorites()
-  void refreshHistory()
+  void refreshHistory().then(() => maybeAutoShowContinue())
   void refreshHot(false)
   void loadInitialFeed()
   void openDeepLinkVideo()
@@ -2466,6 +3551,12 @@ onBeforeUnmount(() => {
     stopDownloadWatch = null
   }
   void savePrefs({ ...prefs, danmakuStyle: { ...danmakuStyle } })
+  cancelNeighborPrefetch()
+  clearCoverReleaseTimer()
+  clearFeedScrollTimer()
+  clearFeedSnapTimer()
+  clearContinueHideTimer()
+  bindContinueActivity(false)
   unmountPlayerControls()
   unmountDanmakuOverlay()
   stopHudClock()
@@ -2478,30 +3569,58 @@ onBeforeUnmount(() => {
     class="dy-home vbox-video-stage"
     :class="{ 'is-ui-hidden': uiHidden }"
     @wheel="onWheel"
-    @pointerdown="onPointerDown"
-    @pointerup="onPointerUp"
-    @pointercancel="onPointerCancel"
   >
-    <div
-      ref="screenEl"
-      class="dy-video-surface"
-      aria-hidden="true"
-      @click="onStageClick"
-    ></div>
-
-    <div
-      v-if="!activeAweme || activeAweme.isImage"
-      class="dy-poster"
-      @click="onStageClick"
-    >
-      <MediaCover v-if="posterSrc" :src="posterSrc" :alt="activeAweme?.desc || '抖音作品'" fill />
-    </div>
-
-    <div class="dy-stage-shade vbox-video-scrim" aria-hidden="true"></div>
+    <div ref="screenEl" class="dy-feed-screen" aria-hidden="true"></div>
+    <ElScrollbar ref="feedScrollRef" class="dy-feed-scroll" @scroll="onFeedScroll">
+      <div
+        ref="feedViewport"
+        class="dy-feed-viewport"
+        tabindex="0"
+        aria-label="上下滑动切换视频，点击画面暂停或继续播放"
+        @click="onStageClick"
+        @pointerdown="onFeedPointerDown"
+        @pointermove="onFeedPointerMove"
+        @pointerup="onFeedPointerUp"
+        @pointercancel="onFeedPointerCancel"
+      >
+        <section
+          v-for="(item, index) in feedQueue"
+          :key="item.id"
+          class="dy-feed-slide"
+          :class="{
+            'is-active': index === activeQueueIndex,
+            'is-playing': index === activeQueueIndex && playState === 'playing',
+            'is-paused': index === activeQueueIndex && playState === 'paused',
+          }"
+        >
+          <div
+            v-if="index === activeQueueIndex || Math.abs(index - activeQueueIndex) <= 4"
+            class="dy-feed-poster"
+            :class="{
+              'is-image': item.isImage,
+              'is-hidden':
+                index === activeQueueIndex &&
+                !item.isImage &&
+                !feedCoverHold &&
+                videoVisible,
+            }"
+          >
+            <MediaCover
+              :src="
+                index === activeQueueIndex && item.isImage ? posterSrc : slideCover(item)
+              "
+              :alt="item.desc || item.author.nickname || '抖音作品'"
+              fill
+            />
+          </div>
+          <div class="dy-feed-scrim vbox-video-scrim" aria-hidden="true"></div>
+        </section>
+      </div>
+    </ElScrollbar>
 
     <div v-if="feedError && !activeAweme" class="dy-center-state is-error">
       <AppIcon name="alert" :size="28" />
-      <strong>推荐加载失败</strong>
+      <strong>{{ activeTabLabel }}加载失败</strong>
       <span>{{ feedError }}</span>
       <button class="dy-primary-btn vbox-btn vbox-btn--primary" type="button" @click="retryInitial">重试</button>
     </div>
@@ -2517,16 +3636,33 @@ onBeforeUnmount(() => {
         重试播放
       </button>
     </div>
-    <button
-      v-else-if="showCenterPlay"
-      class="dy-center-play"
-      type="button"
-      aria-label="播放"
-      @click="togglePlay"
-    >
-      <AppIcon name="play" :size="34" />
-    </button>
-
+    <div v-else-if="!activeAweme && activeFeedLoaded" class="dy-center-state is-empty">
+      <AppIcon :name="tabNeedsLogin ? 'user' : 'clapperboard'" :size="28" />
+      <strong>{{ tabNeedsLogin ? `登录后查看${activeTabLabel}` : `暂无${activeTabLabel}内容` }}</strong>
+      <span>
+        {{
+          tabNeedsLogin
+            ? `登录抖音账号后可在这里浏览${activeTabLabel}动态。`
+            : `暂时没有可加载的${activeTabLabel}内容，点击刷新重试。`
+        }}
+      </span>
+      <button
+        v-if="tabNeedsLogin"
+        class="dy-primary-btn vbox-btn vbox-btn--primary"
+        type="button"
+        @click="openLogin"
+      >
+        去登录
+      </button>
+      <button
+        v-else
+        class="dy-primary-btn vbox-btn vbox-btn--primary"
+        type="button"
+        @click="retryInitial"
+      >
+        刷新
+      </button>
+    </div>
     <VideoBuffering :show="showBufferingOverlay" :label="bufferingLabel" />
 
     <div
@@ -2539,7 +3675,7 @@ onBeforeUnmount(() => {
 
     <header
       class="dy-topbar vbox-video-topbar"
-      :class="{ 'is-detail-mode': detailModeActive, 'is-hidden': uiHidden }"
+      :class="{ 'is-detail-mode': detailModeActive }"
       data-vbox-controls-hover
     >
       <template v-if="mixMode && mixDetail">
@@ -2591,64 +3727,62 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <template v-else>
-        <div class="dy-brand">
-          <span class="dy-brand-name">抖音</span>
-        </div>
-        <nav class="dy-top-actions vbox-toolbar" role="group" aria-label="快捷操作">
-          <button class="dy-top-icon-btn vbox-icon-btn" type="button" aria-label="刷新推荐" title="刷新推荐" @click="retryInitial">
-            <AppIcon name="refresh" :size="20" />
+        <nav class="dy-feed-tabs vbox-segmented" role="tablist" aria-label="抖音频道">
+          <button
+            v-for="tab in orderedTabs"
+            :key="tab.key"
+            type="button"
+            role="tab"
+            class="dy-feed-tab vbox-segmented__item"
+            :class="{
+              'is-active': activeTab === tab.key,
+              'is-dragging': draggingTab === tab.key,
+              'is-drop-target': tabDropTarget === tab.key,
+            }"
+            :aria-selected="activeTab === tab.key"
+            :data-dy-tab="tab.key"
+            draggable="false"
+            :title="`${tab.label}：点击切换，再次点击刷新；拖动可调整顺序`"
+            @click="onFeedTabClick(tab.key)"
+            @pointerdown="onTabPointerDown($event, tab.key)"
+            @pointermove="onTabPointerMove"
+            @pointerup="onTabPointerUp"
+            @pointercancel="onTabPointerCancel"
+          >
+            {{ tab.label }}
           </button>
+        </nav>
+        <nav class="dy-top-actions vbox-toolbar" role="group" aria-label="快捷操作">
           <button class="dy-top-icon-btn vbox-icon-btn" type="button" aria-label="热榜与搜索" title="热榜 · 搜索" @click="openSearch">
             <AppIcon name="search" :size="20" />
           </button>
           <button class="dy-top-icon-btn vbox-icon-btn" type="button" aria-label="解析抖音链接" title="解析链接" @click="openPaste">
             <AppIcon name="copy" :size="20" />
           </button>
-          <button class="dy-top-icon-btn vbox-icon-btn" type="button" aria-label="最近观看" title="最近观看" @click="openHistory">
+          <button class="dy-top-icon-btn vbox-icon-btn" type="button" aria-label="最近观看" title="最近观看与收藏" @click="openHistory">
             <AppIcon name="history" :size="20" />
           </button>
           <button
             class="dy-top-icon-btn vbox-icon-btn"
-            :class="{ 'is-login': !loggedIn }"
+            :class="{ 'is-login': loggedIn }"
             type="button"
-            :aria-label="loggedIn ? '已登录抖音' : '登录抖音'"
-            :title="loggedIn ? '已登录' : '登录'"
-            @click="onLoginClick"
+            aria-label="我的主页"
+            title="我的主页"
+            @click="openMine"
           >
-            <AppIcon :name="loggedIn ? 'userCheck' : 'user'" :size="20" />
+            <AppIcon name="user" :size="20" />
           </button>
         </nav>
       </template>
     </header>
 
-    <div
-      v-if="!detailModeActive && !overlayOpen && continueRecords.length"
-      class="dy-continue-rail"
-      :class="{ 'is-hidden': uiHidden }"
-      data-vbox-controls-hover
-      aria-label="继续观看"
-    >
-      <span class="dy-continue-title">继续观看</span>
-      <button
-        v-for="record in continueRecords"
-        :key="record.id"
-        type="button"
-        class="dy-continue-chip"
-        :title="record.desc || '继续观看'"
-        @click="selectHistory(record)"
-      >
-        <span class="dy-continue-cover">
-          <MediaCover :src="record.cover" :alt="record.desc || '视频'" ratio="1 / 1" />
-        </span>
-        <span class="dy-continue-text">
-          <span class="dy-continue-name">{{ record.desc || '无标题作品' }}</span>
-          <span class="dy-continue-progress">
-            已看 {{ formatClock(record.positionSec) }}
-            <template v-if="record.durationSec > 0"> / {{ formatDuration(record.durationSec) }}</template>
-          </span>
-        </span>
-      </button>
-    </div>
+    <Transition name="dy-continue-fade">
+      <ContinueWatchingRail
+        v-if="!detailModeActive && !overlayOpen && showContinueBar"
+        :records="displayContinueRecords"
+        @resume="onContinueResume"
+      />
+    </Transition>
 
     <div
       v-if="activeAweme && !activeAweme.isImage"
@@ -2777,6 +3911,9 @@ onBeforeUnmount(() => {
           <span v-if="activeAweme.author.uniqueId" class="dy-unique-id">
             {{ activeAweme.author.uniqueId }}
           </span>
+          <span v-if="activeAweme.isLive" class="dy-live-tag vbox-tag">
+            <span class="dy-live-dot" aria-hidden="true"></span>直播中
+          </span>
           <button
             v-if="activeAweme.mix"
             class="dy-mix-chip is-clickable vbox-tag-button"
@@ -2800,15 +3937,20 @@ onBeforeUnmount(() => {
         <div v-if="activeAweme.hashtags.length" class="dy-tags">
           <span v-for="tag in activeAweme.hashtags.slice(0, 6)" :key="tag" class="dy-tag vbox-tag">#{{ tag }}</span>
         </div>
-        <div v-if="activeAweme.music" class="dy-music-line">
-          <AppIcon name="volume" :size="14" />
-          <span class="dy-music-marquee">
-            {{ activeAweme.music.title || '原声' }}<template v-if="activeAweme.music.author"> - {{ activeAweme.music.author }}</template>
-          </span>
-        </div>
-        <div class="dy-stats-line">
-          <span v-if="activeAweme.durationSec > 0">{{ formatDuration(activeAweme.durationSec) }}</span>
-          <span v-if="activeAweme.createTime">{{ formatDate(activeAweme.createTime) }}</span>
+        <div
+          v-if="activeAweme.music || activeAweme.durationSec > 0 || (!activeAweme.isLive && activeAweme.createTime)"
+          class="dy-foot-line"
+        >
+          <div v-if="activeAweme.music" class="dy-music-line">
+            <AppIcon name="volume" :size="14" />
+            <span class="dy-music-marquee">
+              {{ activeAweme.music.title || '原声' }}<template v-if="activeAweme.music.author"> - {{ activeAweme.music.author }}</template>
+            </span>
+          </div>
+          <div class="dy-stats-line">
+            <span v-if="activeAweme.durationSec > 0">{{ formatDuration(activeAweme.durationSec) }}</span>
+            <span v-if="!activeAweme.isLive && activeAweme.createTime">{{ formatDate(activeAweme.createTime) }}</span>
+          </div>
         </div>
       </template>
     </div>
@@ -2823,24 +3965,7 @@ onBeforeUnmount(() => {
         />
       </button>
       <button
-        class="dy-rail-item"
-        :class="{ 'is-active': isFavoriteAweme(activeAweme) }"
-        type="button"
-        :aria-label="isFavoriteAweme(activeAweme) ? '取消收藏' : '收藏'"
-        :aria-pressed="isFavoriteAweme(activeAweme)"
-        :title="isFavoriteAweme(activeAweme) ? '取消收藏' : '收藏'"
-        @click="toggleFavorite(activeAweme)"
-      >
-        <span class="dy-rail-icon">
-          <AppIcon
-            name="star"
-            :size="20"
-            :weight="isFavoriteAweme(activeAweme) ? 'line-duotone' : 'linear'"
-          />
-        </span>
-        <span class="dy-rail-count">{{ isFavoriteAweme(activeAweme) ? '已收藏' : '收藏' }}</span>
-      </button>
-      <button
+        v-if="!activeAweme.isLive"
         class="dy-rail-item"
         :class="{ 'is-active': activeAweme.userDigged }"
         type="button"
@@ -2858,9 +3983,34 @@ onBeforeUnmount(() => {
         </span>
         <span class="dy-rail-count">{{ formatCount(activeAweme.stats.diggCount) }}</span>
       </button>
-      <button class="dy-rail-item" type="button" aria-label="评论" @click="openComments">
+      <button
+        v-if="!activeAweme.isLive"
+        class="dy-rail-item"
+        type="button"
+        aria-label="评论"
+        @click="openComments"
+      >
         <span class="dy-rail-icon"><AppIcon name="message" :size="19" /></span>
         <span class="dy-rail-count">{{ formatCount(activeAweme.stats.commentCount) }}</span>
+      </button>
+      <button
+        v-if="!activeAweme.isLive"
+        class="dy-rail-item"
+        :class="{ 'is-active': isFavoriteAweme(activeAweme) }"
+        type="button"
+        :aria-label="isFavoriteAweme(activeAweme) ? '取消收藏' : '收藏'"
+        :aria-pressed="isFavoriteAweme(activeAweme)"
+        :title="isFavoriteAweme(activeAweme) ? '取消收藏' : '收藏'"
+        @click="toggleFavorite(activeAweme)"
+      >
+        <span class="dy-rail-icon">
+          <AppIcon
+            name="star"
+            :size="20"
+            :weight="isFavoriteAweme(activeAweme) ? 'line-duotone' : 'linear'"
+          />
+        </span>
+        <span class="dy-rail-count">{{ isFavoriteAweme(activeAweme) ? '已收藏' : '收藏' }}</span>
       </button>
       <button class="dy-rail-item" type="button" aria-label="分享" title="复制作品链接并分享" @click="copyActiveLink">
         <span class="dy-rail-icon"><AppIcon name="forward" :size="19" /></span>
@@ -2992,157 +4142,206 @@ onBeforeUnmount(() => {
       @refresh-hot="refreshHot(true)"
     />
 
-    <div v-if="pasteOpen" class="dy-modal-backdrop" @click.self="closePaste">
-      <form class="dy-paste-dialog" role="dialog" aria-label="解析抖音链接" @submit.prevent="submitPaste">
-        <header class="dy-dialog-header">
-          <strong>解析抖音链接</strong>
-          <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="关闭" @click="closePaste">
-            <AppIcon name="close" :size="18" />
-          </button>
-        </header>
-        <p class="dy-dialog-hint">粘贴抖音分享文案、短链接、视频链接或作品 ID，直接解析并播放。</p>
-        <textarea
-          v-model="pasteText"
-          class="dy-paste-input"
-          rows="4"
-          placeholder="例如：https://v.douyin.com/xxxx/ 或 https://www.douyin.com/video/7xxxx"
-          :disabled="pasteLoading"
-        ></textarea>
-        <div v-if="pasteError" class="dy-form-error" role="alert">{{ pasteError }}</div>
-        <footer class="dy-dialog-footer">
-          <button class="dy-secondary-btn vbox-btn" type="button" :disabled="pasteLoading" @click="closePaste">取消</button>
-          <button class="dy-primary-btn vbox-btn vbox-btn--primary" type="submit" :disabled="pasteLoading">
-            {{ pasteLoading ? '解析中…' : '解析并播放' }}
-          </button>
-        </footer>
-      </form>
-    </div>
+    <Transition name="dy-modal">
+      <div v-if="pasteOpen" class="dy-modal-backdrop" @click.self="closePaste">
+        <form class="dy-paste-dialog" role="dialog" aria-modal="true" aria-label="解析抖音链接" @submit.prevent="submitPaste">
+          <header class="dy-dialog-header">
+            <strong>解析抖音链接</strong>
+            <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="关闭" @click="closePaste">
+              <AppIcon name="close" :size="18" />
+            </button>
+          </header>
+          <p class="dy-dialog-hint">粘贴抖音分享文案、短链接、视频链接或作品 ID，直接解析并播放。</p>
+          <textarea
+            v-model="pasteText"
+            class="dy-paste-input"
+            rows="4"
+            placeholder="例如：https://v.douyin.com/xxxx/ 或 https://www.douyin.com/video/7xxxx"
+            :disabled="pasteLoading"
+          ></textarea>
+          <div v-if="pasteError" class="dy-form-error" role="alert">{{ pasteError }}</div>
+          <footer class="dy-dialog-footer">
+            <button class="dy-secondary-btn vbox-btn" type="button" :disabled="pasteLoading" @click="closePaste">取消</button>
+            <button
+              class="dy-primary-btn vbox-btn vbox-btn--primary"
+              type="button"
+              :disabled="pasteLoading"
+              @click="submitPaste"
+            >
+              {{ pasteLoading ? '解析中…' : '解析并播放' }}
+            </button>
+          </footer>
+        </form>
+      </div>
+    </Transition>
 
-    <div v-if="historyOpen" class="dy-modal-backdrop" @click.self="historyOpen = false">
-      <section class="dy-history-sheet" role="dialog" aria-label="最近观看与收藏">
-        <header class="dy-dialog-header">
-          <strong>{{ historyTab === 'watch' ? '最近观看' : '我的收藏' }}</strong>
-          <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="关闭" @click="historyOpen = false">
-            <AppIcon name="close" :size="18" />
-          </button>
-        </header>
-        <div class="dy-sheet-tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            class="dy-sheet-tab"
-            :class="{ 'is-active': historyTab === 'watch' }"
-            :aria-selected="historyTab === 'watch'"
-            @click="historyTab = 'watch'"
-          >
-            <AppIcon name="history" :size="14" />
-            <span>最近观看</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="dy-sheet-tab"
-            :class="{ 'is-active': historyTab === 'favorite' }"
-            :aria-selected="historyTab === 'favorite'"
-            @click="historyTab = 'favorite'; void loadFavorites()"
-          >
-            <AppIcon name="star" :size="14" />
-            <span>我的收藏</span>
-          </button>
-        </div>
-        <template v-if="historyTab === 'watch'">
-          <div v-if="historyLoading" class="dy-drawer-state vbox-empty vbox-empty--plain">
-            <AppIcon name="loader" :size="16" class="dy-spin" />
-            <span>正在读取最近观看…</span>
+    <Transition name="dy-modal">
+      <div v-if="historyOpen" class="dy-modal-backdrop" @click.self="historyOpen = false">
+        <section class="dy-history-sheet" role="dialog" aria-modal="true" aria-label="最近观看与收藏">
+          <header class="dy-dialog-header">
+            <div class="dy-history-title">
+              <strong>最近观看与收藏</strong>
+              <span class="dy-history-sub">观看进度保存在本机，收藏保存在 VBox 收藏库</span>
+            </div>
+            <button class="dy-icon-btn vbox-icon-btn" type="button" aria-label="关闭" @click="historyOpen = false">
+              <AppIcon name="close" :size="18" />
+            </button>
+          </header>
+          <div class="dy-history-tabs vbox-segmented" role="tablist" aria-label="最近观看与收藏">
+            <button
+              type="button"
+              role="tab"
+              class="vbox-segmented__item"
+              :class="{ 'is-active': historyTab === 'watch' }"
+              :aria-selected="historyTab === 'watch'"
+              @click="openHistoryTab('watch')"
+            >
+              <AppIcon name="history" :size="14" />
+              <span>最近观看</span>
+              <span class="vbox-segmented__count">{{ historyRecords.length }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="vbox-segmented__item"
+              :class="{ 'is-active': historyTab === 'favorite' }"
+              :aria-selected="historyTab === 'favorite'"
+              @click="openHistoryTab('favorite')"
+            >
+              <AppIcon name="star" :size="14" />
+              <span>我的收藏</span>
+              <span class="vbox-segmented__count">{{ favoriteItems.length }}</span>
+            </button>
           </div>
-          <div v-else-if="!historyRecords.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
-            <AppIcon name="history" :size="24" />
-            <strong>还没有观看记录</strong>
-            <span>观看视频超过几秒后会自动记录，方便下次继续播放。</span>
-          </div>
-          <ElScrollbar v-else class="dy-history-scroll" max-height="52vh">
-            <ul class="dy-history-list">
-              <li v-for="record in historyRecords" :key="record.id" class="dy-history-row">
-                <button class="dy-history-item" type="button" @click="selectHistory(record)">
-                  <div class="dy-history-cover">
-                    <MediaCover :src="record.cover" :alt="record.desc || '视频'" ratio="3 / 4" fill />
-                  </div>
-                  <div class="dy-history-info">
-                    <p class="dy-history-desc">{{ record.desc || '无标题作品' }}</p>
-                    <span class="dy-history-author">@{{ record.authorName || '抖音用户' }}</span>
-                    <div class="dy-history-progress">
-                      <div
-                        class="dy-history-progress-fill"
-                        :style="{ width: `${record.durationSec > 0 ? Math.min(100, Math.round((record.positionSec / record.durationSec) * 100)) : 0}%` }"
-                      ></div>
-                    </div>
-                    <span class="dy-history-time">
-                      {{ formatClock(record.positionSec) }} / {{ formatDuration(record.durationSec) }}
-                    </span>
-                  </div>
-                </button>
-                <button
-                  class="dy-history-delete"
-                  type="button"
-                  :aria-label="`删除观看记录：${record.desc || '无标题作品'}`"
-                  title="删除记录"
-                  @click="removeHistoryItem(record)"
-                >
-                  <AppIcon name="trash" :size="14" />
-                </button>
-              </li>
-            </ul>
-          </ElScrollbar>
-        </template>
-        <template v-else>
-          <div v-if="favoriteLoading && !favoriteItems.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
-            <AppIcon name="loader" :size="16" class="dy-spin" />
-            <span>正在读取收藏…</span>
-          </div>
-          <div v-else-if="!favoriteItems.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
-            <AppIcon name="star" :size="24" />
-            <strong>还没有收藏</strong>
-            <span>在视频右侧点击「收藏」，喜欢的视频会保存在这里。</span>
-          </div>
-          <ElScrollbar v-else class="dy-history-scroll" max-height="52vh">
-            <ul class="dy-history-list">
-              <li v-for="item in favoriteItems" :key="item.id" class="dy-history-row">
-                <button class="dy-history-item" type="button" @click="openFavoriteItem(item)">
-                  <div class="dy-history-cover">
-                    <MediaCover :src="item.cover" :alt="item.name || '视频'" ratio="3 / 4" fill />
-                  </div>
-                  <div class="dy-history-info">
-                    <p class="dy-history-desc">{{ item.name || '无标题作品' }}</p>
-                    <span class="dy-history-author">{{ item.remark || item.area || '抖音收藏' }}</span>
-                  </div>
-                </button>
-                <button
-                  class="dy-history-delete"
-                  type="button"
-                  :aria-label="`取消收藏：${item.name || '视频'}`"
-                  title="取消收藏"
-                  @click="removeFavoriteItem(item)"
-                >
-                  <AppIcon name="trash" :size="14" />
-                </button>
-              </li>
-            </ul>
-          </ElScrollbar>
-        </template>
-        <footer class="dy-dialog-footer">
-          <button
-            v-if="historyTab === 'watch'"
-            class="dy-secondary-btn vbox-btn"
-            type="button"
-            :disabled="!historyRecords.length"
-            @click="clearHistory"
-          >
-            清空记录
-          </button>
-          <span v-else class="dy-sheet-foot-note">收藏数据同步在 VBox 收藏库</span>
-          <button class="dy-primary-btn vbox-btn vbox-btn--primary" type="button" @click="historyOpen = false">关闭</button>
-        </footer>
-      </section>
-    </div>
+          <template v-if="historyTab === 'watch'">
+            <div v-if="historyLoading" class="dy-drawer-state vbox-empty vbox-empty--plain">
+              <AppIcon name="loader" :size="16" class="dy-spin" />
+              <span>正在读取最近观看…</span>
+            </div>
+            <div v-else-if="!historyRecords.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
+              <span class="vbox-empty__icon" aria-hidden="true">
+                <AppIcon name="history" :size="24" />
+              </span>
+              <strong class="vbox-empty__title">还没有观看记录</strong>
+              <span class="vbox-empty__desc">观看视频超过几秒后会自动记录，方便下次继续播放。</span>
+            </div>
+            <ElScrollbar v-else class="dy-history-scroll" max-height="56vh">
+              <VideoPosterGrid :items="watchPosters" :auto-load-more="false" @open="openWatchPoster">
+                <template #actions="{ item }">
+                  <button
+                    type="button"
+                    class="vbox-poster-card__action"
+                    :aria-label="`继续观看 ${item.title}`"
+                    title="继续观看"
+                    @click.stop="openWatchPoster(item)"
+                  >
+                    <AppIcon name="play" :size="15" filled />
+                  </button>
+                  <button
+                    type="button"
+                    class="vbox-poster-card__action"
+                    :aria-label="`删除观看记录 ${item.title}`"
+                    title="删除记录"
+                    @click.stop="deleteWatchPoster(item)"
+                  >
+                    <AppIcon name="close" :size="15" />
+                  </button>
+                </template>
+              </VideoPosterGrid>
+            </ElScrollbar>
+          </template>
+          <template v-else>
+            <div v-if="favoriteLoading && !favoriteItems.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
+              <AppIcon name="loader" :size="16" class="dy-spin" />
+              <span>正在读取收藏…</span>
+            </div>
+            <div
+              v-else-if="favoriteError && !favoriteItems.length"
+              class="dy-drawer-state vbox-empty vbox-empty--plain"
+              role="alert"
+            >
+              <span class="vbox-empty__icon" aria-hidden="true">
+                <AppIcon name="alert" :size="24" />
+              </span>
+              <strong class="vbox-empty__title">读取收藏失败</strong>
+              <span class="vbox-empty__desc">{{ favoriteError }}</span>
+              <button
+                class="dy-primary-btn vbox-btn vbox-btn--primary"
+                type="button"
+                @click="loadFavorites()"
+              >
+                重试
+              </button>
+            </div>
+            <div v-else-if="!favoriteItems.length" class="dy-drawer-state vbox-empty vbox-empty--plain">
+              <span class="vbox-empty__icon" aria-hidden="true">
+                <AppIcon name="star" :size="24" />
+              </span>
+              <strong class="vbox-empty__title">还没有收藏</strong>
+              <span class="vbox-empty__desc">在视频右侧点击「收藏」，喜欢的视频会保存在这里。</span>
+            </div>
+            <ElScrollbar v-else class="dy-history-scroll" max-height="56vh">
+              <VideoPosterGrid :items="favoritePosters" :auto-load-more="false" @open="openFavoritePoster">
+                <template #actions="{ item }">
+                  <button
+                    type="button"
+                    class="vbox-poster-card__action"
+                    :aria-label="`播放 ${item.title}`"
+                    title="播放"
+                    @click.stop="openFavoritePoster(item)"
+                  >
+                    <AppIcon name="play" :size="15" filled />
+                  </button>
+                  <button
+                    type="button"
+                    class="vbox-poster-card__action"
+                    :aria-label="`取消收藏 ${item.title}`"
+                    title="取消收藏"
+                    @click.stop="deleteFavoritePoster(item)"
+                  >
+                    <AppIcon name="star" :size="15" weight="line-duotone" />
+                  </button>
+                </template>
+              </VideoPosterGrid>
+            </ElScrollbar>
+            <div v-if="favoriteError && favoriteItems.length" class="dy-form-error" role="alert">
+              {{ favoriteError }}
+            </div>
+          </template>
+          <footer class="dy-dialog-footer">
+            <button
+              v-if="historyTab === 'watch'"
+              class="dy-secondary-btn vbox-btn"
+              type="button"
+              :disabled="!historyRecords.length"
+              @click="clearHistory"
+            >
+              清空记录
+            </button>
+            <span v-else class="dy-sheet-foot-note">收藏数据同步在 VBox 收藏库</span>
+            <button class="dy-primary-btn vbox-btn vbox-btn--primary" type="button" @click="historyOpen = false">关闭</button>
+          </footer>
+        </section>
+      </div>
+    </Transition>
+
+    <Transition name="dy-mine-fade">
+      <div v-if="mineOpen" class="dy-mine-overlay">
+        <MinePage
+          :request="request"
+          :logged-in="loggedIn"
+          :favorites="favoriteItems"
+          :favorites-loading="favoriteLoading"
+          :favorites-error="favoriteError"
+          @close="closeMine"
+          @login="openLogin"
+          @logout="logout"
+          @play-post="onPlayOwnPost"
+          @open-favorite="onOpenFavoriteFromMine"
+          @remove-favorite="onRemoveFavoriteFromMine"
+          @refresh-favorites="loadFavorites"
+        />
+      </div>
+    </Transition>
   </div>
 </template>

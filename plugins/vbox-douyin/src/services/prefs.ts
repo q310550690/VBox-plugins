@@ -10,6 +10,20 @@ export interface DouyinDanmakuStyle {
   color: string
 }
 
+export type DouyinFeedTab = 'recommend' | 'featured' | 'follow' | 'friend' | 'live'
+
+export const FEED_TAB_KEYS: ReadonlyArray<DouyinFeedTab> = [
+  'recommend',
+  'featured',
+  'follow',
+  'friend',
+  'live',
+]
+
+export function defaultFeedTabOrder(): DouyinFeedTab[] {
+  return [...FEED_TAB_KEYS]
+}
+
 export interface DouyinPrefs {
   danmaku: boolean
   miniProgress: boolean
@@ -19,6 +33,8 @@ export interface DouyinPrefs {
   rate: number
   qualityId: string
   danmakuStyle: DouyinDanmakuStyle
+  /** 顶部频道 tab 的展示顺序（可拖动调整并持久化）。 */
+  feedTabOrder: DouyinFeedTab[]
 }
 
 export const PREFS_KEY = 'douyin.prefs.v2'
@@ -58,6 +74,7 @@ export function defaultPrefs(): DouyinPrefs {
     rate: 1,
     qualityId: '',
     danmakuStyle: defaultDanmakuStyle(),
+    feedTabOrder: defaultFeedTabOrder(),
   }
 }
 
@@ -99,6 +116,25 @@ export function normalizeDanmakuStyle(raw: unknown): DouyinDanmakuStyle {
   }
 }
 
+function normalizeFeedTabOrder(value: unknown): DouyinFeedTab[] {
+  const out: DouyinFeedTab[] = []
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (
+        typeof item === 'string' &&
+        FEED_TAB_KEYS.includes(item as DouyinFeedTab) &&
+        !out.includes(item as DouyinFeedTab)
+      ) {
+        out.push(item as DouyinFeedTab)
+      }
+    }
+  }
+  for (const key of FEED_TAB_KEYS) {
+    if (!out.includes(key)) out.push(key)
+  }
+  return out
+}
+
 export function normalizePrefs(raw: unknown): DouyinPrefs {
   const base = defaultPrefs()
   const value = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
@@ -110,6 +146,7 @@ export function normalizePrefs(raw: unknown): DouyinPrefs {
     rate: Math.round(clamp(value.rate, 0.25, 4, base.rate) * 100) / 100,
     qualityId: typeof value.qualityId === 'string' ? value.qualityId.trim().slice(0, 60) : '',
     danmakuStyle: normalizeDanmakuStyle(value.danmakuStyle),
+    feedTabOrder: normalizeFeedTabOrder(value.feedTabOrder),
   }
 }
 

@@ -1,9 +1,9 @@
 // Offline tests for local prefs normalization and stream selection.
 import assert from 'node:assert/strict'
 import { defaultPrefs, normalizeDanmakuStyle, normalizePrefs } from '../src/services/prefs'
-import { selectStream, streamFallbackScore } from '../src/services/quality'
+import { selectFallbackStream, selectPlaybackStream, selectStream, streamFallbackScore } from '../src/services/quality'
 import { buildSearchFilter } from '../src/api/endpoints'
-import type { DouyinStream } from '../src/api/types'
+import type { DouyinAweme, DouyinStream, DouyinAuthor } from '../src/api/types'
 
 function test(name: string, fn: () => void | Promise<void>): Promise<void> {
   return Promise.resolve()
@@ -25,6 +25,57 @@ function stream(id: string, height: number, codec: string, bitrate = 0): DouyinS
 
 async function main(): Promise<void> {
   console.log('prefs / quality')
+
+  await test('同一 CDN 主机全部不可用时回退到 playUri 线路', () => {
+    const author: DouyinAuthor = {
+      secUid: '',
+      uid: '',
+      nickname: '',
+      uniqueId: '',
+      signature: '',
+      avatar: '',
+      followerCount: 0,
+      awemeCount: 0,
+      followingCount: 0,
+      totalFavorited: 0,
+      verify: '',
+    }
+    const aweme: DouyinAweme = {
+      id: '7721326986383422907',
+      desc: '',
+      createTime: 0,
+      author,
+      durationSec: 10,
+      width: 1080,
+      height: 1920,
+      cover: '',
+      playUri: 'v0300fg10000dbpf167og65qmcas8890',
+      streams: [
+        { ...stream('br-1920:H.264', 1920, 'H.264', 1000), url: 'https://v11-web-prime.douyinvod.com/a.mp4' },
+        { ...stream('br-1280:H.264', 1280, 'H.264', 800), url: 'https://v11-web-prime.douyinvod.com/b.mp4' },
+      ],
+      images: [],
+      music: null,
+      stats: { diggCount: 0, commentCount: 0, shareCount: 0, collectCount: 0 },
+      hashtags: [],
+      chapters: [],
+      mix: null,
+      episodeInMix: 0,
+      shareUrl: '',
+      isImage: false,
+      userDigged: false,
+      userCollected: false,
+      source: 'related',
+    }
+    const next = selectFallbackStream(aweme, aweme.streams[0].id, [])
+    assert.equal(next?.id, 'uri-fallback')
+    assert.match(next?.url || '', /iesdouyin\.com\/aweme\/v1\/play\/\?video_id=v0300fg10000dbpf167og65qmcas8890/)
+    assert.equal(selectFallbackStream(aweme, 'uri-fallback', [aweme.streams[0].id]), null)
+    // web-prime CDN 直接走 playUri 线路，避免先触发一次 403 播放失败
+    const preferred = selectPlaybackStream(aweme)
+    assert.equal(preferred?.id, 'uri-fallback')
+    assert.match(preferred?.url || '', /iesdouyin\.com\/aweme\/v1\/play\//)
+  })
 
   await test('非法偏好输入回退默认值', () => {
     const normalized = normalizePrefs(null)
@@ -109,6 +160,12 @@ async function main(): Promise<void> {
     const ok = stream('ok', 720, 'H.264')
     assert.equal(selectStream([broken, ok])?.id, 'ok')
     assert.equal(selectStream([broken]), null)
+  })
+
+  await test('频道 tab 顺序偏好过滤非法值并补全缺失项', () => {
+    const normalized = normalizePrefs({ feedTabOrder: ['live', 'bad', 'live', 'recommend'] })
+    assert.deepEqual(normalized.feedTabOrder, ['live', 'recommend', 'featured', 'follow', 'friend'])
+    assert.deepEqual(defaultPrefs().feedTabOrder, ['recommend', 'featured', 'follow', 'friend', 'live'])
   })
 
   await test('搜索筛选参数校验并序列化', () => {

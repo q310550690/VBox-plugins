@@ -1303,6 +1303,37 @@ const videoVisible = computed(
     !!currentOption.value &&
     (playState.value === 'playing' || playState.value === 'paused'),
 )
+/** Cover transition: hide the live/libmpv frame while the feed is moving or a new episode is opening. */
+const COVER_MIN_HOLD_MS = 100
+const feedCoverHold = ref(false)
+let coverReleaseTimer: ReturnType<typeof setTimeout> | null = null
+function clearCoverReleaseTimer(): void {
+  if (coverReleaseTimer) {
+    clearTimeout(coverReleaseTimer)
+    coverReleaseTimer = null
+  }
+}
+function beginCoverHold(): void {
+  clearCoverReleaseTimer()
+  // 剧集详情模式直接在固定视频区切集，不使用封面过渡。
+  if (detailMode.value) {
+    feedCoverHold.value = false
+    return
+  }
+  feedCoverHold.value = true
+}
+function scheduleCoverRelease(delay = COVER_MIN_HOLD_MS, token = playToken): void {
+  clearCoverReleaseTimer()
+  if (!feedCoverHold.value) return
+  coverReleaseTimer = setTimeout(() => {
+    coverReleaseTimer = null
+    if (disposed || token !== playToken) return
+    // 拖拽或滚动还没结束、或新视频仍在打开时不揭幕，交给 settle / playing 事件兜底。
+    if (dragging || scrollTimer) return
+    if (playState.value === 'opening') return
+    feedCoverHold.value = false
+  }, Math.max(0, delay))
+}
 
 function errorMessage(error: unknown, fallback: string): string {
   const record = error as { code?: unknown; message?: unknown } | null
@@ -1461,7 +1492,6 @@ function openEpisodeSheet(): void {
   }
   commentsOpen.value = false
   extrasOpen.value = false
-  if (detailPullActive) resetDetailPullState()
   episodesOpen.value = true
   void refreshEpisodeProgress()
   syncPlayerControls()
@@ -1539,7 +1569,6 @@ function openSeriesInfo(): void {
   commentsOpen.value = false
   episodesOpen.value = false
   extrasOpen.value = false
-  if (detailPullActive) resetDetailPullState()
   infoOpen.value = true
   syncPlayerControls()
 }
@@ -2587,6 +2616,8 @@ function resumeAfterPageReturn(): void {
 }
 
 async function stopPlayback(clear = true): Promise<void> {
+  clearCoverReleaseTimer()
+  feedCoverHold.value = false
   if (currentDetail.value && currentEpisode.value) persistCurrent()
   await stopHandleOnly()
   if (clear) {
@@ -2613,6 +2644,7 @@ async function startEpisode(
   autoAdvance = false,
 ): Promise<void> {
   if (token !== playToken) return
+  beginCoverHold()
   const detail = currentDetail.value
   const ep = detail?.episodes[epIndex]
   if (!detail || !ep) {
@@ -2785,6 +2817,7 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, option: PlaybackOption, 
       if (state !== 'playing' && state !== 'opening') bufferSpeedBps.value = 0
       if (state === 'paused') persistCurrent()
       if (state === 'playing' && playError.value) playError.value = ''
+      if (state === 'playing') scheduleCoverRelease(COVER_MIN_HOLD_MS, token)
     }),
   )
   offs.push(
@@ -2863,9 +2896,10 @@ async function startPlayback(
   if (!caps.player) {
     throw new Error('当前 VBox 不支持播放器能力')
   }
+  beginCoverHold()
   await nextTick()
   if (token !== playToken) return false
-  const screen = screenEls.get(card.id) || null
+  const screen = screenEl.value
   // 宿主没有 player.controls 时退回覆盖层播放，使用宿主播放器自带的原版控制条。
   const useEmbed = caps.embed && caps.controls && !!screen
   const source: VBoxPlaySource = {
@@ -2907,6 +2941,7 @@ async function startPlayback(
     duration.value > 0 ? Math.max(0, Math.min(100, (currentTime.value / duration.value) * 100)) : 0
   lastSaveAt = Date.now()
   attachHandleEvents(handle, option, token)
+  if (playState.value === 'playing') scheduleCoverRelease(COVER_MIN_HOLD_MS, token)
   if (!props.pageActive) pauseForPageHide()
   startDanmakuFor(ep, option.Duration || ep.duration || 0)
   return true
@@ -2969,6 +3004,7 @@ async function activateSlide(cardId: string): Promise<void> {
   const card = currentCard.value
   if (!card || card.id !== cardId || !feedVisible.value) return
   const token = ++playToken
+  beginCoverHold()
   await stopHandleOnly()
   if (token !== playToken) return
   detailLoading.value = true
@@ -3054,6 +3090,7 @@ async function switchEpisode(index: number, startSec = 0, autoAdvance = false): 
   initialOpening.value = false
   if (currentEpisode.value) persistCurrent()
   const token = ++playToken
+  beginCoverHold()
   // 只解绑旧句柄监听，不调用 stop：宿主的嵌入表面会复用同一个 mpv 实例
   // 直接替换媒体，自动切集时不会先收起视频洞再重新打开。
   detachHandleOnly()
@@ -3097,6 +3134,7 @@ async function replayCurrent(): Promise<void> {
   initialOpening.value = false
   persistCurrent()
   const token = ++playToken
+  beginCoverHold()
   await stopHandleOnly()
   if (token !== playToken) return
   outroFired = false
@@ -3112,6 +3150,7 @@ async function changeQuality(option: PlaybackOption): Promise<void> {
   const time = currentTime.value
   persistCurrent()
   const token = ++playToken
+  beginCoverHold()
   await stopHandleOnly()
   if (token !== playToken) return
   currentOption.value = option
@@ -3125,25 +3164,10 @@ function selectEpisode(index: number): void {
 
 /* ---------------- episode detail mode ---------------- */
 
-const detailPull = ref(0)
 const detailBounce = ref<-1 | 0 | 1>(0)
 let detailBounceTimer: ReturnType<typeof setTimeout> | null = null
-let detailPullPointerId = -1
-let detailPullActive = false
-let detailPullStartY = 0
-let detailPullMoved = false
 let detailStepGuardUntil = 0
-const DETAIL_SWIPE_THRESHOLD_PX = 44
-const DETAIL_PULL_LIMIT_PX = 22
 const DETAIL_STEP_GUARD_MS = 380
-
-function resetDetailPullState(): void {
-  detailPullActive = false
-  detailPullMoved = false
-  detailPullPointerId = -1
-  detailPull.value = 0
-  feedViewport.value?.classList.remove('is-detail-pulling')
-}
 
 function bumpDetailEdge(direction: 1 | -1): void {
   if (detailBounceTimer) {
@@ -3195,11 +3219,10 @@ function enterDetailMode(): void {
   }
   detailMode.value = true
   closeEpisodeSheet()
-  resetDetailPullState()
+  clearCoverReleaseTimer()
+  feedCoverHold.value = false
   wheelLockUntil = Date.now() + 280
   detailStepGuardUntil = Date.now() + 280
-  // 进入详情不重设推荐流 scrollTop：任何 scroll 事件都会触发宿主冻结帧降级
-  // （暂停 mpv → 覆盖截图 → 恢复播放），表现为进入详情先暂停再播放。
   void refreshEpisodeProgress()
   if (props.pageActive && feedVisible.value) void nextTick(() => restoreFeedFocus())
 }
@@ -3207,7 +3230,6 @@ function enterDetailMode(): void {
 function exitDetailMode(): void {
   if (!detailMode.value) return
   detailMode.value = false
-  resetDetailPullState()
   if (detailBounceTimer) {
     clearTimeout(detailBounceTimer)
     detailBounceTimer = null
@@ -3265,8 +3287,11 @@ watch(
 
 const feedScrollRef = ref<{ wrapRef?: HTMLElement } | null>(null)
 const feedViewport = ref<HTMLElement | null>(null)
-const screenEls = new Map<string, HTMLElement>()
+const screenEl = ref<HTMLElement | null>(null)
 let scrollTimer: ReturnType<typeof setTimeout> | null = null
+let feedSnapTimer: ReturnType<typeof setTimeout> | null = null
+let feedSmoothScrollTarget = -1
+let feedSmoothScrollUntil = 0
 let wheelLockUntil = 0
 let dragging = false
 let dragStartY = 0
@@ -3280,17 +3305,48 @@ function feedWrap(): HTMLElement | null {
   return feedScrollRef.value?.wrapRef ?? null
 }
 
-function registerScreen(el: unknown, id: string): void {
-  if (el instanceof HTMLElement) screenEls.set(id, el)
-  else screenEls.delete(id)
+function clearFeedScrollTimer(): void {
+  if (scrollTimer) {
+    clearTimeout(scrollTimer)
+    scrollTimer = null
+  }
+}
+
+function clearFeedSnapTimer(): void {
+  if (feedSnapTimer) {
+    clearTimeout(feedSnapTimer)
+    feedSnapTimer = null
+  }
+}
+
+function markFeedSnapping(wrap: HTMLElement): void {
+  clearFeedSnapTimer()
+  wrap.classList.add('is-snapping')
+  feedSnapTimer = setTimeout(() => {
+    feedSnapTimer = null
+    wrap.classList.remove('is-snapping')
+  }, 520)
 }
 
 function scrollToSlide(index: number, smooth = false): void {
   const viewport = feedWrap()
   if (!viewport) return
-  const clamped = Math.max(0, Math.min(displayQueue.value.length - 1, index))
+  const queue = displayQueue.value
+  if (!queue.length) return
+  const height = viewport.clientHeight
+  if (height <= 0) return
+  const clamped = Math.max(0, Math.min(queue.length - 1, index))
+  const top = clamped * height
+  if (smooth) {
+    feedSmoothScrollTarget = clamped
+    feedSmoothScrollUntil = Date.now() + 700
+    markFeedSnapping(viewport)
+  } else if (feedSmoothScrollTarget === clamped || Date.now() >= feedSmoothScrollUntil) {
+    feedSmoothScrollTarget = -1
+  }
+  if (Math.abs(viewport.scrollTop - top) <= 1) return
   viewport.scrollTo({
-    top: clamped * viewport.clientHeight,
+    top,
     behavior: smooth ? 'smooth' : 'auto',
   })
 }
@@ -3301,26 +3357,41 @@ function setSlideIndex(index: number): void {
   else categoryIndex.value = clamped
 }
 
+function syncSlideFromScroll(forcedIndex?: number): void {
+  if (disposed || dragging || !feedVisible.value || detailMode.value) return
+  const viewport = feedWrap()
+  const queue = displayQueue.value
+  if (!viewport || !queue.length) return
+  const height = Math.max(1, viewport.clientHeight)
+  const raw = forcedIndex === undefined ? Math.round(viewport.scrollTop / height) : forcedIndex
+  const clamped = Math.max(0, Math.min(queue.length - 1, raw))
+  if (clamped >= queue.length - 2) void loadMore(activeTab.value)
+  if (clamped !== displayIndex.value) {
+    setSlideIndex(clamped)
+  } else if (feedCoverHold.value && playState.value !== 'opening') {
+    // 回到原页：当前句柄一直在播放，封面保持约 100ms 后直接揭幕，不重新打开视频。
+    scheduleCoverRelease(COVER_MIN_HOLD_MS)
+  }
+}
+
 function goToSlide(index: number): void {
   const queue = displayQueue.value
   if (!queue.length || detailMode.value) return
   const target = Math.max(0, Math.min(queue.length - 1, index))
   wheelLockUntil = Date.now() + 460
   if (target >= queue.length - 2) void loadMore(activeTab.value)
+  if (target === displayIndex.value) return
+  beginCoverHold()
   scrollToSlide(target, true)
 }
 
 function onFeedScroll(): void {
-  if (scrollTimer) clearTimeout(scrollTimer)
+  if (detailMode.value) return
+  beginCoverHold()
+  clearFeedScrollTimer()
   scrollTimer = setTimeout(() => {
     scrollTimer = null
-    if (disposed || dragging || !feedVisible.value || detailMode.value) return
-    const viewport = feedWrap()
-    if (!viewport) return
-    const index = Math.round(viewport.scrollTop / Math.max(1, viewport.clientHeight))
-    const clamped = Math.max(0, Math.min(displayQueue.value.length - 1, index))
-    if (clamped !== displayIndex.value) setSlideIndex(clamped)
-    if (clamped >= displayQueue.value.length - 2) void loadMore(activeTab.value)
+    syncSlideFromScroll()
   }, 140)
 }
 
@@ -3382,37 +3453,16 @@ function onFeedKeydown(event: KeyboardEvent): void {
   }
 }
 
-function onDetailPointerDown(event: PointerEvent): void {
-  if (episodesOpen.value) return
-  if (event.pointerType === 'mouse' && event.button !== 0) return
-  if (!event.isPrimary) return
-  if (isInteractiveFeedTarget(event.target)) return
-  const content = feedViewport.value
-  if (!content) return
-  detailPullActive = true
-  detailPullMoved = false
-  detailPullPointerId = event.pointerId
-  detailPullStartY = event.clientY
-  detailPull.value = 0
-  content.classList.add('is-detail-pulling')
-  try {
-    content.setPointerCapture(event.pointerId)
-  } catch {
-    // Pointer capture unavailable.
-  }
-}
-
 function onFeedPointerDown(event: PointerEvent): void {
-  if (!feedVisible.value) return
-  if (detailMode.value) {
-    onDetailPointerDown(event)
-    return
-  }
+  if (!feedVisible.value || detailMode.value) return
   if (event.pointerType !== 'mouse' || event.button !== 0) return
   if (isInteractiveFeedTarget(event.target)) return
   const viewport = feedWrap()
   const content = feedViewport.value
   if (!viewport || !content) return
+  clearFeedScrollTimer()
+  clearFeedSnapTimer()
+  viewport.classList.remove('is-snapping')
   dragging = true
   dragMoved = false
   dragStartY = event.clientY
@@ -3428,66 +3478,75 @@ function onFeedPointerDown(event: PointerEvent): void {
 }
 
 function onFeedPointerMove(event: PointerEvent): void {
-  if (detailMode.value) {
-    if (!detailPullActive || event.pointerId !== detailPullPointerId) return
-    const deltaY = event.clientY - detailPullStartY
-    if (Math.abs(deltaY) > DRAG_CLICK_THRESHOLD_PX) detailPullMoved = true
-    detailPull.value = Math.max(
-      -DETAIL_PULL_LIMIT_PX,
-      Math.min(DETAIL_PULL_LIMIT_PX, -deltaY * 0.28),
-    )
-    return
-  }
-  if (!dragging || event.pointerId !== dragPointerId) return
+  if (detailMode.value || !dragging || event.pointerId !== dragPointerId) return
   const viewport = feedWrap()
   if (!viewport) return
   const deltaY = event.clientY - dragStartY
+  beginCoverHold()
   if (Math.abs(deltaY) > DRAG_CLICK_THRESHOLD_PX) dragMoved = true
   viewport.scrollTop = dragStartScroll - deltaY
 }
 
-function onFeedPointerUp(event?: PointerEvent): void {
-  if (detailPullActive) {
-    const pointerId = detailPullPointerId
-    const content = feedViewport.value
-    const deltaY = event ? event.clientY - detailPullStartY : 0
-    const moved = detailPullMoved
-    const cancelled = !event || event.type === 'pointercancel'
-    detailPullActive = false
-    detailPullMoved = false
-    detailPullPointerId = -1
-    content?.classList.remove('is-detail-pulling')
-    detailPull.value = 0
-    try {
-      content?.releasePointerCapture(pointerId)
-    } catch {
-      // No capture to release.
-    }
-    if (moved) suppressFeedClickUntil = Date.now() + 260
-    if (!cancelled && moved && Math.abs(deltaY) >= DETAIL_SWIPE_THRESHOLD_PX) {
-      stepEpisodeByGesture(deltaY < 0 ? 1 : -1)
-    }
+function snapFeedAfterDrag(index: number, wrap: HTMLElement, fromScrollTop: number): void {
+  const queue = displayQueue.value
+  if (!queue.length) return
+  const clamped = Math.max(0, Math.min(queue.length - 1, index))
+  const height = Math.max(1, wrap.clientHeight)
+  const top = clamped * height
+  const alreadyThere = Math.abs(fromScrollTop - top) <= 1
+  const sameItem = clamped === displayIndex.value
+  wheelLockUntil = Date.now() + 360
+  scrollToSlide(clamped, true)
+  if (alreadyThere || !sameItem) {
+    clearFeedScrollTimer()
+    syncSlideFromScroll(clamped)
     return
   }
+  // 回弹到原视频：先播完返回动画，再安排封面淡出，避免动画途中提前露出固定视频层。
+  let settled = false
+  let fallbackTimer = 0
+  const settle = (): void => {
+    if (settled) return
+    settled = true
+    window.clearTimeout(fallbackTimer)
+    wrap.removeEventListener('scrollend', settle)
+    if (dragging) return
+    clearFeedScrollTimer()
+    syncSlideFromScroll(clamped)
+  }
+  fallbackTimer = window.setTimeout(settle, 480)
+  try {
+    wrap.addEventListener('scrollend', settle, { once: true })
+  } catch {
+    // Older Chromium without scrollend falls back to the timeout above.
+  }
+}
+
+function onFeedPointerUp(event?: PointerEvent): void {
   if (!dragging) return
+  const viewport = feedWrap()
+  const content = feedViewport.value
   const wasDrag = dragMoved
+  // 必须在移除 is-dragging 之前记录滚动位置：否则 scroll-snap 会先瞬间吸回。
+  const fromScrollTop = viewport ? viewport.scrollTop : 0
+  const queue = displayQueue.value
+  const willSnap = wasDrag && !!viewport && queue.length > 0
+  if (willSnap && viewport) markFeedSnapping(viewport)
   dragging = false
   dragMoved = false
   if (wasDrag) suppressFeedClickUntil = Date.now() + 260
-  const content = feedViewport.value
-  const viewport = feedWrap()
   content?.classList.remove('is-dragging')
   viewport?.classList.remove('is-dragging')
   try {
-    content?.releasePointerCapture(dragPointerId)
+    content?.releasePointerCapture(event?.pointerId ?? dragPointerId)
   } catch {
     // No capture to release.
   }
-  if (!viewport) return
-  const index = Math.round(viewport.scrollTop / Math.max(1, viewport.clientHeight))
-  wheelLockUntil = Date.now() + 360
-  scrollToSlide(index, true)
-  if (index >= displayQueue.value.length - 2) void loadMore(activeTab.value)
+  dragPointerId = -1
+  if (!viewport || !wasDrag || !willSnap) return
+  const height = Math.max(1, viewport.clientHeight)
+  const index = Math.max(0, Math.min(queue.length - 1, Math.round(fromScrollTop / height)))
+  snapFeedAfterDrag(index, viewport, fromScrollTop)
 }
 
 function isInteractiveFeedTarget(target: EventTarget | null): boolean {
@@ -3517,12 +3576,14 @@ function onFeedClick(event: MouseEvent): void {
 
 /* ---------------- watchers / lifecycle ---------------- */
 
-/** 恢复播放区焦点；默认只聚焦不重设 scrollTop，避免误触发宿主滚动冻结（暂停再播放）。 */
+/** 恢复播放区焦点；切到对齐索引时跳过正在进行的平滑滚动，避免打断切页动画。 */
 function restoreFeedFocus(alignSlide = false): void {
   const viewport = feedWrap()
   if (alignSlide && viewport) {
     const targetIndex = displayIndex.value
-    if (Math.abs(viewport.scrollTop - targetIndex * viewport.clientHeight) > 2) {
+    const smoothScrolling =
+      targetIndex === feedSmoothScrollTarget && Date.now() < feedSmoothScrollUntil
+    if (!smoothScrolling && Math.abs(viewport.scrollTop - targetIndex * viewport.clientHeight) > 2) {
       scrollToSlide(targetIndex, false)
     }
   }
@@ -3984,6 +4045,8 @@ onBeforeUnmount(() => {
   }
   window.removeEventListener('vbox:controls-visible', onLegacyControlsVisible)
   if (scrollTimer) clearTimeout(scrollTimer)
+  if (feedSnapTimer) clearTimeout(feedSnapTimer)
+  clearCoverReleaseTimer()
   if (bufferingOverlayTimer) clearTimeout(bufferingOverlayTimer)
   if (prefsSaveTimer) clearTimeout(prefsSaveTimer)
   if (feedPersistTimer) clearTimeout(feedPersistTimer)
@@ -4013,11 +4076,9 @@ onBeforeUnmount(() => {
       'is-panel-open': commentsOpen || episodesOpen || extrasOpen || infoOpen,
       'is-video-opening': videoOpening && initialOpening,
       'is-detail-mode': detailMode,
-      'is-detail-pulling': detailPullActive && detailPullMoved,
       'is-detail-bounce-prev': detailBounce === -1,
       'is-detail-bounce-next': detailBounce === 1,
     }"
-    :style="{ '--hg-detail-pull': `${detailPull}px` }"
   >
     <div v-if="!available" class="hg-no-host">
       <span class="hg-no-host-mark"><AppIcon name="clapperboard" :size="30" /></span>
@@ -4075,6 +4136,7 @@ onBeforeUnmount(() => {
       />
 
       <template v-else>
+        <div ref="screenEl" class="hg-feed-screen" aria-hidden="true"></div>
         <ElScrollbar
           ref="feedScrollRef"
           class="hg-feed-scroll"
@@ -4108,23 +4170,25 @@ onBeforeUnmount(() => {
               }"
             >
               <div
-                :ref="(el) => registerScreen(el, item.id)"
-                class="hg-feed-screen"
-                aria-hidden="true"
-              ></div>
-              <div
-                v-if="index !== displayIndex || !videoVisible"
+                v-if="!detailMode && (index === displayIndex || Math.abs(index - displayIndex) <= 4)"
                 class="hg-feed-poster"
-                :class="{ 'is-blackout': index === displayIndex }"
+                :class="{
+                  'is-hidden': index === displayIndex && !feedCoverHold && videoVisible,
+                }"
               >
                 <MediaCover
-                  v-if="index !== displayIndex"
                   :src="item.cover"
                   :alt="`${item.title} 封面`"
                   fill
                   icon="clapperboard"
                 />
               </div>
+              <!-- 详情模式：切集/起播期间宿主会暂时收起视频洞，用纯黑底遮住透明区域，不显示封面也不做过渡 -->
+              <div
+                v-else-if="detailMode && index === displayIndex && !videoVisible"
+                class="hg-feed-poster hg-detail-blackout"
+                aria-hidden="true"
+              ></div>
               <div class="hg-feed-scrim vbox-video-scrim" aria-hidden="true"></div>
             </section>
           </div>

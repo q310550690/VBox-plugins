@@ -36,6 +36,30 @@ export function formatDate(timestampSec: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
+export function formatRelativeTime(timestampMs: number): string {
+  const ms = Number(timestampMs)
+  if (!Number.isFinite(ms) || ms <= 0) return ''
+  const date = new Date(ms)
+  if (Number.isNaN(date.getTime())) return ''
+  const now = new Date()
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const sameYear = date.getFullYear() === now.getFullYear()
+  const sameMonth = sameYear && date.getMonth() === now.getMonth()
+  const sameDay = sameMonth && date.getDate() === now.getDate()
+  if (sameDay) return `今天 ${time}`
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate()
+  ) {
+    return `昨天 ${time}`
+  }
+  const monthDay = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  return sameYear ? `${monthDay} ${time}` : `${date.getFullYear()}-${monthDay} ${time}`
+}
+
 export function formatSpeed(bps: number): string {
   const value = Number(bps)
   if (!Number.isFinite(value) || value <= 0) return '0 KB/s'

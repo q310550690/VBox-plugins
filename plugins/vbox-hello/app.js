@@ -1206,7 +1206,7 @@
             return
           }
           feedState.needsStart = false
-          // 新视频开始接管前，再停掉上一段（滚动期间先保留旧画面冻结层，避免离开时闪一下）
+          // 新视频开始接管前，再停掉上一段句柄，避免残留播放抢画
           var stale = feedState.graceHandle
           feedState.graceHandle = null
           if (stale) {
@@ -1289,7 +1289,7 @@
             var previous = feedState.handle
             feedState.handle = null
             if (previous) {
-              // 不立刻 stop：先留着旧句柄让滚动事件冻结旧画面，等新视频真正起播前再释放。
+              // 不立刻 stop：先留着旧句柄，等新视频真正起播前再释放。
               if (feedState.graceHandle && feedState.graceHandle !== previous) {
                 try {
                   void Promise.resolve(feedState.graceHandle.stop()).catch(function () {})

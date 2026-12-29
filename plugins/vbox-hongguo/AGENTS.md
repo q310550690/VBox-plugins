@@ -11,7 +11,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - `src/docs/plugins/ai-development.md`（完整开发规范、常见陷阱与本文件模板）
 - 本目录的 `THIRD_PARTY_NOTICES.md`（上游 GPL-3.0-only 来源与端口说明）
 
-如果这些文件不在仓库内，先向用户索要最新版本；不要凭记忆写 API。当前宿主 SDK 为 **1.12.0**（UI Kit 1.3.0）。
+如果这些文件不在仓库内，先向用户索要最新版本；不要凭记忆写 API。当前宿主 SDK 为 **1.13.0**（UI Kit 1.3.0）。
 
 ## 硬性规则
 
@@ -56,6 +56,10 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 ### 播放与 HUD
 
 - 内嵌播放用 `vbox.player.play(source, { element })`（`player.embed`），不支持时回退覆盖层；卡片切换前递增播放令牌并 `stop()` 旧句柄，忽略旧句柄迟到事件。
+- **竖向切换采用固定挖空区 + 封面过渡**：页面根节点固定一个不随 feed/详情滚动的 `ref="screenEl"`（`.hg-feed-screen`，`position:absolute; inset:0; z-index:0`），推荐流切换、详情切集、自动下一集、重播全部复用它，禁止再按卡片 `registerScreen` 或把 `hg-feed-screen` 放进 `.hg-feed-slide`。卡片只渲染 `.hg-feed-poster`（`MediaCover`）与 `.hg-feed-scrim`；`onFeedScroll` / 拖动 / `goToSlide` / 切集前统一 `beginCoverHold()`，`state === 'playing'` 后 `scheduleCoverRelease(COVER_MIN_HOLD_MS = 100)`，`opening` 阶段不释放；封面 `.hg-feed-poster` 与 `.is-hidden` 使用 `50ms`（`0.05s`）透明度过渡，当前卡片在 `!feedCoverHold && videoVisible` 时加 `.is-hidden`。
+- **拖动回弹**：`onFeedPointerDown` 清除滚动/吸附计时并移除 `.is-snapping`；`onFeedPointerMove` 进入拖动即 `beginCoverHold()`；`onFeedPointerUp` 必须在移除 `.is-dragging` 前记录 `scrollTop`，通过 `markFeedSnapping()` 关闭 `scroll-snap-type`，用 `snapFeedAfterDrag()` 平滑动画回弹/切页；回弹到原视频时 `syncSlideFromScroll()` 只安排封面淡出，不重新打开视频，进度连续；`scrollend` + 480ms 超时兜底后再 settle。
+- **详情模式**：`detailMode` 下仍复用根级固定 `screenEl`，但**不显示封面、不做封面过渡**（详情模板不渲染 `.hg-feed-poster`，`beginCoverHold()` 在 `detailMode` 下直接清空 hold）；上下切换只切当前短剧的上一集/下一集，首尾只回弹提示，`switchEpisode` 复用同一个 mpv 句柄且只 `detachHandleOnly()`，不重设推荐流 `scrollTop`。详情模式**禁止鼠标按住上下拖动切集**（不注册 detail pointer 手势、不做 pull 位移），切集入口只保留：宿主控制栏上一集/下一集、信息区选集条与选集面板、滚轮上下滚动（含选集条横向滚轮）、方向键。`stepEpisodeByGesture` / `onFeedWheel` / `onFeedKeydown` / `onDetailMetaWheel` 的锁与防重保持不变。
+- **禁止冻结帧依赖**：宿主已移除滚动冻结帧、`player.scroll`、`data-vbox-scroll-ignore` 和 `playerCaptureFrame`，不要再依赖宿主隐藏 mpv/截图/恢复；局部横向滚动用 transform 平移即可，不需要任何冻结标记。
 - 详情页右上角 HUD：`vbox.system.clock()` 取宿主时间（缺失时回退 `Date`），`progress.bufferSpeedBps` 取网速（0 也显示 `0 KB/s`）；仅在详情模式且 feed 可见时显示，并跟随控制条显隐。
 - 详情模式选集条在进度条上方、宽 100%、无外层容器背景、按钮独立胶囊；首项为 `第N集 / 共M集` 按钮打开选集弹窗；滚轮悬停选集行时横向滚动；首尾集切换只回弹并提示 `已经是第一集` / `已经是最后一集`，不循环不换剧。
 - 观看记录：`src/services/watch-history.ts` 维护 `hongguo.watch.v1`（每集本地进度 + `Episode.description` 解析），云端 `vbox.history` 仅作最近节点同步（`library` 权限，失败静默降级）。

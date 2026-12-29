@@ -32,6 +32,24 @@ export interface DouyinChapter {
   startSec: number
   endSec?: number
   title: string
+  /** 章节封面图（来自 chapter_list[].url） */
+  image?: string
+}
+
+/** 进度条悬停预览拼图（来自 video.big_thumbs） */
+export interface DouyinPreviewSheet {
+  url: string
+  cols: number
+  rows: number
+  cellWidth: number
+  cellHeight: number
+  startSec?: number
+  frameCount?: number
+}
+
+export interface DouyinPreview {
+  intervalSec: number
+  sheets: DouyinPreviewSheet[]
 }
 
 export interface DouyinImage {
@@ -91,6 +109,8 @@ export interface DouyinAweme {
   stats: DouyinStats
   hashtags: string[]
   chapters: DouyinChapter[]
+  /** 进度条悬停画面预览（video.big_thumbs 拼图），无数据时为 null */
+  preview: DouyinPreview | null
   mix: DouyinMix | null
   /** 1-based episode number inside its mix when exposed by the mix endpoint. */
   episodeInMix: number
@@ -101,6 +121,8 @@ export interface DouyinAweme {
   userCollected: boolean
   /** Where this object was parsed from (related feed, SSR share page or author posts). */
   source: 'related' | 'share' | 'post'
+  /** Live room entry synthesized from the webcast feed (not a regular aweme). */
+  isLive?: boolean
 }
 
 export interface DouyinMixAwemePage {

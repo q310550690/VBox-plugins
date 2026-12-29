@@ -8,6 +8,11 @@ export const IES_HOST = 'https://www.iesdouyin.com'
 export const PATHS = {
   hotSearch: '/aweme/v1/web/hot/search/list/',
   related: '/aweme/v1/web/aweme/related/',
+  channelFeed: '/aweme/v1/web/channel/feed/',
+  followFeed: '/aweme/v1/web/follow/feed/',
+  friendFeed: '/aweme/v1/web/familiar/feed/',
+  webcastFeed: '/webcast/feed/',
+  selfProfile: '/aweme/v1/web/user/profile/self/',
   commentList: '/aweme/v1/web/comment/list/',
   danmaku: '/aweme/v1/web/danmaku/get_v2/',
   generalSearch: '/aweme/v1/web/general/search/single/',

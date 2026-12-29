@@ -1492,7 +1492,6 @@ onBeforeUnmount(cleanup)
         <div class="vbox-video-sheet-backdrop" @click="setSheet('')"></div>
         <section
           class="vbox-video-sheet rr-info-sheet"
-          data-vbox-scroll-ignore
           role="dialog"
           aria-modal="true"
           aria-label="剧集详情"

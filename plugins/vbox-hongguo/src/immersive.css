@@ -459,6 +459,10 @@ html[data-player-fullscreen] .hg-home.is-panel-open .hg-topbar {
   user-select: none;
 }
 
+.hg-feed-scroll .el-scrollbar__wrap.is-snapping {
+  scroll-snap-type: none;
+}
+
 /* 剧集详情模式：手势改为切集，禁用推荐流纵向滚动与吸附 */
 .hg-home.is-detail-mode .hg-feed-scroll .el-scrollbar__wrap {
   overflow-y: hidden;
@@ -468,11 +472,6 @@ html[data-player-fullscreen] .hg-home.is-panel-open .hg-topbar {
 
 .hg-home.is-detail-mode .hg-feed-viewport {
   touch-action: none;
-}
-
-.hg-feed-viewport.is-detail-pulling {
-  cursor: grabbing;
-  user-select: none;
 }
 
 .hg-feed-scroll .el-scrollbar__view {
@@ -505,7 +504,7 @@ html[data-player-fullscreen] .hg-home.is-panel-open .hg-topbar {
 .hg-feed-screen {
   position: absolute;
   inset: 0;
-  z-index: 1;
+  z-index: 0;
   width: 100%;
   height: 100%;
   background: transparent;
@@ -519,10 +518,20 @@ html[data-player-fullscreen] .hg-home.is-panel-open .hg-topbar {
   overflow: hidden;
   background: #000;
   pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.05s ease-out;
+  will-change: opacity;
 }
 
-.hg-feed-poster.is-blackout {
+.hg-feed-poster.is-hidden {
+  opacity: 0;
+  transition-duration: 0.05s;
+}
+
+/* 详情模式起播/切集期间的纯黑底：宿主会暂时关闭视频洞，避免透明页面露白 */
+.hg-detail-blackout {
   background: #000;
+  transition: none;
 }
 
 .hg-feed-poster .media-cover {
@@ -533,8 +542,8 @@ html[data-player-fullscreen] .hg-home.is-panel-open .hg-topbar {
   background: transparent;
 }
 
-.hg-feed-poster .media-cover-img {
-  object-fit: cover;
+.hg-feed-poster .media-cover.is-fill .media-cover-img {
+  object-fit: contain !important;
 }
 
 .hg-feed-scrim {
@@ -719,15 +728,7 @@ html[data-player-fullscreen] .hg-home.is-panel-open .hg-topbar {
   transform: none;
 }
 
-/* 剧集详情模式：拖拽/滚轮越界时元信息区域跟随回弹 */
-.hg-home.is-detail-mode:not(.is-ui-hidden) .hg-meta-area {
-  transform: translateY(var(--hg-detail-pull, 0px));
-}
-
-.hg-home.is-detail-mode.is-detail-pulling .hg-meta-area {
-  transition: bottom 0.24s ease, opacity 0.24s ease;
-}
-
+/* 剧集详情模式：切集越界时元信息区域回弹 */
 .hg-home.is-detail-bounce-prev:not(.is-ui-hidden) .hg-meta-area {
   animation: hg-detail-bounce-prev 0.24s ease;
 }
@@ -800,16 +801,26 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   max-width: none;
 }
 
-.hg-detail-episode-row {
+/* 详情操作与选集条合并为同一行：操作按钮在前，选集条占剩余宽度 */
+.hg-detail-controls {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  align-self: stretch;
   width: 100%;
   min-width: 0;
-  max-width: 100%;
+  margin-top: calc(var(--space-1) / 2);
+}
+
+.hg-detail-episode-row {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  width: auto;
+  max-width: none;
   box-sizing: border-box;
-  margin-top: var(--space-1);
+  margin-top: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -1127,9 +1138,11 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
 
 .hg-detail-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: var(--space-2);
-  margin-top: calc(var(--space-1) / 2);
+  margin-top: 0;
   pointer-events: auto;
 }
 
@@ -1137,7 +1150,7 @@ html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  height: 26px;
+  height: 28px;
   padding: 0 var(--space-3);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: var(--radius-pill);

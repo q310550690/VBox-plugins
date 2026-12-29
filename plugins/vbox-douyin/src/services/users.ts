@@ -2,11 +2,39 @@
 // Public Douyin author profile (legacy share info endpoint) and author works
 // (signed web /aweme/v1/web/aweme/post/ endpoint).
 import { PATHS } from '../api/endpoints'
-import { parseAuthorPostsResponse, parseUserProfile } from '../api/normalize'
+import {
+  parseAuthorPostsResponse,
+  parseUserProfile,
+  responseMessage,
+} from '../api/normalize'
 import type { DouyinAuthor, DouyinAuthorPostPage } from '../api/types'
 import { DouyinError, parseJson, type DouyinRequest } from './http'
 import { legacyGetJson } from './legacy'
 import { signedWebGet } from './websign'
+
+/** 当前登录账号自己的主页资料（需要宿主 Cookie 容器里的登录态）。 */
+export async function loadSelfProfile(request: DouyinRequest): Promise<DouyinAuthor> {
+  const { response } = await signedWebGet(request, PATHS.selfProfile, {}, {
+    referer: 'https://www.douyin.com/',
+  })
+  if (response.status === 401 || response.status === 403) {
+    throw new DouyinError('登录状态已失效，请重新登录抖音账号', 'LOGIN_REQUIRED')
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw new DouyinError(`抖音接口返回 HTTP ${response.status}`, 'HTTP_ERROR')
+  }
+  const root = parseJson<Record<string, any>>(response.text, '账号资料')
+  const status = responseMessage(root)
+  if (status.statusCode && status.statusCode !== 0) {
+    if (status.statusCode === 8 || status.statusCode === 2483 || /登录|login/i.test(status.message)) {
+      throw new DouyinError('请先登录抖音账号', 'LOGIN_REQUIRED')
+    }
+    throw new DouyinError(status.message || `账号资料接口业务错误（${status.statusCode}）`, 'BUSINESS_ERROR')
+  }
+  const author = parseUserProfile(root)
+  if (!author) throw new DouyinError('未获取到账号资料', 'NOT_FOUND')
+  return author
+}
 
 export async function loadUserProfile(
   request: DouyinRequest,
