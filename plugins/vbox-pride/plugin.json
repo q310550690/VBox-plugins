@@ -1,0 +1,55 @@
+{
+  "manifestVersion": 1,
+  "id": "com.example.vbox-pride",
+  "name": "彩虹剧场",
+  "version": "0.1.0",
+  "sdk": "^1.14.0",
+  "entry": "dist/index.html",
+  "icon": "dist/icon.png",
+  "dev": {
+    "url": "http://127.0.0.1:15276"
+  },
+  "description": "彩虹剧场：聚合 GagaOOLala、Viki 与官方 YouTube 频道的 LGBTQ+ / BL / Gay 目录，支持官方免费视频站内播放、下载、收藏、观看历史，并可接入自己的 Jellyfin 与自定义直链 / M3U8 媒体库。付费与 DRM 内容保留官方跳转。",
+  "author": {
+    "name": "VBox Plugins"
+  },
+  "license": "GPL-3.0-only",
+  "permissions": ["net", "media", "player", "download", "storage", "library"],
+  "net": [
+    "www.gagaoolala.com",
+    "img.gagaoolala.com",
+    "*.gagaoolala.com",
+    "www.viki.com",
+    "api.viki.io",
+    "*.viki.io",
+    "*.vikiplatform.com",
+    "www.youtube.com",
+    "youtube.com",
+    "*.youtube.com",
+    "*.googlevideo.com",
+    "*.ytimg.com",
+    "*.googleusercontent.com",
+    "yt.chocolatemoo53.com",
+    "invidious.nerdvpn.de",
+    "invidious.tiekoetter.com",
+    "yewtu.be",
+    "inv.nadeko.net",
+    "localhost",
+    "127.0.0.1",
+    "test-streams.mux.dev",
+    "*.mux.dev",
+    "interactive-examples.mdn.mozilla.net",
+    "commondatastorage.googleapis.com"
+  ],
+  "contributes": {
+    "nav": [
+      {
+        "id": "home",
+        "title": "彩虹剧场",
+        "icon": "heart",
+        "page": "home",
+        "order": 94
+      }
+    ]
+  }
+}

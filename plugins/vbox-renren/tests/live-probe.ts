@@ -376,6 +376,45 @@ async function main(): Promise<void> {
     fail('filter', err instanceof Error ? err.message : String(err))
   }
 
+  log('\n=== auth endpoints (logged-out safety probes) ===')
+  try {
+    let loginRes: Response | null = null
+    let lastLoginError = ''
+    for (let attempt = 0; attempt < 3 && !loginRes; attempt += 1) {
+      try {
+        loginRes = await fetch('https://mh.yichengwlkj.com/pc/', {
+          headers: { 'User-Agent': USER_AGENT },
+          signal: AbortSignal.timeout(20000),
+        })
+      } catch (err) {
+        lastLoginError = err instanceof Error ? err.message : String(err)
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+    }
+    if (!loginRes) throw new Error(lastLoginError || 'fetch failed')
+    const loginHtml = await loginRes.text()
+    log(`login page: HTTP ${loginRes.status} len=${loginHtml.length} hasScripts=${/<script/i.test(loginHtml)}`)
+    if (loginRes.status !== 200) fail('auth:loginPage', `HTTP ${loginRes.status}`)
+  } catch (err) {
+    fail('auth:loginPage', err instanceof Error ? err.message : String(err))
+  }
+  try {
+    await service.profile()
+    fail('auth:profile', 'profile unexpectedly succeeded without a token')
+  } catch (err) {
+    const code = (err as { code?: string }).code || ''
+    log(`profile (logged out): rejected code=${code || 'n/a'} msg=${err instanceof Error ? err.message : String(err)}`)
+    if (code !== '1024' && code !== '10032') fail('auth:profile', `expected auth error, got code=${code}`)
+  }
+  try {
+    await service.favorites(1, 10)
+    fail('auth:favorites', 'favorites unexpectedly succeeded without a token')
+  } catch (err) {
+    const code = (err as { code?: string }).code || ''
+    log(`favorites (logged out): rejected code=${code || 'n/a'}`)
+    if (code !== '1024' && code !== '10032') fail('auth:favorites', `expected auth error, got code=${code}`)
+  }
+
   log('\n=== drama detail + playback (home/search/rank samples) ===')
   const testedIds = new Set<string>()
   let tested = 0

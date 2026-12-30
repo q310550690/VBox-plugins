@@ -1,18 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import type { VideoPosterItem } from '@vbox/ui-kit'
+import type { VideoPosterBadge, VideoPosterItem } from '@vbox/ui-kit'
 import type { Drama } from './protocol/types'
 import { normalizeImageURL, WEB_REFERER, USER_AGENT } from './protocol/crypto'
 import { posterSubtitle } from './format'
 
-export function toPoster(drama: Drama): VideoPosterItem {
+export interface PosterOptions {
+  /** 自定义封面角标（如榜单 TOP N）；传入后评分会移到副标题行展示 */
+  badge?: VideoPosterBadge | null
+}
+
+export function toPoster(drama: Drama, options: PosterOptions = {}): VideoPosterItem {
+  const customBadge = 'badge' in options
+  const badge = customBadge
+    ? options.badge ?? null
+    : drama.score
+      ? { text: drama.score, tone: 'rating' as const }
+      : drama.cornerMark
+        ? { text: drama.cornerMark, tone: 'progress' as const }
+        : null
   return {
     id: drama.id,
     title: drama.title,
     cover: normalizeImageURL(drama.coverUrl, true),
     coverReferer: WEB_REFERER,
     coverUserAgent: USER_AGENT,
-    badge: drama.score ? { text: drama.score, tone: 'rating' } : drama.cornerMark ? drama.cornerMark : null,
-    subtitle: posterSubtitle(drama),
+    badge,
+    subtitle: posterSubtitle(drama, { withScore: customBadge }) || undefined,
     description: drama.plotType || drama.brief,
     hint: [drama.title, drama.year, drama.area, drama.statusText].filter(Boolean).join(' · '),
   }

@@ -3605,6 +3605,11 @@ onBeforeUnmount(() => {
                 videoVisible,
             }"
           >
+            <div
+              v-if="index === activeQueueIndex && !videoVisible && !item.isImage"
+              class="vbox-video-blackout"
+              aria-hidden="true"
+            />
             <MediaCover
               :src="
                 index === activeQueueIndex && item.isImage ? posterSrc : slideCover(item)

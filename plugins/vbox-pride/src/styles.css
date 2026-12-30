@@ -1,0 +1,705 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Layout helpers for 彩虹剧场. Visual primitives come from the VBox host UI
+   Kit (.vbox-* classes) and all colors / spacing use VBox theme tokens. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+body {
+  overflow: hidden;
+  font-family: var(--font-family);
+  font-size: var(--fs-body);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+dl,
+dd {
+  margin: 0;
+}
+
+button,
+a,
+[role='button'],
+[role='tab'] {
+  transition:
+    background-color 0.2s var(--ease, ease),
+    color 0.2s var(--ease, ease),
+    border-color 0.2s var(--ease, ease),
+    box-shadow 0.2s var(--ease, ease),
+    opacity 0.2s var(--ease, ease),
+    transform 0.2s var(--ease, ease);
+}
+
+:root {
+  /* Element Plus tokens follow VBox theme tokens (never hardcode colors). */
+  --el-color-primary: var(--accent);
+  --el-color-primary-light-3: color-mix(in srgb, var(--accent) 78%, var(--surface-card));
+  --el-color-primary-light-5: color-mix(in srgb, var(--accent) 60%, var(--surface-card));
+  --el-color-primary-light-7: color-mix(in srgb, var(--accent) 38%, var(--surface-card));
+  --el-color-primary-light-8: color-mix(in srgb, var(--accent) 24%, var(--surface-card));
+  --el-color-primary-light-9: var(--accent-weak);
+  --el-color-primary-dark-2: var(--accent-hover);
+  --el-color-success: var(--success);
+  --el-color-warning: var(--warning);
+  --el-color-danger: var(--danger);
+  --el-color-error: var(--danger);
+  --el-color-info: var(--info);
+  --el-bg-color: var(--surface-card);
+  --el-bg-color-overlay: var(--surface-card);
+  --el-bg-color-page: var(--surface-2);
+  --el-fill-color: var(--surface-2);
+  --el-fill-color-light: var(--surface-3);
+  --el-fill-color-lighter: var(--surface-4);
+  --el-fill-color-extra-light: var(--surface-2);
+  --el-fill-color-blank: var(--surface-card);
+  --el-border-color: var(--border);
+  --el-border-color-light: var(--border-light);
+  --el-border-color-lighter: var(--border-lighter);
+  --el-border-color-extra-light: var(--border-lighter);
+  --el-border-color-hover: var(--border);
+  --el-text-color-primary: var(--text);
+  --el-text-color-regular: var(--text-regular);
+  --el-text-color-secondary: var(--text-muted);
+  --el-text-color-placeholder: var(--text-faint);
+  --el-text-color-disabled: var(--text-disabled);
+  --el-border-radius-base: var(--radius-md);
+  --el-border-radius-small: var(--radius-sm);
+  --el-box-shadow-light: var(--shadow-2);
+  --el-box-shadow-lighter: var(--shadow-1);
+  --el-mask-color: color-mix(in srgb, var(--surface-card) 84%, transparent);
+  --el-font-family: var(--font-family);
+  --el-skeleton-color: var(--surface-2);
+  --el-skeleton-to-color: var(--surface-3);
+}
+
+/* ---------------- app shell ---------------- */
+
+.pride-app {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: transparent;
+  color: var(--text);
+}
+
+.pride-no-host {
+  width: 100%;
+  height: 100%;
+  justify-content: center;
+  gap: var(--space-3);
+  border-radius: 0;
+  background: var(--surface-inset);
+  box-shadow: none;
+}
+
+.pride-subpage {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.pride-subpage.vbox-page-fixed .pride-page-head {
+  position: static;
+  top: auto;
+}
+
+.pride-page-empty {
+  min-height: 52vh;
+}
+
+.pride-page-head {
+  flex: none;
+  width: 100%;
+}
+
+.pride-page-head.vbox-page-header .pride-page-back.vbox-page-header__back {
+  flex: none;
+}
+
+/* ---------------- home ---------------- */
+
+.pride-home {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: transparent;
+}
+
+.pride-home-bar {
+  flex: none;
+}
+
+.pride-brand {
+  flex: none;
+  white-space: nowrap;
+}
+
+.pride-channel-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pride-home-scroll.vbox-page-scroll {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+.pride-home-caption {
+  margin: var(--space-2) 0 var(--space-2);
+}
+
+.pride-home-footnote {
+  padding: var(--space-4) 0 var(--space-6);
+  text-align: center;
+}
+
+/* ---------------- search ---------------- */
+
+.pride-search-head-wrap {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 160px;
+  margin-left: auto;
+}
+
+.pride-search-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
+}
+
+.pride-search-input.vbox-input-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
+  box-shadow: none;
+}
+
+.pride-search-input.vbox-input-wrap:hover {
+  background: var(--surface-3);
+  box-shadow: none;
+}
+
+.pride-search-input.vbox-input-wrap:focus-within {
+  border-color: transparent;
+  background: var(--surface-inset);
+  box-shadow: var(--ring);
+}
+
+.pride-search-input .vbox-input {
+  height: 30px;
+  line-height: 30px;
+}
+
+.pride-search-submit.vbox-btn--circle {
+  flex: none;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+}
+
+.pride-search-page {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+}
+
+.pride-search-hot-scroll {
+  flex: 1 1 0;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+}
+
+.pride-search-hot-scroll .vbox-search-hot-tags {
+  overflow: visible;
+}
+
+.pride-search-hot-word {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pride-search-history-scroll {
+  flex: 1 1 0;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+}
+
+.pride-search-history-scroll .vbox-search-history-chips {
+  overflow: visible;
+}
+
+.pride-search-partial {
+  margin-bottom: var(--space-2);
+}
+
+.pride-search-result-scroll .el-scrollbar__view {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.pride-search-result-body {
+  flex: 1 1 auto;
+}
+
+/* ---------------- filter ---------------- */
+
+.pride-filter-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pride-filter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pride-filter-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.pride-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.pride-filter-group .vbox-segmented {
+  max-width: 100%;
+}
+
+/* ---------------- detail ---------------- */
+
+.pride-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pride-detail-state {
+  min-height: 55vh;
+}
+
+.pride-detail-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 170px) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.pride-detail-cover-wrap {
+  width: 100%;
+  max-width: 170px;
+}
+
+.pride-detail-cover {
+  width: 100%;
+}
+
+.pride-detail-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.pride-detail-heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.pride-source-tag {
+  align-self: flex-start;
+}
+
+.pride-detail-title {
+  margin: 0;
+  color: var(--text);
+  font-size: calc(var(--fs-title) * 1.2);
+  font-weight: 700;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.pride-detail-local {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-body);
+}
+
+.pride-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-2);
+}
+
+.pride-detail-meta > span {
+  white-space: nowrap;
+}
+
+.pride-detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pride-detail-desc {
+  margin: 0;
+  color: var(--text-regular);
+  line-height: 1.7;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.pride-detail-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px var(--space-3);
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+}
+
+.pride-detail-facts dt {
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.pride-detail-facts dd {
+  margin: 0;
+  color: var(--text-regular);
+  overflow-wrap: anywhere;
+}
+
+.pride-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.pride-detail-source-line {
+  margin: 0;
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.pride-detail-notice {
+  align-items: flex-start;
+  line-height: 1.6;
+}
+
+.pride-detail-episodes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.pride-detail-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.pride-episode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  gap: var(--space-2);
+}
+
+.pride-episode-item {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.pride-episode-btn.vbox-btn {
+  flex: 1 1 auto;
+  justify-content: space-between;
+  width: 100%;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.pride-episode-download.vbox-btn {
+  flex: none;
+}
+
+.pride-episode-btn.is-unavailable {
+  opacity: 0.58;
+}
+
+.pride-episode-num {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pride-episode-flag {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: var(--fs-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pride-episode-flag.is-free {
+  color: var(--success);
+}
+
+.pride-episode-flag.is-playable {
+  color: var(--accent);
+}
+
+.pride-episode-tip {
+  margin: 0;
+  font-size: var(--fs-meta);
+}
+
+.pride-detail-trailer {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.pride-detail-related {
+  min-width: 0;
+}
+
+/* ---------------- media library ---------------- */
+
+.pride-library-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pride-library-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pride-library-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.pride-library-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-2);
+  align-items: end;
+}
+
+.pride-library-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.pride-library-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.pride-library-m3u {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.pride-library-textarea.vbox-input {
+  width: 100%;
+  min-height: 96px;
+  padding: var(--space-2);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.pride-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.pride-source-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+}
+
+.pride-source-row-main {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pride-source-row-title {
+  color: var(--text);
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.pride-source-row .vbox-hint {
+  overflow-wrap: anywhere;
+}
+
+.pride-source-row-actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+}
+
+/* ---------------- mine ---------------- */
+
+.pride-mine-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pride-mine-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pride-mine-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.pride-mine-card-main {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.pride-mine-card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.pride-mine-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.pride-mine-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.pride-mine-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.pride-mine-empty {
+  min-height: 44vh;
+}
+
+@media (max-width: 720px) {
+  .pride-detail-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pride-detail-cover-wrap {
+    max-width: 150px;
+  }
+}

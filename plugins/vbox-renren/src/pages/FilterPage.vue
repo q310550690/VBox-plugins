@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Library filter page using host UI Kit page / panel / segmented / poster grid.
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElScrollbar } from 'element-plus'
-import { AppIcon, VideoPosterGrid } from '@vbox/ui-kit'
+import { AppIcon, PageScroll, TextTabs, VideoPosterGrid } from '@vbox/ui-kit'
 import type { VideoPosterItem } from '@vbox/ui-kit'
 import type { FilterQuery, FilterRow } from '../protocol/types'
 import { getService } from '../services/singleton'
@@ -11,11 +10,13 @@ import { cachedLoad } from '../services/cache'
 import { getVbox, describeHostError } from '../vbox-client'
 import { openDrama, toPosters } from '../poster'
 import PageHeader from '../components/PageHeader.vue'
+import PosterSkeletonGrid from '../components/PosterSkeletonGrid.vue'
 
 const service = getService()
 const vbox = getVbox()
 const FILTER_KEY = 'renren.filter.v1'
 const rows = ref<FilterRow[]>([])
+const activeRowType = ref('')
 const query = reactive<FilterQuery>({ page: 1, rows: 24, sort: 'hot' })
 const items = ref<VideoPosterItem[]>([])
 const hasMore = ref(false)
@@ -25,6 +26,10 @@ const panelLoading = ref(true)
 const error = ref('')
 const total = ref(0)
 let seq = 0
+
+const activeRow = computed<FilterRow | undefined>(
+  () => rows.value.find((row) => row.type === activeRowType.value) || rows.value[0],
+)
 
 const activeFilterCount = computed(() => {
   let count = 0
@@ -94,18 +99,62 @@ function queryKey(type: string): FilterTextKey {
   return known.includes(type as FilterTextKey) ? (type as FilterTextKey) : 'plotType'
 }
 
-function isActive(type: string, value: string): boolean {
-  const key = queryKey(type)
-  const current = query[key]
-  return value === '' ? !current : current === value
-}
-
 function choose(type: string, value: string): void {
   const key = queryKey(type)
   if (query[key] === value || (value === '' && !query[key])) return
   query[key] = value || undefined
   saveFilterPrefs()
   void load(true)
+}
+
+const RESERVED_OPTION_NAMES = new Set(['全部', '不限'])
+
+function selectRow(type: string): void {
+  if (activeRowType.value === type) return
+  activeRowType.value = type
+}
+
+function rowActiveCount(row: FilterRow): number {
+  const key = queryKey(row.type)
+  const value = query[key]
+  if (row.type === 'sort') return value && value !== 'hot' ? 1 : 0
+  return value ? 1 : 0
+}
+
+const optionTabs = computed(() => {
+  const row = activeRow.value
+  if (!row) return []
+  return rowOptions(row).map((option) => ({
+    key: option.value || '__all__',
+    label: option.name,
+  }))
+})
+
+const activeOptionKey = computed(() => {
+  const row = activeRow.value
+  if (!row) return ''
+  const value = query[queryKey(row.type)] || ''
+  return value || '__all__'
+})
+
+function onSelectOption(key: string): void {
+  const row = activeRow.value
+  if (!row) return
+  choose(row.type, key === '__all__' ? '' : key)
+}
+
+function rowOptions(row: FilterRow): { name: string; value: string }[] {
+  const seen = new Set<string>()
+  const options: { name: string; value: string }[] = []
+  for (const option of row.options) {
+    if (!option.name || !option.value) continue
+    if (option.name === row.name || RESERVED_OPTION_NAMES.has(option.name)) continue
+    if (seen.has(option.value)) continue
+    seen.add(option.value)
+    options.push(option)
+  }
+  if (row.type === 'sort') return options
+  return [{ name: '全部', value: '' }, ...options]
 }
 
 function reset(): void {
@@ -162,6 +211,7 @@ onMounted(async () => {
   panelLoading.value = true
   try {
     rows.value = await cachedLoad('filter-panel', 60 * 60 * 1000, () => service.filterPanel())
+    if (!activeRowType.value && rows.value.length) activeRowType.value = rows.value[0].type
   } catch {
     rows.value = []
   } finally {
@@ -173,13 +223,40 @@ onMounted(async () => {
 
 <template>
   <div class="rr-subpage">
-    <ElScrollbar class="rr-subpage-scroll vbox-page-scroll">
+    <PageScroll class="rr-subpage-scroll">
       <div class="vbox-page-content">
         <PageHeader title="片库筛选" @back="backHome">
+          <template #tabs>
+            <nav
+              v-if="rows.length > 1"
+              class="rr-channel-tabs vbox-segmented is-scrollable"
+              role="tablist"
+              aria-label="筛选分类"
+            >
+              <div class="vbox-segmented__viewport">
+                <button
+                  v-for="row in rows"
+                  :key="row.type"
+                  type="button"
+                  role="tab"
+                  class="vbox-segmented__item"
+                  :class="{ 'is-active': activeRow?.type === row.type }"
+                  :aria-selected="activeRow?.type === row.type"
+                  :title="row.name"
+                  @click="selectRow(row.type)"
+                >
+                  {{ row.name }}
+                  <span v-if="rowActiveCount(row)" class="vbox-segmented__count">
+                    {{ rowActiveCount(row) }}
+                  </span>
+                </button>
+              </div>
+            </nav>
+          </template>
           <template #actions>
             <div class="vbox-toolbar" role="status" aria-live="polite">
-              <span class="rr-head-status" :title="statusText">
-                <AppIcon v-if="loading" name="loader" :size="12" class="rr-spin" />
+              <span class="vbox-hint rr-head-status" :title="statusText">
+                <AppIcon v-if="loading" name="loader" :size="12" class="vbox-video-spin" />
                 <AppIcon v-else-if="error" name="alert" :size="12" />
                 <AppIcon v-else name="filter" :size="12" />
                 <span class="rr-head-status-text">{{ statusText }}</span>
@@ -187,64 +264,52 @@ onMounted(async () => {
               <span class="vbox-toolbar__sep" aria-hidden="true"></span>
               <button
                 type="button"
-                class="vbox-btn vbox-btn--sm vbox-btn--quiet rr-toolbar-btn"
+                class="vbox-icon-btn"
                 :disabled="loading"
                 title="重置筛选条件"
+                aria-label="重置筛选条件"
                 @click="reset"
               >
-                重置
+                <AppIcon name="refresh" :size="15" />
               </button>
             </div>
           </template>
         </PageHeader>
 
         <div class="vbox-page-body">
-          <section class="vbox-panel rr-filter-panel" aria-label="筛选条件">
-            <div v-if="panelLoading" class="rr-panel-loading" role="status">
-              <AppIcon name="loader" :size="18" class="rr-spin" />
-              <span>正在加载筛选条件…</span>
+          <section v-if="panelLoading" class="vbox-stack" aria-busy="true" aria-label="正在加载筛选条件">
+            <div class="vbox-row">
+              <span class="vbox-skeleton vbox-skeleton--title"></span>
             </div>
-            <div v-else-if="!rows.length" class="rr-panel-loading">
-              <span>暂无可选筛选条件，可直接浏览下方剧集。</span>
+            <div class="vbox-row">
+              <span class="vbox-skeleton vbox-skeleton--line"></span>
             </div>
-            <div v-else class="rr-filter-list">
-              <div v-for="row in rows" :key="row.type" class="rr-filter-row">
-                <span class="vbox-field-label">{{ row.name }}</span>
-                <div
-                  class="vbox-segmented vbox-segmented--wrap vbox-segmented--inset rr-filter-options"
-                  role="group"
-                  :aria-label="row.name"
-                >
-                  <button
-                    type="button"
-                    class="vbox-segmented__item"
-                    :class="{ 'is-active': isActive(row.type, '') }"
-                    @click="choose(row.type, '')"
-                  >
-                    全部
-                  </button>
-                  <button
-                    v-for="opt in row.options"
-                    :key="opt.value"
-                    type="button"
-                    class="vbox-segmented__item"
-                    :class="{ 'is-active': isActive(row.type, opt.value) }"
-                    @click="choose(row.type, opt.value)"
-                  >
-                    {{ opt.name }}
-                  </button>
-                </div>
-              </div>
+            <div class="vbox-row">
+              <span class="vbox-skeleton vbox-skeleton--line"></span>
+            </div>
+            <div class="vbox-row">
+              <span class="vbox-skeleton vbox-skeleton--short"></span>
             </div>
           </section>
 
-          <section v-if="!panelLoading" class="rr-results-section" aria-live="polite">
-            <div class="rr-results-head">
-              <h2 class="vbox-section-title">筛选结果</h2>
-              <span class="vbox-hint">
-                <template v-if="total > 0">共 {{ total }} 部</template>
-                <template v-else-if="activeFilterCount > 0">已选 {{ activeFilterCount }} 项条件</template>
-                <template v-else>全部剧集</template>
+          <PosterSkeletonGrid
+            v-if="panelLoading"
+            :count="12"
+            label="正在加载筛选结果"
+          />
+
+          <section v-if="!panelLoading" class="vbox-stack" aria-live="polite">
+            <div v-if="activeRow" class="vbox-page-head">
+              <TextTabs
+                :key="activeRow.type"
+                :items="optionTabs"
+                :active-key="activeOptionKey"
+                :aria-label="activeRow.name"
+                role="group"
+                @select="onSelectOption"
+              />
+              <span v-if="activeFilterCount > 0" class="vbox-hint">
+                已选 {{ activeFilterCount }} 项
               </span>
             </div>
 
@@ -285,6 +350,6 @@ onMounted(async () => {
           </section>
         </div>
       </div>
-    </ElScrollbar>
+    </PageScroll>
   </div>
 </template>

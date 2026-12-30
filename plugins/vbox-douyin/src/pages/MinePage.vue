@@ -3,8 +3,7 @@
 // "我的主页" secondary page: current Douyin account profile (profile/self),
 // own public works grid (aweme/post) and local VBox favorites.
 import { computed, ref, watch } from 'vue'
-import { ElScrollbar } from 'element-plus'
-import { AppIcon, MediaCover, VideoPosterGrid } from '@vbox/ui-kit'
+import { AppIcon, MediaCover, PageScroll, VideoPosterGrid } from '@vbox/ui-kit'
 import type { VideoPosterItem } from '@vbox/ui-kit'
 import type { DouyinAuthor, DouyinAuthorPlayback, DouyinAweme } from '../api/types'
 import { friendlyError, type DouyinRequest } from '../services/http'
@@ -267,7 +266,7 @@ function onFavoriteRemove(item: VideoPosterItem): void {
 
 <template>
   <div class="dy-subpage dy-mine-page">
-    <ElScrollbar class="dy-mine-scroll vbox-page-scroll">
+    <PageScroll class="dy-mine-scroll">
       <div class="vbox-page-content">
         <header class="dy-page-head vbox-page-head vbox-page-header is-sticky">
           <button
@@ -531,7 +530,7 @@ function onFavoriteRemove(item: VideoPosterItem): void {
           </template>
         </div>
       </div>
-    </ElScrollbar>
+    </PageScroll>
   </div>
 </template>
 

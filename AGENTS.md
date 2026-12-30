@@ -5,7 +5,7 @@
 ## 1. 硬性平台约束
 
 - 插件运行在沙箱 iframe（`sandbox="allow-scripts"`，无同源、无 `localStorage`、无直接 `fetch`/XHR/WebSocket/EventSource/sendBeacon、无 `eval`/`new Function`/WASM/Worker）。
-- 网络只用 `vbox.net.request`（经 `src/vbox-client.ts` 适配器）；图片只用 `vbox.media.image` / `vbox.media.prefetch`；播放只用 `vbox.player`；下载只用 `vbox.download`；持久化用 `vbox.storage`，详情/解析结果/短期播放地址等可重新获取的播放缓存优先用 `vbox.player.cache`（SDK 1.12.0+，独立文件不占 `storage` 配额），旧宿主用 `vbox.supports('player.cache')` 检测后回退 `vbox.storage` 并校验过期；登录只用 `vbox.auth`。
+- 网络只用 `vbox.net.request`（经 `src/vbox-client.ts` 适配器）；图片只用 `vbox.media.image` / `vbox.media.prefetch`；播放只用 `vbox.player`；下载只用 `vbox.download`；持久化用 `vbox.storage`，详情/解析结果/短期播放地址等可重新获取的播放缓存优先用 `vbox.player.cache`（SDK 1.12.0+，独立文件不占 `storage` 配额），旧宿主用 `vbox.supports('player.cache')` 检测后回退 `vbox.storage` 并校验过期；登录只用 `vbox.auth`（宿主管理的 Web 登录窗口 + Cookie 容器；SDK 1.14.0+ 的 `auth.token` 支持 `readyTokenKey` / `tokenStorage` / `tokenPath` 捕获 Web Storage 登录令牌并用 `getToken()` 读取，适用于人人视频等 localStorage token 体系）。不得在插件内自建登录页、伪造 Cookie 或绕过验证码/风控。
 - 不引入 Node.js/Python 后端或外部解析服务；签名/解析在插件内用 TypeScript + `vbox.crypto` 完成。
 - HTTP 请求头、协议签名、加密常量等先核对上游参考实现或真实抓包，不要猜；不伪造登录、Cookie、点赞/评论成功提示。
 - `src/vbox-api.d.ts` 必须与 `VBox/src/docs/plugins/vbox-api.d.ts` 保持一致，不要臆造 API；使用新能力前先 `vbox.supports()` / 方法存在性检测。
@@ -21,25 +21,28 @@
 - **能用的宿主类都用**：`.vbox-page-scroll` / `.vbox-page-content` / `.vbox-page-body` / `.vbox-page-fixed` / `.vbox-page-head.is-sticky` / `.vbox-page-header`（`__back--titled` / `__back-sep` / `__name`）/ `.vbox-toolbar` / `.vbox-segmented` / `.vbox-icon-btn` / `.vbox-btn` / `.vbox-empty` / `.vbox-notice` / `.vbox-input-wrap` / `.vbox-card` / `.vbox-panel` / `.vbox-poster-grid` / `.vbox-poster-card` / `.vbox-search-*` / `.vbox-video-*`。
 - **禁止**再写一套 `.xx-btn` / `.xx-card` / `.xx-chip` / `.xx-sheet` / `.xx-drawer` 去复制宿主外观；自定义 CSS 只写布局和宿主没有的少量细节。
 - 页面根节点保持透明，不使用远程字体/CDN/图片，不硬编码品牌主色（如 `#ff3b5c`）；图片上的深色/白色玻璃渐变可沿用红果的 `rgba(...)` 写法。
+- **顶部栏不要自己加背景色**：首页顶部栏、二级页页头 / `PageHeader`、吸顶 `.vbox-page-head.is-sticky`、以及沉浸式播放页顶部栏，都不要给整条栏加背景色、渐变、半透明色块或 `backdrop-filter` 伪元素；只允许栏内的胶囊 / 按钮 / 分段器本身使用宿主自带底色。吸顶顶部栏应放进滚动内容中并用 `.is-sticky`，让内容从胶囊之间透出，而不是铺一层背景遮挡内容。
+- **页面级空态必须垂直居中**：空列表 / 无数据 / 未登录提示等占满内容区的空态，要在剩余可用高度内垂直居中（如 `.vbox-page-body` 内给容器加 `.vbox-stack--fill`，空态用 `.vbox-empty.vbox-empty--plain.vbox-empty--fill`），不能贴在页面顶部。
 - 图标一律 `AppIcon`（Solar Icons）；**选中 / 开启态统一 `weight="line-duotone"`**，普通态 `linear`。
 - 列表/播放页的按钮、标签、输入框、空态、错误提示、骨架屏直接用宿主类和 UI Kit 组件，不要用 Element Plus 默认输入框/卡片/分页器另起炉灶。
 
 ### 2.2 滚动容器
 
-- **所有纵向/局部滚动区域必须使用 Element Plus `<ElScrollbar>`**；禁止给滚动容器写原生 `overflow-y: auto` / `overflow: auto` 自己搓滚动条。
-- 整页滚动页面结构统一：
+- **所有纵向/局部滚动区域必须使用 Element Plus `<ElScrollbar>`**（整页滚动优先用 `@vbox/ui-kit` 的 `PageScroll`，它内部就是 `ElScrollbar`）；禁止给滚动容器写原生 `overflow-y: auto` / `overflow: auto` 自己搓滚动条。
+- 整页滚动页面统一结构（`PageScroll` 已内置 `.vbox-page-scroll`、返回顶部按钮、平滑回顶与 `@scroll` 转发）：
   ```vue
   <div class="xx-subpage">
-    <ElScrollbar class="vbox-page-scroll">
+    <PageScroll>
       <div class="vbox-page-content">
         <!-- 浮动胶囊页头 -->
         <PageHeader ... />
         <div class="vbox-page-body">...</div>
       </div>
-    </ElScrollbar>
+    </PageScroll>
   </div>
   ```
-- 固定分割整屏页面（搜索页等）用 `.vbox-page-fixed` + `.vbox-page-body`，内部结果区/热搜/搜索历史各自用 `ElScrollbar`。
+- **不要每页重复写滚动壳**：返回顶部按钮显隐、`scrollRef/showBackTop/onScroll/scrollToTop` 统一交给 `@vbox/ui-kit` 的 `PageScroll`；页面需要滚动事件用 `@scroll`，需要控制滚动用其暴露的 `scrollToTop` / `setScrollTop` / `scrollTo` / `setScrollLeft`。参考宿主 `VBox/src/components/PageScroll.vue` 时，只能把纯布局/纯展示组件迁移到 `packages/vbox-ui-kit`，不得把宿主 store、router、API 或业务逻辑复制进插件。
+- 固定分割整屏页面（搜索页等）用 `.vbox-page-fixed` + `.vbox-page-body`，内部结果区/热搜/搜索历史各自用 `ElScrollbar`（需要返回顶部时也用 `PageScroll` 包结果滚动区）。
 - 横向胶囊 Tab 只允许用宿主 `.vbox-segmented.is-scrollable` 自带视口；横向海报货架用 `VideoPosterShelf`（内部实现已统一），不要自己写 `overflow-x`。
 - 播放页底部面板内的滚动也用 `ElScrollbar`；评论/选集面板用共享 `VideoCommentDrawer` / `VideoEpisodeSheet`，不要重写。
 
@@ -55,6 +58,7 @@
 ### 2.4 播放页规范（对齐红果沉浸式页）
 
 - 顶部栏：精简玻璃胶囊返回 + 标题 + 右侧 HUD（宿主时钟 + 网速）；**不要在顶栏再堆详情/清晰度等重复入口**。
+- **视频播放区域背景**：`.vbox-video-stage` 根节点必须保持 `transparent`，不得直接铺纯黑或背景色，否则会遮挡 libmpv 透明挖空区导致有声音无画面；加载 / 切集 / 错误等视频未出画阶段如需纯黑垫底，统一使用 UI Kit 的 `.vbox-video-blackout` 独立绝对定位垫层，并在视频可见（`playing` / `paused`）时移除或隐藏。
 - 左下信息区：与红果同层级：`标题` + `第N集 / 共M集` 选集胶囊（打开 `VideoEpisodeSheet`）+ `剧集详情 ›`（打开信息面板）+ `简介`（两行截断）+ 标签。不要做成一大排动作按钮。
 - 右侧互动栏：**最多 3–4 个紧凑圆形按钮**（参考红果：收藏/评论/分享等，图标 34–36px、下方小字标签），不要把弹幕、选集、滤镜、下载、点赞、收藏全塞进互动栏。选集放标题胶囊，清晰度/倍速/弹幕开关/弹幕设置/滤镜增强/下载/循环/mini-progress 全部交给宿主控制条 `vbox.player.controls`。
 - 宿主控制条配置必须完整：`buttons`、`episodesExternal`、`episodes`、`activeEpisode`、`qualities`、`activeQuality`、`danmaku`、`danmakuInput: true`、`danmakuInputPlaceholder: '发一条友善的弹幕吧…'`、`danmakuSettings: true`、`danmaku*` 设置、`miniProgress`、`loading`、`hidden`。宿主派发的 `episodes` / `select-episode` / `select-quality` / `toggle-danmaku` / `send-danmaku` / `set-danmaku-*` / `download-current` / `toggle-loop` / `replay` 等 action 都要处理并回写 `syncControls()`。

@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Ranking page using host UI Kit page / panel / segmented / poster grid.
 import { computed, onMounted, ref } from 'vue'
-import { ElScrollbar } from 'element-plus'
-import { AppIcon, VideoPosterGrid } from '@vbox/ui-kit'
+import { AppIcon, PageScroll, TextTabs, VideoPosterGrid } from '@vbox/ui-kit'
 import type { VideoPosterItem } from '@vbox/ui-kit'
 import type { RankBoard, RankContainer } from '../protocol/types'
 import { getService } from '../services/singleton'
 import { cachedLoad } from '../services/cache'
 import { describeHostError } from '../vbox-client'
-import { openDrama, toPosters } from '../poster'
+import { openDrama, toPoster } from '../poster'
 import PageHeader from '../components/PageHeader.vue'
+import PosterSkeletonGrid from '../components/PosterSkeletonGrid.vue'
 
 const service = getService()
 const containers = ref<RankContainer[]>([])
+const activeContainer = ref<RankContainer | null>(null)
 const activeBoard = ref<RankBoard | null>(null)
 const items = ref<VideoPosterItem[]>([])
 const page = ref(1)
@@ -22,9 +23,22 @@ const loading = ref(false)
 const loadingMore = ref(false)
 const error = ref('')
 const panelLoading = ref(true)
+const updatedAt = ref(0)
 let seq = 0
 
-const boards = computed(() => containers.value.flatMap((c) => c.boards.map((b) => ({ container: c, board: b }))))
+const updatedText = computed(() => {
+  if (!updatedAt.value) return ''
+  const d = new Date(updatedAt.value)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+})
+
+const boardTabs = computed(() =>
+  (activeContainer.value?.boards || []).map((board) => ({
+    key: board.id,
+    label: board.name,
+  })),
+)
 
 const statusText = computed(() => {
   if (panelLoading.value) return '正在加载榜单…'
@@ -65,11 +79,15 @@ async function load(resetList: boolean, fresh = false): Promise<void> {
     )
     if (currentSeq !== seq) return
     hasMore.value = result.hasMore
+    updatedAt.value = Date.now()
     const startRank = (requestedPage - 1) * 20 + 1
-    const ranked = toPosters(result.items).map((item, index) => ({
-      ...item,
-      badge: { text: `TOP ${startRank + index}`, tone: 'progress' as const },
-    }))
+    const ranked = result.items
+      .filter((drama) => !!drama.id)
+      .map((drama, index) =>
+        toPoster(drama, {
+          badge: { text: `TOP ${startRank + index}`, tone: 'progress' },
+        }),
+      )
     items.value = resetList ? ranked : [...items.value, ...ranked]
   } catch (err) {
     if (currentSeq === seq) error.value = describeHostError(err)
@@ -88,6 +106,23 @@ function selectBoard(board: RankBoard): void {
   void load(true)
 }
 
+function onSelectBoardKey(key: string): void {
+  const board = activeContainer.value?.boards.find((item) => item.id === key)
+  if (board) selectBoard(board)
+}
+
+function selectContainer(container: RankContainer): void {
+  if (activeContainer.value?.id === container.id) return
+  activeContainer.value = container
+  activeBoard.value = container.boards[0] || null
+  if (activeBoard.value) {
+    void load(true)
+  } else {
+    items.value = []
+    hasMore.value = false
+  }
+}
+
 function refresh(): void {
   if (!activeBoard.value) return
   void load(true, true)
@@ -97,9 +132,11 @@ onMounted(async () => {
   panelLoading.value = true
   try {
     containers.value = await cachedLoad('rank-home', 10 * 60 * 1000, () => service.rankHome())
-    activeBoard.value = containers.value[0]?.boards[0] || null
+    activeContainer.value = containers.value[0] || null
+    activeBoard.value = activeContainer.value?.boards[0] || null
   } catch {
     containers.value = []
+    activeContainer.value = null
     activeBoard.value = null
   } finally {
     panelLoading.value = false
@@ -110,13 +147,37 @@ onMounted(async () => {
 
 <template>
   <div class="rr-subpage">
-    <ElScrollbar class="rr-subpage-scroll vbox-page-scroll">
+    <PageScroll class="rr-subpage-scroll">
       <div class="vbox-page-content">
         <PageHeader title="榜单" @back="backHome">
+          <template #tabs>
+            <nav
+              v-if="containers.length > 1"
+              class="rr-channel-tabs vbox-segmented is-scrollable"
+              role="tablist"
+              aria-label="榜单分类"
+            >
+              <div class="vbox-segmented__viewport">
+                <button
+                  v-for="c in containers"
+                  :key="c.id"
+                  type="button"
+                  role="tab"
+                  class="vbox-segmented__item"
+                  :class="{ 'is-active': activeContainer?.id === c.id }"
+                  :aria-selected="activeContainer?.id === c.id"
+                  :title="c.name"
+                  @click="selectContainer(c)"
+                >
+                  {{ c.name || '榜单' }}
+                </button>
+              </div>
+            </nav>
+          </template>
           <template #actions>
             <div class="vbox-toolbar" role="status" aria-live="polite">
-              <span class="rr-head-status" :title="statusText">
-                <AppIcon v-if="panelLoading || loading" name="loader" :size="12" class="rr-spin" />
+              <span class="vbox-hint rr-head-status" :title="statusText">
+                <AppIcon v-if="panelLoading || loading" name="loader" :size="12" class="vbox-video-spin" />
                 <AppIcon v-else-if="error" name="alert" :size="12" />
                 <AppIcon v-else-if="activeBoard" name="ranking" :size="12" />
                 <AppIcon v-else name="info" :size="12" />
@@ -131,116 +192,77 @@ onMounted(async () => {
                 aria-label="刷新榜单"
                 @click="refresh"
               >
-                <AppIcon name="refresh" :size="15" :class="{ 'rr-spin': loading }" />
+                <AppIcon name="refresh" :size="15" :class="{ 'vbox-video-spin': loading }" />
               </button>
             </div>
           </template>
         </PageHeader>
 
         <div class="vbox-page-body">
-          <section class="vbox-panel rr-rank-panel" aria-label="榜单分类">
-            <div v-if="panelLoading" class="rr-panel-loading" role="status">
-              <AppIcon name="loader" :size="18" class="rr-spin" />
-              <span>正在加载榜单…</span>
-            </div>
-            <div v-else-if="!boards.length" class="rr-panel-loading">
-              <span>暂无榜单数据</span>
-            </div>
-            <template v-else>
-              <div v-if="containers.length > 1" class="rr-rank-groups">
-                <div v-for="c in containers" :key="c.id" class="rr-filter-row">
-                  <span class="vbox-field-label">{{ c.name || '榜单' }}</span>
-                  <div
-                    class="vbox-segmented vbox-segmented--wrap vbox-segmented--inset rr-filter-options"
-                    role="tablist"
-                    :aria-label="c.name || '榜单'"
-                  >
-                    <button
-                      v-for="b in c.boards"
-                      :key="b.id"
-                      type="button"
-                      role="tab"
-                      class="vbox-segmented__item"
-                      :class="{ 'is-active': activeBoard?.id === b.id }"
-                      :aria-selected="activeBoard?.id === b.id"
-                      @click="selectBoard(b)"
-                    >
-                      {{ b.name }}
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div
-                v-else
-                class="vbox-segmented vbox-segmented--wrap vbox-segmented--inset rr-filter-options"
+          <PosterSkeletonGrid
+            v-if="panelLoading"
+            :count="12"
+            label="正在加载榜单"
+          />
+
+          <section v-else-if="containers.length" class="vbox-stack" aria-live="polite">
+            <div class="vbox-page-head">
+              <TextTabs
+                :key="activeContainer?.id || 'rank-tabs'"
+                :items="boardTabs"
+                :active-key="activeBoard?.id || ''"
+                :aria-label="activeContainer?.name || '子榜单'"
                 role="tablist"
-                aria-label="榜单"
-              >
-                <button
-                  v-for="b in containers[0]?.boards || []"
-                  :key="b.id"
-                  type="button"
-                  role="tab"
-                  class="vbox-segmented__item"
-                  :class="{ 'is-active': activeBoard?.id === b.id }"
-                  :aria-selected="activeBoard?.id === b.id"
-                  @click="selectBoard(b)"
-                >
-                  {{ b.name }}
-                </button>
-              </div>
-              <p v-if="activeBoard?.rules" class="vbox-hint rr-rank-rules">
-                <AppIcon name="info" :size="13" />
-                <span>{{ activeBoard.rules }}</span>
-              </p>
-            </template>
-          </section>
-
-          <section class="rr-results-section" aria-live="polite">
-            <template v-if="activeBoard && !panelLoading">
-              <div class="rr-results-head">
-                <h2 class="vbox-section-title">{{ activeBoard.name || '榜单' }}</h2>
-                <span class="vbox-hint">
-                  {{ loading ? '正在加载…' : `已加载 ${items.length} 部` }}
-                </span>
-              </div>
-
-              <VideoPosterGrid
-                :items="items"
-                :loading="loading"
-                :loading-more="loadingMore"
-                :has-more="hasMore && !error"
-                :error="error"
-                empty-title="榜单暂无内容"
-                empty-desc="稍后刷新重试，或切换其他榜单。"
-                @open="(item) => openDrama(item.id)"
-                @load-more="load(false)"
-                @retry="load(true, true)"
-              >
-                <template #actions="{ item }">
-                  <button
-                    type="button"
-                    class="vbox-poster-card__action"
-                    :aria-label="`播放 ${item.title}`"
-                    title="播放"
-                    @click.stop="openDrama(item.id)"
-                  >
-                    <AppIcon name="play" :size="15" filled />
-                  </button>
+                @select="onSelectBoardKey"
+              />
+              <span class="vbox-hint">
+                <template v-if="updatedAt">
+                  更新于 {{ updatedText }}{{ loading ? ' · 正在更新…' : '' }}
                 </template>
-              </VideoPosterGrid>
-            </template>
-
-            <div v-else-if="!panelLoading" class="vbox-empty vbox-empty--plain" role="status">
-              <span class="vbox-empty__icon" aria-hidden="true">
-                <AppIcon name="ranking" :size="24" />
+                <template v-else-if="loading">正在加载…</template>
               </span>
-              <h2 class="vbox-empty__title">暂无榜单数据</h2>
-              <p class="vbox-empty__desc">请稍后刷新重试。</p>
+            </div>
+
+            <VideoPosterGrid
+              v-if="activeBoard"
+              :items="items"
+              :loading="loading"
+              :loading-more="loadingMore"
+              :has-more="hasMore && !error"
+              :error="error"
+              empty-title="榜单暂无内容"
+              empty-desc="稍后刷新重试，或切换其他榜单。"
+              @open="(item) => openDrama(item.id)"
+              @load-more="load(false)"
+              @retry="load(true, true)"
+            >
+              <template #actions="{ item }">
+                <button
+                  type="button"
+                  class="vbox-poster-card__action"
+                  :aria-label="`播放 ${item.title}`"
+                  title="播放"
+                  @click.stop="openDrama(item.id)"
+                >
+                  <AppIcon name="play" :size="15" filled />
+                </button>
+              </template>
+            </VideoPosterGrid>
+
+            <div v-else class="vbox-empty vbox-empty--plain" role="status">
+              <p class="vbox-empty__desc">当前榜单暂无子分类。</p>
             </div>
           </section>
+
+          <div v-else class="vbox-empty vbox-empty--plain" role="status">
+            <span class="vbox-empty__icon" aria-hidden="true">
+              <AppIcon name="ranking" :size="24" />
+            </span>
+            <h2 class="vbox-empty__title">暂无榜单数据</h2>
+            <p class="vbox-empty__desc">请稍后刷新重试。</p>
+          </div>
         </div>
       </div>
-    </ElScrollbar>
+    </PageScroll>
   </div>
 </template>

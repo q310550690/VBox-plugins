@@ -2,7 +2,11 @@
 // VBox video-plugin UI Kit: shared Vue components backed by the public
 // .vbox-video-* classes injected by the VBox host (<style id="vbox-ui-kit">).
 export { default as AppIcon } from './AppIcon.vue'
+export { default as BackTopButton } from './BackTopButton.vue'
 export { default as MediaCover } from './MediaCover.vue'
+export { default as PageScroll } from './PageScroll.vue'
+export { default as TextTabs } from './TextTabs.vue'
+export type { TextTabItem } from './TextTabs.vue'
 export { default as VideoBuffering } from './VideoBuffering.vue'
 export { default as VideoCommentDrawer } from './VideoCommentDrawer.vue'
 export { default as VideoEpisodeSheet } from './VideoEpisodeSheet.vue'

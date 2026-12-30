@@ -7,6 +7,7 @@ import {
   episodeProgressMap,
   findEpisodeProgress,
   loadWatchHistory,
+  mergeWatchHistory,
   progressPercent,
   removeWatchEntry,
   saveWatchProgress,
@@ -97,8 +98,43 @@ async function main(): Promise<void> {
   assert.equal(recorded[recorded.length - 1].epTitle, '第 5 集')
   assert.equal(recorded[recorded.length - 1].epIndex, 4)
 
+  // cloud merge keeps newer local progress and adds older/other episodes
+  const merged = await mergeWatchHistory([
+    {
+      dramaId: 'legacy-1',
+      title: '旧记录',
+      coverUrl: 'https://img.bwcgee.cn/a.jpg',
+      episodeSid: 'ep-5',
+      episodeNo: 5,
+      positionSec: 10,
+      durationSec: 600,
+      quality: 'HD',
+      updatedAt: 2500,
+    },
+    {
+      dramaId: 'cloud-2',
+      title: '云端新剧',
+      coverUrl: '',
+      episodeSid: 'cloud-ep-1',
+      episodeNo: 1,
+      positionSec: 77,
+      durationSec: 900,
+      quality: 'SD',
+      updatedAt: 4000,
+    },
+  ])
+  const mergedLegacy = merged.find((item) => item.dramaId === 'legacy-1')
+  assert.ok(mergedLegacy)
+  assert.equal(mergedLegacy.positionSec, 60)
+  assert.equal(mergedLegacy.updatedAt, 3000)
+  assert.equal(episodeProgressMap(mergedLegacy)['ep-5'].positionSec, 60)
+  assert.equal(merged[0].dramaId, 'cloud-2')
+  assert.equal(merged[0].episodes?.[0].positionSec, 77)
+
   await removeWatchEntry('legacy-1')
   assert.deepEqual(removedHistoryIds, ['legacy-1'])
+  assert.equal((await loadWatchHistory()).length, 1)
+  await removeWatchEntry('cloud-2')
   assert.equal((await loadWatchHistory()).length, 0)
 
   await clearWatchHistory()

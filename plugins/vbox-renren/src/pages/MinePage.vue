@@ -1,15 +1,18 @@
 <script setup lang="ts">
 // SPDX-License-Identifier: GPL-3.0-only
-// "Mine" page: local watch history + VBox favorites shown as host UI Kit poster grids.
-import { computed, onMounted, ref } from 'vue'
-import { ElScrollbar } from 'element-plus'
-import { AppIcon, VideoPosterGrid } from '@vbox/ui-kit'
+// "Mine" page: Renren account card / QR login, watch history and favorites.
+// Signed-in users read favorites from the Renren account; guests keep using
+// VBox host favorites.
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { AppIcon, MediaCover, PageScroll, VideoPosterGrid } from '@vbox/ui-kit'
 import type { VideoPosterItem } from '@vbox/ui-kit'
+import type { Account, Drama } from '../protocol/types'
 import PageHeader from '../components/PageHeader.vue'
-import { getVbox } from '../vbox-client'
+import PosterSkeletonGrid from '../components/PosterSkeletonGrid.vue'
+import { getVbox, describeHostError } from '../vbox-client'
 import { formatTimeAgo } from '../format'
 import { normalizeImageURL, WEB_REFERER, USER_AGENT } from '../protocol/crypto'
-import { openDrama } from '../poster'
+import { openDrama, toPosters } from '../poster'
 import {
   clearWatchHistory,
   loadWatchHistory,
@@ -17,14 +20,37 @@ import {
   removeWatchEntry,
 } from '../services/watch-history'
 import type { WatchEntry } from '../services/watch-history'
+import { getService } from '../services/singleton'
+import {
+  currentAccount,
+  handleAuthError,
+  isLoggedIn,
+  loginWithHost,
+  logout,
+  refreshProfile,
+  subscribeAuth,
+} from '../services/auth'
+import { pullCloudHistory } from '../services/cloud-history'
 
 type MineTab = 'history' | 'favorites'
 
+const service = getService()
 const history = ref<WatchEntry[]>([])
-const favorites = ref<VBoxFavoriteItem[]>([])
+const localFavorites = ref<VBoxFavoriteItem[]>([])
+const cloudFavorites = ref<Drama[]>([])
+const favoritesPage = ref(1)
+const favoritesHasMore = ref(false)
+const favoritesTotal = ref(0)
 const favoritesLoading = ref(false)
+const favoritesLoadingMore = ref(false)
 const favoritesError = ref('')
 const activeTab = ref<MineTab>('history')
+const loggedIn = ref(isLoggedIn())
+const account = ref<Account | null>(currentAccount())
+const profileLoading = ref(false)
+const authError = ref('')
+const loginBusy = ref(false)
+let unsubscribeAuth: (() => void) | null = null
 
 const info = computed(() => {
   const vbox = getVbox()
@@ -51,8 +77,8 @@ const historyPosters = computed<VideoPosterItem[]>(() =>
   }),
 )
 
-const favoritePosters = computed<VideoPosterItem[]>(() =>
-  favorites.value.map((item) => {
+const localFavoritePosters = computed<VideoPosterItem[]>(() =>
+  localFavorites.value.map((item) => {
     const meta = [item.year, item.area].filter(Boolean).join(' · ')
     return {
       id: item.id,
@@ -67,12 +93,58 @@ const favoritePosters = computed<VideoPosterItem[]>(() =>
   }),
 )
 
+const cloudFavoritePosters = computed<VideoPosterItem[]>(() => toPosters(cloudFavorites.value))
+
+const favoritePosters = computed<VideoPosterItem[]>(() =>
+  loggedIn.value ? cloudFavoritePosters.value : localFavoritePosters.value,
+)
+
+const favoriteCount = computed(() =>
+  loggedIn.value
+    ? favoritesTotal.value || cloudFavorites.value.length
+    : localFavorites.value.length,
+)
+
+const favoriteEmptyDesc = computed(() =>
+  loggedIn.value
+    ? '在播放页点击右侧「收藏」，剧集会同步到当前人人视频账号。'
+    : '在播放页点击右侧「收藏」，剧集会出现在这里。',
+)
+
+const accountMeta = computed(() => {
+  const a = account.value
+  if (!a) return ''
+  const parts: string[] = []
+  const mobile = a.mobile.replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2')
+  if (mobile) parts.push(mobile)
+  if (a.isVip) {
+    if (a.vipEndAt > 0) {
+      const d = new Date(a.vipEndAt)
+      const pad = (v: number): string => String(v).padStart(2, '0')
+      parts.push(`VIP 至 ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`)
+    } else {
+      parts.push('VIP 会员')
+    }
+  } else if (a.level > 0) {
+    parts.push(`Lv.${a.level}`)
+  }
+  if (!parts.length && a.id) parts.push(`ID ${a.id}`)
+  return parts.join(' · ') || '已登录'
+})
+
+const accountInitial = computed(() => {
+  const nickname = (account.value?.nickname || '').trim()
+  return nickname ? Array.from(nickname)[0] : '人'
+})
+
+const accountAvatar = computed(() => normalizeImageURL(account.value?.avatar || '', true))
+
+const favoriteRefreshLabel = computed(() =>
+  loggedIn.value ? '刷新账号收藏' : '刷新收藏',
+)
+
 function backHome(): void {
   location.hash = '#/home'
-}
-
-function go(route: string): void {
-  location.hash = `#/${route}`
 }
 
 function showToast(message: string, type: VBoxToastType = 'info'): void {
@@ -121,17 +193,17 @@ async function clearAll(): Promise<void> {
   history.value = []
 }
 
-async function loadFavorites(): Promise<void> {
+async function loadLocalFavorites(): Promise<void> {
   const favoritesApi = getVbox()?.favorites
   if (!favoritesApi || typeof favoritesApi.list !== 'function') {
-    favorites.value = []
+    localFavorites.value = []
     return
   }
   favoritesLoading.value = true
   favoritesError.value = ''
   try {
     const list = await favoritesApi.list()
-    favorites.value = Array.isArray(list) ? list : []
+    localFavorites.value = Array.isArray(list) ? list : []
   } catch (err) {
     favoritesError.value = err instanceof Error ? err.message : '读取收藏失败'
   } finally {
@@ -139,111 +211,368 @@ async function loadFavorites(): Promise<void> {
   }
 }
 
+async function loadCloudFavorites(reset = true): Promise<void> {
+  if (!loggedIn.value) return
+  if (!reset && (!favoritesHasMore.value || favoritesLoadingMore.value)) return
+  const page = reset ? 1 : favoritesPage.value + 1
+  if (reset) {
+    favoritesLoading.value = true
+    cloudFavorites.value = []
+    favoritesPage.value = 1
+    favoritesHasMore.value = false
+    favoritesTotal.value = 0
+  } else {
+    favoritesLoadingMore.value = true
+  }
+  favoritesError.value = ''
+  try {
+    const result = await service.favorites(page, 30)
+    if (reset) {
+      cloudFavorites.value = result.items
+    } else {
+      const seen = new Set(cloudFavorites.value.map((row) => row.id))
+      cloudFavorites.value = [
+        ...cloudFavorites.value,
+        ...result.items.filter((row) => !seen.has(row.id)),
+      ]
+    }
+    favoritesPage.value = result.page
+    favoritesHasMore.value = result.hasMore
+    favoritesTotal.value = result.total || cloudFavorites.value.length
+  } catch (err) {
+    if (await handleAuthError(err)) {
+      showToast('登录已过期，请重新登录', 'warning')
+      return
+    }
+    favoritesError.value = describeHostError(err)
+  } finally {
+    favoritesLoading.value = false
+    favoritesLoadingMore.value = false
+  }
+}
+
+async function loadFavorites(reset = true): Promise<void> {
+  if (loggedIn.value) {
+    await loadCloudFavorites(reset)
+  } else {
+    await loadLocalFavorites()
+  }
+}
+
+function loadMoreFavorites(): void {
+  if (!loggedIn.value) return
+  void loadCloudFavorites(false)
+}
+
 async function removeFavorite(item: VideoPosterItem): Promise<void> {
+  if (loggedIn.value) {
+    try {
+      await service.setFavorite(item.id, false)
+      cloudFavorites.value = cloudFavorites.value.filter((row) => row.id !== item.id)
+      favoritesTotal.value = Math.max(0, favoritesTotal.value - 1)
+      const favoritesApi = getVbox()?.favorites
+      if (favoritesApi && typeof favoritesApi.remove === 'function') {
+        void favoritesApi.remove(item.id).catch(() => {})
+      }
+      showToast('已取消收藏', 'success')
+    } catch (err) {
+      if (await handleAuthError(err)) {
+        showToast('登录已过期，请重新登录', 'warning')
+        return
+      }
+      showToast(describeHostError(err), 'error')
+    }
+    return
+  }
   const favoritesApi = getVbox()?.favorites
   if (!favoritesApi || typeof favoritesApi.remove !== 'function') return
   try {
     await favoritesApi.remove(item.id)
-    favorites.value = favorites.value.filter((row) => row.id !== item.id)
+    localFavorites.value = localFavorites.value.filter((row) => row.id !== item.id)
     showToast('已取消收藏', 'success')
   } catch (err) {
     showToast(err instanceof Error ? err.message : '取消收藏失败', 'error')
   }
 }
 
+async function syncCloudHistory(): Promise<void> {
+  if (!loggedIn.value) return
+  const merged = await pullCloudHistory()
+  if (merged && merged.length) history.value = merged
+}
+
+async function refreshAccount(): Promise<void> {
+  if (!loggedIn.value) return
+  profileLoading.value = true
+  authError.value = ''
+  try {
+    const next = await refreshProfile()
+    if (!next) showToast('登录已过期，请重新登录', 'warning')
+  } catch (err) {
+    authError.value = describeHostError(err)
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+async function doLogout(): Promise<void> {
+  if (!loggedIn.value) return
+  const host = getVbox()
+  try {
+    if (host?.ui && typeof host.ui.confirm === 'function') {
+      const ok = await host.ui.confirm({
+        title: '退出登录',
+        message: '确定退出当前人人视频账号吗？本地观看记录与 VBox 收藏不会被清除。',
+        confirmText: '退出登录',
+        cancelText: '取消',
+      })
+      if (!ok) return
+    }
+  } catch {
+    // Fall through when host confirm is unavailable.
+  }
+  await logout()
+  cloudFavorites.value = []
+  favoritesTotal.value = 0
+  favoritesHasMore.value = false
+  showToast('已退出登录', 'success')
+}
+
 function selectTab(tab: MineTab): void {
   activeTab.value = tab
-  if (tab === 'favorites') void loadFavorites()
+  if (tab === 'favorites') void loadFavorites(true)
+}
+
+async function login(): Promise<void> {
+  if (loginBusy.value) return
+  loginBusy.value = true
+  authError.value = ''
+  try {
+    const next = await loginWithHost()
+    if (!next) {
+      showToast('已取消登录', 'info')
+      return
+    }
+    account.value = next
+    loggedIn.value = true
+    showToast(`欢迎回来，${next.nickname || '人人视频用户'}`, 'success')
+  } catch (err) {
+    authError.value = describeHostError(err)
+    showToast(authError.value, 'error')
+  } finally {
+    loginBusy.value = false
+  }
+}
+
+function showAccountInfo(): void {
+  if (loggedIn.value) {
+    const a = account.value
+    showToast(
+      a
+        ? `${a.nickname || '已登录'}${a.isVip ? ' · VIP' : ''}${a.level ? ` · Lv.${a.level}` : ''}`
+        : `已登录 · 宿主 SDK ${info.value.sdk}${info.value.host ? ` · VBox ${info.value.host}` : ''}`,
+      'info',
+    )
+    return
+  }
+  void login()
 }
 
 onMounted(async () => {
   history.value = await loadWatchHistory()
-  void loadFavorites()
+  loggedIn.value = isLoggedIn()
+  account.value = currentAccount()
+  unsubscribeAuth = subscribeAuth((snap) => {
+    const wasLoggedIn = loggedIn.value
+    loggedIn.value = snap.loggedIn
+    account.value = snap.account
+    if (snap.loggedIn && !wasLoggedIn) {
+      cloudFavorites.value = []
+      void syncCloudHistory()
+      if (activeTab.value === 'favorites') void loadFavorites(true)
+    } else if (!snap.loggedIn && wasLoggedIn) {
+      cloudFavorites.value = []
+      favoritesTotal.value = 0
+      favoritesHasMore.value = false
+      if (activeTab.value === 'favorites') void loadFavorites(true)
+    }
+  })
+  void loadFavorites(true)
+  if (loggedIn.value) {
+    void refreshAccount()
+    void syncCloudHistory()
+  }
+})
+
+onBeforeUnmount(() => {
+  unsubscribeAuth?.()
+  unsubscribeAuth = null
 })
 </script>
 
 <template>
   <div class="rr-subpage">
-    <ElScrollbar class="rr-subpage-scroll vbox-page-scroll">
+    <PageScroll class="rr-subpage-scroll">
       <div class="vbox-page-content">
-        <PageHeader title="我的" @back="backHome" />
+        <PageHeader title="我的" @back="backHome">
+          <template #tabs>
+            <div class="vbox-segmented" role="tablist" aria-label="我的内容">
+              <button
+                type="button"
+                role="tab"
+                class="vbox-segmented__item"
+                :class="{ 'is-active': activeTab === 'history' }"
+                :aria-selected="activeTab === 'history'"
+                @click="selectTab('history')"
+              >
+                <span>观看记录</span>
+                <span class="vbox-segmented__count">{{ history.length }}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="vbox-segmented__item"
+                :class="{ 'is-active': activeTab === 'favorites' }"
+                :aria-selected="activeTab === 'favorites'"
+                @click="selectTab('favorites')"
+              >
+                <span>我的收藏</span>
+                <span class="vbox-segmented__count">{{ favoriteCount }}</span>
+              </button>
+            </div>
+          </template>
+          <template #actions>
+            <div class="vbox-toolbar" role="group" aria-label="我的工具">
+              <button
+                v-if="activeTab === 'favorites'"
+                type="button"
+                class="vbox-icon-btn"
+                :disabled="favoritesLoading"
+                :title="favoriteRefreshLabel"
+                :aria-label="favoriteRefreshLabel"
+                @click="loadFavorites(true)"
+              >
+                <AppIcon name="refresh" :size="15" :class="{ 'vbox-video-spin': favoritesLoading }" />
+              </button>
+              <button
+                v-else-if="history.length"
+                type="button"
+                class="vbox-icon-btn"
+                title="清空观看记录"
+                aria-label="清空观看记录"
+                @click="clearAll"
+              >
+                <AppIcon name="close" :size="15" />
+              </button>
+              <span
+                v-if="activeTab === 'favorites' || history.length"
+                class="vbox-toolbar__sep"
+                aria-hidden="true"
+              />
+              <button
+                type="button"
+                class="vbox-icon-btn"
+                :class="{ 'is-active': loggedIn }"
+                :disabled="loginBusy"
+                :title="loggedIn ? '账号信息' : '登录人人视频'"
+                :aria-label="loggedIn ? '账号信息' : '登录人人视频'"
+                @click="showAccountInfo"
+              >
+                <AppIcon
+                  name="user"
+                  :size="17"
+                  :weight="loggedIn ? 'line-duotone' : 'linear'"
+                />
+              </button>
+            </div>
+          </template>
+        </PageHeader>
 
         <div class="vbox-page-body">
-          <section class="vbox-card rr-mine-hero" aria-label="应用信息">
-            <span class="rr-mine-mark" aria-hidden="true">
-              <AppIcon name="clapperboard" :size="24" />
-            </span>
-            <div class="rr-mine-hero-copy">
-              <h2 class="rr-mine-hero-title">人人视频</h2>
-              <p class="vbox-hint">
-                免登录模式 · 观看记录/收藏会同步到 VBox 统一历史与收藏 · 宿主 SDK {{ info.sdk }}
-                <template v-if="info.host"> · VBox {{ info.host }}</template>
-              </p>
+          <section
+            class="vbox-card rr-mine-account"
+            :class="{ 'is-guest': !loggedIn }"
+            aria-label="人人视频账号"
+          >
+            <div v-if="loggedIn" class="rr-mine-account-row">
+              <span class="rr-mine-avatar">
+                <MediaCover
+                  :src="accountAvatar"
+                  :alt="`${account?.nickname || '人人视频用户'} 头像`"
+                  :referer="WEB_REFERER"
+                  :user-agent="USER_AGENT"
+                  :fallback-text="accountInitial"
+                  ratio="1 / 1"
+                  icon="user"
+                />
+              </span>
+              <div class="rr-mine-identity">
+                <div class="rr-mine-name-row">
+                  <h2 class="rr-mine-name" :title="account?.nickname || '人人视频用户'">
+                    {{ account?.nickname || '人人视频用户' }}
+                  </h2>
+                  <span v-if="account?.isVip" class="vbox-tag rr-mine-badge">VIP</span>
+                  <span v-if="account?.level" class="vbox-tag">Lv.{{ account.level }}</span>
+                </div>
+                <p class="vbox-hint">{{ accountMeta }}</p>
+              </div>
+              <div class="rr-mine-account-actions">
+                <button
+                  type="button"
+                  class="vbox-btn vbox-btn--sm"
+                  :disabled="profileLoading"
+                  @click="refreshAccount"
+                >
+                  <AppIcon name="refresh" :size="14" :class="{ 'vbox-video-spin': profileLoading }" />
+                  <span>刷新</span>
+                </button>
+                <button type="button" class="vbox-btn vbox-btn--sm vbox-btn--quiet" @click="doLogout">
+                  <AppIcon name="logout" :size="14" />
+                  <span>退出登录</span>
+                </button>
+              </div>
+            </div>
+
+            <template v-else>
+              <div class="rr-mine-account-row">
+                <span class="rr-mine-avatar rr-mine-avatar--guest">
+                  <AppIcon name="user" :size="22" />
+                </span>
+                <div class="rr-mine-identity">
+                  <h2 class="rr-mine-name">登录人人视频账号</h2>
+                  <p class="vbox-hint">
+                    登录后可同步账号收藏与观看记录，并使用登录后清晰度与会员权益。登录窗口由 VBox 宿主打开，登录态由宿主隔离保存。
+                  </p>
+                </div>
+                <div class="rr-mine-account-actions">
+                  <button
+                    type="button"
+                    class="vbox-btn vbox-btn--primary"
+                    :disabled="loginBusy"
+                    @click="login"
+                  >
+                    <AppIcon
+                      :name="loginBusy ? 'loader' : 'user'"
+                      :size="15"
+                      :class="{ 'vbox-video-spin': loginBusy }"
+                    />
+                    <span>{{ loginBusy ? '等待登录…' : '登录 / 注册' }}</span>
+                  </button>
+                </div>
+              </div>
+            </template>
+
+            <div v-if="authError" class="vbox-notice vbox-notice--warning rr-mine-account-notice" role="alert">
+              <span class="vbox-notice__icon" aria-hidden="true">
+                <AppIcon name="alert" :size="15" />
+              </span>
+              <span>{{ authError }}</span>
+              <button type="button" class="vbox-btn vbox-btn--sm" @click="refreshAccount">重试</button>
             </div>
           </section>
 
-          <div class="rr-mine-shortcuts vbox-row" role="group" aria-label="快捷入口">
-            <button type="button" class="vbox-btn" @click="go('filter')">
-              <AppIcon name="compass" :size="15" />
-              <span>片库筛选</span>
-            </button>
-            <button type="button" class="vbox-btn" @click="go('rank')">
-              <AppIcon name="ranking" :size="15" />
-              <span>排行榜</span>
-            </button>
-            <button type="button" class="vbox-btn" @click="go('search')">
-              <AppIcon name="search" :size="15" />
-              <span>搜索剧集</span>
-            </button>
-            <button type="button" class="vbox-btn" @click="go('downloads')">
-              <AppIcon name="download" :size="15" />
-              <span>下载管理</span>
-            </button>
-          </div>
-
-          <div class="vbox-segmented rr-mine-tabs" role="tablist" aria-label="我的内容">
-            <button
-              type="button"
-              role="tab"
-              class="vbox-segmented__item"
-              :class="{ 'is-active': activeTab === 'history' }"
-              :aria-selected="activeTab === 'history'"
-              @click="selectTab('history')"
-            >
-              <span>观看记录</span>
-              <span class="vbox-segmented__count">{{ history.length }}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="vbox-segmented__item"
-              :class="{ 'is-active': activeTab === 'favorites' }"
-              :aria-selected="activeTab === 'favorites'"
-              @click="selectTab('favorites')"
-            >
-              <span>我的收藏</span>
-              <span class="vbox-segmented__count">{{ favorites.length }}</span>
-            </button>
-          </div>
-
-          <section v-if="activeTab === 'history'" class="rr-mine-history" aria-label="观看记录">
-            <div class="rr-section-head">
-              <div class="rr-section-head-main">
-                <h2 class="vbox-section-title">观看记录</h2>
-                <span v-if="history.length" class="vbox-hint">{{ history.length }} 部</span>
-              </div>
-              <button
-                v-if="history.length"
-                type="button"
-                class="vbox-btn vbox-btn--sm vbox-btn--danger"
-                @click="clearAll"
-              >
-                <AppIcon name="close" :size="13" />
-                <span>清空记录</span>
-              </button>
-            </div>
-
-            <div v-if="!history.length" class="vbox-empty vbox-empty--plain" role="status">
+          <section v-if="activeTab === 'history'" class="vbox-stack vbox-stack--fill" aria-label="观看记录">
+            <div v-if="!history.length" class="vbox-empty vbox-empty--plain vbox-empty--fill" role="status">
               <span class="vbox-empty__icon" aria-hidden="true">
                 <AppIcon name="history" :size="24" />
               </span>
@@ -286,42 +615,31 @@ onMounted(async () => {
             </VideoPosterGrid>
           </section>
 
-          <section v-else class="rr-mine-history" aria-label="我的收藏">
-            <div class="rr-section-head">
-              <div class="rr-section-head-main">
-                <h2 class="vbox-section-title">我的收藏</h2>
-                <span v-if="favorites.length" class="vbox-hint">{{ favorites.length }} 部</span>
-              </div>
-              <button
-                type="button"
-                class="vbox-btn vbox-btn--sm"
-                :disabled="favoritesLoading"
-                @click="loadFavorites"
-              >
-                <AppIcon name="refresh" :size="13" :class="{ 'rr-spin': favoritesLoading }" />
-                <span>刷新</span>
-              </button>
-            </div>
-
+          <section v-else class="vbox-stack vbox-stack--fill" aria-label="我的收藏">
             <div v-if="favoritesError" class="vbox-notice vbox-notice--danger" role="alert">
               <span class="vbox-notice__icon" aria-hidden="true">
                 <AppIcon name="alert" :size="16" />
               </span>
               <span>{{ favoritesError }}</span>
-              <button type="button" class="vbox-btn vbox-btn--sm" @click="loadFavorites">重试</button>
+              <button type="button" class="vbox-btn vbox-btn--sm" @click="loadFavorites(true)">重试</button>
             </div>
 
-            <div v-else-if="favoritesLoading && !favorites.length" class="rr-panel-loading" role="status">
-              <AppIcon name="loader" :size="18" class="rr-spin" />
-              <span>正在读取收藏…</span>
-            </div>
+            <PosterSkeletonGrid
+              v-else-if="favoritesLoading && !favoritePosters.length"
+              :count="12"
+              label="正在读取收藏"
+            />
 
-            <div v-else-if="!favorites.length" class="vbox-empty vbox-empty--plain" role="status">
+            <div
+              v-else-if="!favoritePosters.length"
+              class="vbox-empty vbox-empty--plain vbox-empty--fill"
+              role="status"
+            >
               <span class="vbox-empty__icon" aria-hidden="true">
                 <AppIcon name="star" :size="24" />
               </span>
               <h2 class="vbox-empty__title">还没有收藏的剧集</h2>
-              <p class="vbox-empty__desc">在播放页点击右侧「收藏」，剧集会出现在这里。</p>
+              <p class="vbox-empty__desc">{{ favoriteEmptyDesc }}</p>
               <div class="vbox-empty__actions">
                 <button type="button" class="vbox-btn vbox-btn--primary" @click="backHome">
                   <AppIcon name="home" :size="15" />
@@ -333,8 +651,11 @@ onMounted(async () => {
             <VideoPosterGrid
               v-else
               :items="favoritePosters"
-              :auto-load-more="false"
+              :auto-load-more="loggedIn"
+              :has-more="loggedIn && favoritesHasMore"
+              :loading-more="favoritesLoadingMore"
               @open="onFavoriteOpen"
+              @load-more="loadMoreFavorites"
             >
               <template #actions="{ item }">
                 <button
@@ -358,12 +679,8 @@ onMounted(async () => {
               </template>
             </VideoPosterGrid>
           </section>
-
-          <footer class="rr-mine-foot vbox-hint">
-            观看进度以本地存储为准并镜像到 VBox 历史；收藏使用 VBox 收藏能力。
-          </footer>
         </div>
       </div>
-    </ElScrollbar>
+    </PageScroll>
   </div>
 </template>

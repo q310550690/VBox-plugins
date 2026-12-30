@@ -11,6 +11,7 @@ import MinePage from './pages/MinePage.vue'
 import DownloadPage from './pages/DownloadPage.vue'
 import { getVbox } from './vbox-client'
 import { hasRenrenCrypto } from './protocol/host-crypto'
+import { initAuth } from './services/auth'
 
 type Route = 'home' | 'play' | 'search' | 'filter' | 'rank' | 'mine' | 'downloads'
 
@@ -56,13 +57,22 @@ const cryptoReady = (() => {
 })()
 const current = ref<LocationState>(parseLocation())
 const route = computed(() => current.value.route)
+const authReady = ref(false)
 
 function onHashChange(): void {
   current.value = parseLocation()
 }
 
-onMounted(() => {
+onMounted(async () => {
   window.addEventListener('hashchange', onHashChange)
+  if (vbox && cryptoReady) {
+    try {
+      await initAuth()
+    } catch {
+      // Auth init failures fall back to logged-out browsing.
+    }
+  }
+  authReady.value = true
 })
 
 onBeforeUnmount(() => {
@@ -90,7 +100,7 @@ onBeforeUnmount(() => {
       </p>
     </section>
 
-    <template v-else>
+    <template v-else-if="authReady">
       <PlayPage
         v-if="route === 'play'"
         :drama-id="current.id"

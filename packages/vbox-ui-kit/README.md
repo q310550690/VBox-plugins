@@ -10,6 +10,9 @@
 - `VideoPosterCard`：基于宿主 `.vbox-poster-card` 的海报卡片（封面、角标、进度、标题/副标题/简介、`actions` 插槽、键盘可访问），通过 `open` 事件回传点击。
 - `VideoPosterGrid`：基于宿主 `.vbox-poster-grid` 的响应式海报网格，内置按列数自适应的骨架、空态、错误重试、分页加载更多与自动触底加载（UI Kit 1.4.0）。
 - `VideoPosterShelf`：基于宿主 `.vbox-video-shelf-*` 的横向海报货架，含标题/更多、左右滚动箭头与滚轮横滑（UI Kit 1.4.0）。
+- `TextTabs`：基于宿主 `.vbox-text-tabs*` 的横向可滚动文字标签（二级 Tab），支持滚轮横滚、左右边界箭头点击滚动与当前项自动滚入视野。
+- `BackTopButton`：基于宿主 `.vbox-back-top` 的右下角返回顶部浮动按钮，由页面根据滚动位置传入 `visible` 控制显隐。
+- `PageScroll`：基于 `ElScrollbar` + `.vbox-page-scroll` / `.vbox-back-top` 的页面级滚动壳，统一处理整页滚动、返回顶部按钮显示与平滑滚动；支持 `fill` / `backTop` / `backTopThreshold`、转发 `@scroll`，并暴露 `scrollToTop` / `setScrollTop` / `setScrollLeft` / `scrollTo` / `update`。整页滚动页面优先使用它，不要每页重复写 `scrollRef` 与返回顶部逻辑。
 - `MediaCover`：经 `vbox.media.image` 代理并缓存远程封面。
 - `AppIcon`：Solar Icons 图标封装，支持 `weight="linear"`（默认）和 `weight="line-duotone"`。**选中 / 开启态统一使用 `line-duotone`**（如已点赞 `heart`、已收藏 `star`、已追更 `bell-ring`、已预约 `star/check`、已关注 `userCheck`、当前评论/弹幕 Tab 与开启的弹幕），普通态保持 `linear`；红果 / 抖音插件内的 `AppIcon.vue` 只是此组件的薄封装。
 - 类型：`VideoComment`、`VideoCommentPage`、`VideoDanmaku`、`VideoDanmakuPage`、`VideoEpisode`、`VideoEpisodeProgress`、`VideoPosterBadge`、`VideoPosterItem`。`VideoComment` 可选 `replyCount`（一级评论下的回复数）与 `parentId`（回复所属的一级评论）；`VideoCommentPage.nextCursor` 为空时视为没有更多回复。

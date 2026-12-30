@@ -13,7 +13,9 @@ import {
   stripHTML,
 } from '../protocol/crypto'
 import type {
+  Account,
   Banner,
+  CloudHistoryItem,
   Comment,
   CommentPage,
   Danmaku,
@@ -194,6 +196,13 @@ export function normalizeHomePage(data: unknown, pageNum = 1): HomePage {
       title,
       subtitle,
       coverUrl,
+      score: str(b.score) || undefined,
+      year: str(b.year) || undefined,
+      area: str(b.area) || undefined,
+      plotType: str(b.plotType) || undefined,
+      brief: stripHTML(firstNonEmpty(str(b.brief), str(b.description), str(b.intro))) || undefined,
+      dramaType: str(b.dramaType) || undefined,
+      statusText: str(b.playStatus) || str(b.serialStatus) || undefined,
     })
   }
 
@@ -229,6 +238,24 @@ export function normalizeHomePage(data: unknown, pageNum = 1): HomePage {
     for (const content of [...arr(s.content), ...arr(s.dramaList)]) add(content)
     if (items.length) {
       sections.push({ id: str(s.id), name: str(s.name), items })
+    }
+  }
+  if (banners.length) {
+    const dramaMap = new Map<string, Drama>()
+    for (const section of sections) {
+      for (const drama of section.items) dramaMap.set(drama.id, drama)
+    }
+    for (const banner of banners) {
+      const matched = banner.dramaId ? dramaMap.get(banner.dramaId) : undefined
+      if (!matched) continue
+      banner.score = banner.score || matched.score || undefined
+      banner.year = banner.year || matched.year || undefined
+      banner.area = banner.area || matched.area || undefined
+      banner.plotType = banner.plotType || matched.plotType || undefined
+      banner.brief = banner.brief || matched.brief || undefined
+      banner.dramaType = banner.dramaType || matched.dramaType || undefined
+      banner.statusText = banner.statusText || matched.statusText || undefined
+      if (!banner.subtitle) banner.subtitle = matched.brief || matched.plotType || ''
     }
   }
   return {
@@ -628,6 +655,96 @@ export function normalizeSuggest(data: unknown): string[] {
   return arr(payload.searchTips)
     .map((item) => stripHTML(str(obj(item)?.title)))
     .filter((title) => title.length > 0)
+}
+
+/** VIP endTime may be epoch seconds/milliseconds or a date string. */
+function normalizeFlexTimeMs(value: unknown): number {
+  const raw = str(value)
+  if (!raw || raw === '0') return 0
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw)
+    if (!Number.isFinite(n) || n <= 0) return 0
+    return n >= 1e12 ? Math.floor(n) : Math.floor(n * 1000)
+  }
+  const normalized = raw.includes('T') ? raw : raw.replace(/\//g, '-').replace(' ', 'T')
+  const parsed = Date.parse(normalized)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+}
+
+/** Normalizes both `/user/profile` and `/user/login` payloads. */
+export function normalizeAccountData(data: unknown): Account | null {
+  const payload = obj(data)
+  if (!payload) return null
+  const user = obj(payload.user) || payload
+  const id = firstNonEmpty(str(user.id), str(payload.id))
+  const nickname = firstNonEmpty(str(user.nickName), str(user.nickname), str(payload.nickName), str(payload.nickname))
+  if (!id && !nickname) return null
+  const medal = obj(user.vipMedal) || obj(payload.vipMedal)
+  const vipEndAt = medal ? normalizeFlexTimeMs(medal.endTime) : 0
+  const isVip = medal ? !bool(medal.isExpired) : false
+  return {
+    id,
+    nickname,
+    avatar: normalizeImageURL(firstNonEmpty(str(user.headImgUrl), str(user.avatar), str(payload.headImgUrl)), false),
+    mobile: firstNonEmpty(str(user.mobile), str(payload.mobile)),
+    level: Math.max(0, Math.floor(num(user.level) || num(payload.level))),
+    isVip,
+    vipEndAt,
+  }
+}
+
+function normalizeHistoryTimeMs(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 0
+  return raw >= 1e12 ? Math.floor(raw) : Math.floor(raw * 1000)
+}
+
+/** Normalizes `/user/history/list` records (Renren mixes ms and seconds). */
+export function normalizeHistoryPage(
+  data: unknown,
+  pageNum = 1,
+  pageSize = 20,
+): Page<CloudHistoryItem> {
+  const payload = obj(data) || {}
+  const page = Math.max(1, pageNum)
+  const size = Math.max(1, pageSize)
+  const isEnd = payload.isEnd !== undefined && payload.isEnd !== null
+    ? bool(payload.isEnd)
+    : payload.end !== undefined && payload.end !== null
+      ? bool(payload.end)
+      : undefined
+  const items: CloudHistoryItem[] = []
+  for (const raw of arr(payload.content)) {
+    const row = obj(raw)
+    if (!row) continue
+    const dramaId = firstNonEmpty(str(row.seasonId), str(row.dramaId), str(row.id))
+    if (!dramaId) continue
+    const episodeSid = firstNonEmpty(str(row.episodeSid), str(row.episodeId))
+    const episodeNoRaw = num(row.episode) || num(row.episodeNo)
+    const episodeNo = episodeNoRaw > 0 ? Math.floor(episodeNoRaw) : 1
+    const positionMs = Math.max(0, num(row.seekToPosition))
+    const totalRaw = num(row.totalLen)
+    let durationMs = 0
+    if (totalRaw > 0) {
+      durationMs = positionMs > totalRaw ? totalRaw * 1000 : totalRaw
+    }
+    const tsRaw = num(row.localTime) || num(row.closeMovieTime) || num(row.updateTime)
+    items.push({
+      dramaId,
+      episodeSid,
+      episodeNo,
+      title: stripHTML(str(row.title)),
+      coverUrl: normalizeImageURL(firstNonEmpty(str(row.verticalCoverUrl), str(row.coverUrl)), false),
+      dramaType: str(row.dramaType),
+      quality: str(row.quality),
+      positionSec: Math.max(0, Math.floor(positionMs / 1000)),
+      durationSec: Math.max(0, Math.floor(durationMs / 1000)),
+      finished: bool(row.finish),
+      updatedAt: normalizeHistoryTimeMs(tsRaw),
+    })
+  }
+  const total = num(payload.total)
+  const hasMore = isEnd !== undefined ? !isEnd && items.length > 0 : items.length >= size
+  return { items, page, total: total || items.length, hasMore }
 }
 
 function normalizeComment(raw: unknown): Comment {

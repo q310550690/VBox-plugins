@@ -40,7 +40,7 @@ defineEmits<{
     <slot name="search" />
     <span v-if="!$slots.search" class="vbox-page-header__spacer" />
 
-    <div v-if="$slots.actions" class="rr-page-actions" role="group" aria-label="页面工具">
+    <div v-if="$slots.actions" class="vbox-page-header__tools" role="group" aria-label="页面工具">
       <slot name="actions" />
     </div>
   </header>

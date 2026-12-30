@@ -34,6 +34,17 @@ export class RRAPIError extends Error {
   }
 }
 
+/** Server codes meaning the stored login token is missing, expired or invalid. */
+export function isAuthExpiredCode(code: string): boolean {
+  const value = String(code || '').trim()
+  return value === '1024' || value === '10032'
+}
+
+export function isRRAPIError(error: unknown, code?: string): error is RRAPIError {
+  if (!(error instanceof RRAPIError)) return false
+  return code === undefined || error.code === code
+}
+
 export interface ApiEnvelope<T = unknown> {
   code: string
   msg: string
@@ -77,7 +88,8 @@ export class RenrenClient {
   private readonly sleep: (ms: number) => Promise<void>
   private readonly apiBases: string[]
   private readonly danmuBases: string[]
-  readonly deviceId: string
+  private deviceIdValue: string
+  private tokenValue = ''
   readonly allowHEVC: boolean
   readonly preferAliCDN: boolean
 
@@ -89,13 +101,31 @@ export class RenrenClient {
     this.http = http
     this.now = options.now ?? (() => Date.now())
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
-    this.deviceId = (options.deviceId || uuid()).trim()
+    this.deviceIdValue = (options.deviceId || uuid()).trim()
     this.allowHEVC = !!options.allowHEVC
     this.preferAliCDN = options.preferAliCDN !== false
     this.apiBases = options.apiBases?.length ? options.apiBases : [DEFAULT_API_BASE, FALLBACK_API_BASE]
     this.danmuBases = options.danmuBases?.length
       ? options.danmuBases
       : [DEFAULT_DANMU_BASE, FALLBACK_DANMU_BASE]
+  }
+
+  get deviceId(): string {
+    return this.deviceIdValue
+  }
+
+  setDeviceId(deviceId: string): void {
+    const next = (deviceId || '').trim()
+    if (next) this.deviceIdValue = next
+  }
+
+  get token(): string {
+    return this.tokenValue
+  }
+
+  /** Login token is attached as the `token` request header on every signed call. */
+  setToken(token: string): void {
+    this.tokenValue = (token || '').trim()
   }
 
   mediaHeaders(): Record<string, string> {
@@ -152,7 +182,7 @@ export class RenrenClient {
       umid: this.deviceId,
       aliId: this.deviceId,
       uet: '9',
-      token: '',
+      token: this.tokenValue,
       t: ts,
       'x-ca-sign': sign,
     }

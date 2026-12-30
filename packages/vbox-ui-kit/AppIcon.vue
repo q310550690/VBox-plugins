@@ -7,6 +7,12 @@ import { ArrowLeftIcon } from '@solar-icons/vue/linear/arrow-left'
 import { ArrowLeftIcon as ArrowLeftDuotoneIcon } from '@solar-icons/vue/line-duotone/arrow-left'
 import { ArrowRightIcon } from '@solar-icons/vue/linear/arrow-right'
 import { ArrowRightIcon as ArrowRightDuotoneIcon } from '@solar-icons/vue/line-duotone/arrow-right'
+import { AltArrowLeftIcon } from '@solar-icons/vue/linear/alt-arrow-left'
+import { AltArrowLeftIcon as AltArrowLeftDuotoneIcon } from '@solar-icons/vue/line-duotone/alt-arrow-left'
+import { AltArrowRightIcon } from '@solar-icons/vue/linear/alt-arrow-right'
+import { AltArrowRightIcon as AltArrowRightDuotoneIcon } from '@solar-icons/vue/line-duotone/alt-arrow-right'
+import { AltArrowUpIcon } from '@solar-icons/vue/linear/alt-arrow-up'
+import { AltArrowUpIcon as AltArrowUpDuotoneIcon } from '@solar-icons/vue/line-duotone/alt-arrow-up'
 import { BellRingIcon } from '@solar-icons/vue/linear/bell-ring'
 import { BellRingIcon as BellRingDuotoneIcon } from '@solar-icons/vue/line-duotone/bell-ring'
 import { CalendarIcon } from '@solar-icons/vue/linear/calendar'
@@ -140,6 +146,12 @@ const ICONS = {
   sparkles: { linear: SparklesIcon, lineDuotone: SparklesDuotoneIcon },
   arrowRight: { linear: ArrowRightIcon, lineDuotone: ArrowRightDuotoneIcon },
   arrowLeft: { linear: ArrowLeftIcon, lineDuotone: ArrowLeftDuotoneIcon },
+  altArrowLeft: { linear: AltArrowLeftIcon, lineDuotone: AltArrowLeftDuotoneIcon },
+  altArrowRight: { linear: AltArrowRightIcon, lineDuotone: AltArrowRightDuotoneIcon },
+  altArrowUp: { linear: AltArrowUpIcon, lineDuotone: AltArrowUpDuotoneIcon },
+  'alt-arrow-left': { linear: AltArrowLeftIcon, lineDuotone: AltArrowLeftDuotoneIcon },
+  'alt-arrow-right': { linear: AltArrowRightIcon, lineDuotone: AltArrowRightDuotoneIcon },
+  'alt-arrow-up': { linear: AltArrowUpIcon, lineDuotone: AltArrowUpDuotoneIcon },
   check: { linear: CheckCircleIcon, lineDuotone: CheckCircleDuotoneIcon },
   close: { linear: CloseIcon, lineDuotone: CloseDuotoneIcon },
   message: { linear: ChatSquareDotsIcon, lineDuotone: ChatSquareDotsDuotoneIcon },

@@ -3,20 +3,21 @@
 // Home page: floating header with channel tabs + toolbar, and a clean
 // poster cover wall identical to the Hongguo category cover wall.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElScrollbar } from 'element-plus'
-import { AppIcon, VideoPosterGrid } from '@vbox/ui-kit'
+import { AppIcon, PageScroll, VideoPosterGrid } from '@vbox/ui-kit'
 import type { VideoPosterItem } from '@vbox/ui-kit'
-import type { Channel, InfoFlow, Section } from '../protocol/types'
+import type { Banner, Channel, InfoFlow, Section } from '../protocol/types'
 import { getService } from '../services/singleton'
 import { cachedLoad } from '../services/cache'
 import { getVbox } from '../vbox-client'
 import { WEB_REFERER, USER_AGENT } from '../protocol/crypto'
 import { openDrama, toPosters } from '../poster'
+import HomeCarousel from '../components/HomeCarousel.vue'
 
 const service = getService()
 const vbox = getVbox()
 const channels = ref<Channel[]>([])
 const activePosition = ref('CHANNEL_INDEX')
+const banners = ref<Banner[]>([])
 const sections = ref<Section[]>([])
 const flow = ref<InfoFlow | null>(null)
 const flowPosition = ref(0)
@@ -69,6 +70,7 @@ async function loadHome(position = activePosition.value, fresh = false): Promise
   const seq = ++requestSeq
   loading.value = true
   error.value = ''
+  banners.value = []
   sections.value = []
   flow.value = null
   flowPosition.value = 0
@@ -83,6 +85,7 @@ async function loadHome(position = activePosition.value, fresh = false): Promise
       { fresh },
     )
     if (seq !== requestSeq) return
+    banners.value = result.banners
     sections.value = result.sections
     flow.value = result.flow
     homePageNum.value = result.page
@@ -151,6 +154,10 @@ function onOpen(item: VideoPosterItem): void {
   openDrama(item.id)
 }
 
+function onBannerSelect(banner: Banner): void {
+  if (banner.dramaId) openDrama(banner.dramaId)
+}
+
 onMounted(async () => {
   await Promise.all([loadChannels(), loadHome()])
 })
@@ -162,14 +169,9 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="rr-home" aria-label="人人视频首页">
-    <header class="rr-home-bar vbox-page-header vbox-page-head">
-      <span class="rr-brand vbox-page-header__title">
-        <span class="rr-brand-icon" aria-hidden="true">
-          <AppIcon name="clapperboard" :size="16" />
-        </span>
-        <span>人人视频</span>
-      </span>
-
+    <PageScroll ref="scrollRef" class="rr-home-scroll">
+      <div class="vbox-page-content rr-home-content">
+        <header class="rr-home-bar vbox-page-header vbox-page-head is-sticky">
       <nav
         v-if="channels.length"
         class="rr-channel-tabs vbox-segmented is-scrollable"
@@ -195,7 +197,7 @@ onBeforeUnmount(() => {
 
       <span class="vbox-page-header__spacer" />
 
-      <div class="rr-home-actions vbox-toolbar" role="group" aria-label="快捷入口">
+      <div class="vbox-toolbar" role="group" aria-label="快捷入口">
         <button
           type="button"
           class="vbox-icon-btn"
@@ -234,9 +236,11 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
-
-    <ElScrollbar ref="scrollRef" class="rr-home-scroll vbox-page-scroll">
-      <div class="vbox-page-content rr-home-content">
+        <HomeCarousel
+          v-if="banners.length"
+          :items="banners"
+          @select="onBannerSelect"
+        />
         <VideoPosterGrid
           :items="allPosters"
           :loading="loading"
@@ -262,6 +266,6 @@ onBeforeUnmount(() => {
           </template>
         </VideoPosterGrid>
       </div>
-    </ElScrollbar>
+    </PageScroll>
   </section>
 </template>

@@ -1,0 +1,26 @@
+{
+  "name": "vbox-pride",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit -p tsconfig.json && vite build",
+    "audit": "node tests/audit-dist.mjs",
+    "package": "node scripts/package.mjs",
+    "test": "tsx tests/api.test.ts"
+  },
+  "dependencies": {
+    "@solar-icons/vue": "^2.8.0",
+    "element-plus": "^2.11.0",
+    "vue": "^3.5.47"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.1.1",
+    "fflate": "^0.8.4",
+    "tsx": "^4.23.16",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.3.13"
+  }
+}

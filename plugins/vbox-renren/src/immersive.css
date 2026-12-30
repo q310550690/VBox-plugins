@@ -9,6 +9,7 @@
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+  /* 保持透明：libmpv 通过沙箱 iframe 的透明挖空区显示视频画面 */
   background: transparent;
   color: rgba(255, 255, 255, 0.9);
 }
@@ -55,7 +56,6 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-4);
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0%, rgba(0, 0, 0, 0) 100%);
   pointer-events: none;
   opacity: 0.92;
 }

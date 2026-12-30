@@ -2,8 +2,10 @@
 // High-level Renren Video service layer: endpoint composition and normalization.
 import { RenrenClient } from '../protocol/client'
 import type {
+  Account,
   Banner,
   Channel,
+  CloudHistoryItem,
   CommentPage,
   Danmaku,
   Drama,
@@ -21,6 +23,7 @@ import type {
 } from '../protocol/types'
 import {
   arr,
+  normalizeAccountData,
   normalizeCommentPage,
   normalizeDramaIntro,
   normalizeDramaListPage,
@@ -28,6 +31,7 @@ import {
   normalizeDramaRecommend,
   normalizeDramaSecondary,
   normalizeFilterPanel,
+  normalizeHistoryPage,
   normalizeHomePage,
   normalizeHotSearch,
   normalizeRankHome,
@@ -252,6 +256,94 @@ export class RenrenService {
   async danmaku(episodeSid: string, choiceOnly = false): Promise<Danmaku[]> {
     const text = await this.client.danmuRaw(episodeSid, choiceOnly)
     return parseDanmakuJSON(text)
+  }
+
+  /* ---------------- account ---------------- */
+
+  /** Fetches the signed-in account profile; null means the token is no longer valid. */
+  async profile(): Promise<Account | null> {
+    const env = await this.client.api<unknown>('GET', '/m-station/user/profile')
+    return normalizeAccountData(env.data)
+  }
+
+  async logout(): Promise<void> {
+    await this.client.api('POST', '/m-station/user/logout')
+  }
+
+  async favorites(pageNum = 1, pageSize = 30): Promise<Page<Drama>> {
+    const page = Math.max(1, pageNum)
+    const rows = Math.max(1, pageSize)
+    const env = await this.client.api<unknown>('GET', '/m-station/user/behavior/page', {
+      order: 'DESC',
+      page: String(page),
+      rows: String(rows),
+      sort: 'CreateTime',
+    })
+    return normalizeDramaListPage(
+      env.data,
+      page,
+      rows,
+      (raw) => {
+        const payload = obj(raw) || {}
+        const results = arr(payload.results)
+        return results.length ? results : arr(payload.content)
+      },
+      (raw) => {
+        const p = obj(raw) || {}
+        if (p.isEnd !== undefined && p.isEnd !== null) return Boolean(p.isEnd)
+        return undefined
+      },
+      (raw) => Number(obj(raw)?.total || 0) || Number(env.recordsTotal || 0),
+    )
+  }
+
+  async setFavorite(dramaId: string, favorite: boolean): Promise<void> {
+    const id = (dramaId || '').trim()
+    if (!id) throw new Error('剧集 ID 为空')
+    await this.client.api(favorite ? 'POST' : 'DELETE', favorite ? '/m-station/behavior/add' : '/m-station/behavior/delete', {
+      seasonId: id,
+    })
+  }
+
+  /** Fetches cloud watch history for the signed-in account. */
+  async history(pageNum = 1, pageSize = 20): Promise<Page<CloudHistoryItem>> {
+    const page = Math.max(1, pageNum)
+    const size = Math.max(1, pageSize)
+    const env = await this.client.api<unknown>('GET', '/user/history/list', {
+      pageNum: String(page),
+      pageSize: String(size),
+    })
+    return normalizeHistoryPage(env.data, page, size)
+  }
+
+  /** Uploads one watch progress record to `/user/history/save` (array payload). */
+  async saveHistory(item: CloudHistoryItem): Promise<void> {
+    const dramaId = (item.dramaId || '').trim()
+    if (!dramaId) return
+    const nowMs = item.updatedAt > 0 ? Math.floor(item.updatedAt) : this.now()
+    const positionMs = Math.max(0, Math.floor(item.positionSec * 1000))
+    const durationMs = Math.max(0, Math.floor(item.durationSec * 1000))
+    const episodeNo = item.episodeNo > 0 ? Math.floor(item.episodeNo) : 1
+    const finished = item.finished || (durationMs > 0 && durationMs - positionMs < 30_000)
+    const entry: Record<string, unknown> = {
+      title: (item.title || '').trim(),
+      seasonId: dramaId,
+      episodeId: (item.episodeSid || '').trim(),
+      episode: episodeNo,
+      coverUrl: (item.coverUrl || '').trim(),
+      totalLen: durationMs,
+      seekToPosition: positionMs,
+      closeMovieTime: nowMs,
+      quality: (item.quality || '').trim(),
+      type: 1,
+      localTime: nowMs,
+      finish: finished,
+      realPlayTime: positionMs,
+      linkUrl: `/drama/${dramaId}?episodeNo=${episodeNo}`,
+    }
+    const dramaType = (item.dramaType || '').trim()
+    if (dramaType) entry.dramaType = dramaType
+    await this.client.api('POST', '/user/history/save', undefined, [entry])
   }
 }
 

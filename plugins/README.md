@@ -17,6 +17,7 @@
 | `vbox-hongguo` | 红果短剧 | `^1.7.0` |
 | `vbox-douyin` | 抖音 | 见插件清单 |
 | `vbox-renren` | 人人视频（免登录，海报封面墙首页 + 红果式沉浸播放页） | `^1.11.0` |
+| `vbox-pride` | 彩虹剧场（GagaOOLala / Viki 目录聚合 + 官方 YouTube 免费视频站内播放/下载 + Jellyfin / 直链媒体库） | `^1.14.0` |
 
 播放类插件缓存剧目详情与解析后的播放地址时，优先使用宿主 `vbox.player.cache`（SDK 1.12.0+，独立缓存文件、支持 `ttlSec`/`expiresAt`，不占 `vbox.storage` 配额）；通过 `vbox.supports('player.cache')` 检测，旧宿主回退 `vbox.storage` 并自行校验过期。不要缓存 Cookie、账号密码等长期凭据，播放失败/过期时自动失效重解析。
 

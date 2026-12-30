@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // App shell: full-screen immersive home plus secondary search / mine / tool pages.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElScrollbar } from 'element-plus'
+import { PageScroll } from '@vbox/ui-kit'
 import AppIcon from './components/AppIcon.vue'
 import SubpageHeader from './components/SubpageHeader.vue'
 import { scrollPageToTop } from './composables/usePageScroll'
@@ -173,7 +173,7 @@ onBeforeUnmount(() => {
             <SearchPage :initial-query="current.q" :request-key="current.key" />
           </div>
         </template>
-        <ElScrollbar v-else class="hg-subpage-scroll vbox-page-scroll">
+        <PageScroll v-else class="hg-subpage-scroll">
           <div class="vbox-page-content">
             <SubpageHeader
               :title="subpageTitle"
@@ -194,7 +194,7 @@ onBeforeUnmount(() => {
               />
             </div>
           </div>
-        </ElScrollbar>
+        </PageScroll>
       </div>
     </template>
   </div>

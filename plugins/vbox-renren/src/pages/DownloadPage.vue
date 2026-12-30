@@ -3,8 +3,7 @@
 // Download center: lists this plugin's VBox download tasks and exposes
 // pause / resume / cancel / retry controls using host download API.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElScrollbar } from 'element-plus'
-import { AppIcon } from '@vbox/ui-kit'
+import { AppIcon, PageScroll } from '@vbox/ui-kit'
 import PageHeader from '../components/PageHeader.vue'
 import { getVbox, describeHostError } from '../vbox-client'
 import { formatSpeed } from '../format'
@@ -175,13 +174,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="rr-subpage">
-    <ElScrollbar class="rr-subpage-scroll vbox-page-scroll">
+    <PageScroll class="rr-subpage-scroll">
       <div class="vbox-page-content">
         <PageHeader title="下载管理" @back="backHome">
           <template #actions>
             <div class="vbox-toolbar" role="status" aria-live="polite">
-              <span class="rr-head-status">
-                <AppIcon v-if="loading" name="loader" :size="12" class="rr-spin" />
+              <span class="vbox-hint rr-head-status">
+                <AppIcon v-if="loading" name="loader" :size="12" class="vbox-video-spin" />
                 <AppIcon v-else name="download" :size="12" />
                 <span class="rr-head-status-text">
                   {{ activeCount > 0 ? `${activeCount} 个进行中` : `共 ${tasks.length} 个任务` }}
@@ -196,14 +195,14 @@ onBeforeUnmount(() => {
                 title="刷新下载任务"
                 @click="refresh"
               >
-                <AppIcon name="refresh" :size="15" :class="{ 'rr-spin': loading }" />
+                <AppIcon name="refresh" :size="15" :class="{ 'vbox-video-spin': loading }" />
               </button>
             </div>
           </template>
         </PageHeader>
 
         <div class="vbox-page-body">
-          <div v-if="!supported" class="vbox-empty vbox-empty--plain" role="alert">
+          <div v-if="!supported" class="vbox-empty vbox-empty--plain vbox-empty--fill" role="alert">
             <span class="vbox-empty__icon" aria-hidden="true">
               <AppIcon name="alert" :size="24" />
             </span>
@@ -219,12 +218,19 @@ onBeforeUnmount(() => {
             <button type="button" class="vbox-btn vbox-btn--sm" @click="refresh">重试</button>
           </div>
 
-          <div v-else-if="loading && !tasks.length" class="rr-panel-loading" role="status">
-            <AppIcon name="loader" :size="18" class="rr-spin" />
-            <span>正在读取下载任务…</span>
+          <div v-else-if="loading && !tasks.length" class="vbox-stack" aria-busy="true" aria-label="正在读取下载任务">
+            <article v-for="n in 3" :key="n" class="vbox-card vbox-stack">
+              <div class="vbox-row">
+                <span class="vbox-skeleton vbox-skeleton--title"></span>
+              </div>
+              <span class="vbox-skeleton vbox-skeleton--line"></span>
+              <div class="vbox-row">
+                <span class="vbox-skeleton vbox-skeleton--short"></span>
+              </div>
+            </article>
           </div>
 
-          <div v-else-if="!sortedTasks.length" class="vbox-empty vbox-empty--plain" role="status">
+          <div v-else-if="!sortedTasks.length" class="vbox-empty vbox-empty--plain vbox-empty--fill" role="status">
             <span class="vbox-empty__icon" aria-hidden="true">
               <AppIcon name="download" :size="24" />
             </span>
@@ -237,15 +243,15 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-else class="rr-download-list">
-            <article v-for="task in sortedTasks" :key="task.id" class="vbox-card rr-download-item">
-              <div class="rr-download-head">
-                <div class="rr-download-info">
-                  <h2 class="rr-download-title" :title="task.title">{{ task.title || '未命名任务' }}</h2>
+          <div v-else class="vbox-stack">
+            <article v-for="task in sortedTasks" :key="task.id" class="vbox-card vbox-stack">
+              <div class="vbox-page-head">
+                <div>
+                  <h2 class="vbox-body-text" :title="task.title">{{ task.title || '未命名任务' }}</h2>
                   <p class="vbox-hint">{{ taskMeta(task) }}</p>
                 </div>
                 <span
-                  class="rr-download-status"
+                  class="vbox-tag rr-download-status"
                   :class="{
                     'is-active': task.status === 'downloading' || task.status === 'queued',
                     'is-done': task.status === 'completed',
@@ -271,9 +277,9 @@ onBeforeUnmount(() => {
                 />
               </div>
 
-              <p v-if="task.error" class="rr-download-error" role="alert">{{ task.error }}</p>
+              <p v-if="task.error" class="vbox-notice vbox-notice--danger" role="alert">{{ task.error }}</p>
 
-              <div class="rr-download-actions">
+              <div class="vbox-row">
                 <button
                   v-if="task.status === 'downloading' || task.status === 'queued'"
                   type="button"
@@ -315,6 +321,6 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
-    </ElScrollbar>
+    </PageScroll>
   </div>
 </template>

@@ -87,7 +87,6 @@ body {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-4);
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0%, rgba(0, 0, 0, 0) 100%);
   pointer-events: none;
   opacity: 0.92;
 }
@@ -97,7 +96,7 @@ body {
 }
 
 .hg-topbar.is-detail-mode {
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.4) 0%, rgba(0, 0, 0, 0) 100%);
+  /* 顶部栏保持透明，不额外铺渐变背景 */
 }
 
 /* 推荐顶栏与详情顶栏叠在同一网格层里做交叉滑出/滑入：推荐向上隐出，详情向下进入 */
@@ -422,6 +421,7 @@ html[data-player-fullscreen] .hg-home.is-panel-open .hg-topbar {
   gap: var(--space-4);
   padding: var(--space-4);
   box-sizing: border-box;
+  background: transparent;
   color: var(--text);
 }
 
@@ -528,9 +528,8 @@ html[data-player-fullscreen] .hg-home.is-panel-open .hg-topbar {
   transition-duration: 0.05s;
 }
 
-/* 详情模式起播/切集期间的纯黑底：宿主会暂时关闭视频洞，避免透明页面露白 */
+/* 详情模式起播/切集期间的纯黑底：使用 UI Kit 的 .vbox-video-blackout 垫层，不遮挡视频挖空 */
 .hg-detail-blackout {
-  background: #000;
   transition: none;
 }
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Category cover wall shown for 真人剧 / 漫剧 tabs.
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ElScrollbar } from 'element-plus'
+import { PageScroll } from '@vbox/ui-kit'
 import AppIcon from '../AppIcon.vue'
 import PosterCard from '../PosterCard.vue'
 import PosterGridSkeleton from '../PosterGridSkeleton.vue'
@@ -78,7 +78,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="hg-cover-view">
-    <ElScrollbar class="hg-cover-scroll">
+    <PageScroll class="hg-cover-scroll">
       <div class="hg-cover-content">
         <PosterGridSkeleton
           v-if="loading && !items.length"
@@ -135,6 +135,6 @@ onBeforeUnmount(() => {
           <p v-else class="hg-cover-end">已展示全部分类短剧</p>
         </template>
       </div>
-    </ElScrollbar>
+    </PageScroll>
   </section>
 </template>

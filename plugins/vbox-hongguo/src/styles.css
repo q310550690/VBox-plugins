@@ -805,10 +805,6 @@ code {
   gap: var(--space-3);
   padding: var(--space-2);
   margin: 0 calc(var(--space-2) * -1);
-  background: color-mix(in srgb, var(--overlay) 88%, transparent);
-  border-bottom: 1px solid var(--border-light);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-  backdrop-filter: blur(14px);
 }
 
 .shell-brand {

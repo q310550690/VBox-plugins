@@ -4,7 +4,7 @@
 // suggestions, official hot search, local search history and poster results.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElScrollbar } from 'element-plus'
-import { AppIcon, VideoPosterGrid } from '@vbox/ui-kit'
+import { AppIcon, PageScroll, VideoPosterGrid } from '@vbox/ui-kit'
 import type { VideoPosterItem } from '@vbox/ui-kit'
 import type { HotSearchItem } from '../protocol/types'
 import { getService } from '../services/singleton'
@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
                 enterkeyhint="search"
                 autocomplete="off"
                 :maxlength="MAX_QUERY_LENGTH"
-                placeholder="搜索剧名、演员或标签"
+                placeholder="输入片名 / 演员 / 关键词"
                 @input="onInput"
                 @keydown.enter="onSearchEnter"
                 @keydown.escape.prevent="clearKeyword"
@@ -332,7 +332,7 @@ onBeforeUnmount(() => {
               <AppIcon
                 :name="loading ? 'loader' : 'search'"
                 :size="16"
-                :class="{ 'rr-spin': loading }"
+                :class="{ 'vbox-video-spin': loading }"
               />
             </button>
           </div>
@@ -455,12 +455,12 @@ onBeforeUnmount(() => {
                 title="刷新搜索结果"
                 @click="retrySearch"
               >
-                <AppIcon name="refresh" :size="15" :class="{ 'rr-spin': loading }" />
+                <AppIcon name="refresh" :size="15" :class="{ 'vbox-video-spin': loading }" />
               </button>
             </div>
           </div>
 
-          <ElScrollbar class="vbox-search-result-scroll rr-search-result-scroll">
+          <PageScroll class="vbox-search-result-scroll rr-search-result-scroll">
             <div class="vbox-search-result-body rr-search-result-body">
               <template v-if="!submitted && !loading">
                 <div class="vbox-empty vbox-empty--plain" role="status">
@@ -500,7 +500,7 @@ onBeforeUnmount(() => {
                 </template>
               </VideoPosterGrid>
             </div>
-          </ElScrollbar>
+          </PageScroll>
         </section>
       </section>
     </div>

@@ -30,6 +30,13 @@ export interface Banner {
   title: string
   subtitle: string
   coverUrl: string
+  score?: string
+  year?: string
+  area?: string
+  plotType?: string
+  brief?: string
+  dramaType?: string
+  statusText?: string
 }
 
 export interface Drama {
@@ -226,4 +233,29 @@ export interface CommentPage {
   page: number
   total: number
   hasMore: boolean
+}
+
+export interface Account {
+  id: string
+  nickname: string
+  avatar: string
+  mobile: string
+  level: number
+  isVip: boolean
+  /** VIP 到期时间（毫秒时间戳；0 表示未知/未开通） */
+  vipEndAt: number
+}
+
+export interface CloudHistoryItem {
+  dramaId: string
+  episodeSid: string
+  episodeNo: number
+  title: string
+  coverUrl: string
+  dramaType: string
+  quality: string
+  positionSec: number
+  durationSec: number
+  finished: boolean
+  updatedAt: number
 }

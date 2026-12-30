@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import { dramaTypeLabel } from './api/normalize'
+
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '00:00'
   const total = Math.floor(seconds)
@@ -27,17 +29,23 @@ export function formatSpeed(bytesPerSec: number): string {
   return `${(value / (1024 * 1024)).toFixed(1)} MB/s`
 }
 
-export function posterSubtitle(info: {
-  episodeTotal?: number
-  score?: string
-  year?: string
-  area?: string
-  statusText?: string
-}): string {
+export function posterSubtitle(
+  info: {
+    episodeTotal?: number
+    score?: string
+    year?: string
+    area?: string
+    statusText?: string
+    dramaType?: string
+  },
+  options: { withScore?: boolean } = {},
+): string {
+  const type = info.dramaType ? dramaTypeLabel(info.dramaType) : ''
   const parts = [
-    info.score ? `★ ${info.score}` : '',
+    options.withScore && info.score ? `★ ${info.score}` : '',
     info.year || '',
     info.area || '',
+    type,
     info.statusText || '',
     info.episodeTotal ? `${info.episodeTotal}集` : '',
   ].filter(Boolean)

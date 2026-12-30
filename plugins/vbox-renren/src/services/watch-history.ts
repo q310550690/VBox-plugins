@@ -165,6 +165,62 @@ export async function saveWatchProgress(entry: WatchEntry): Promise<WatchEntry[]
   return next
 }
 
+function writeWatchHistory(list: WatchEntry[]): Promise<void> {
+  const vbox = getVbox()
+  if (!vbox) return Promise.resolve()
+  try {
+    return vbox.storage.set(KEY, JSON.stringify(list))
+  } catch {
+    return Promise.resolve()
+  }
+}
+
+/** Merges newer cloud history entries into local watch history. */
+export async function mergeWatchHistory(incoming: WatchEntry[]): Promise<WatchEntry[]> {
+  const local = await loadWatchHistory()
+  const map = new Map<string, WatchEntry>()
+  for (const entry of local) map.set(entry.dramaId, entry)
+  for (const raw of incoming) {
+    const remote = normalizeWatchEntry(raw)
+    if (!remote) continue
+    const existing = map.get(remote.dramaId)
+    if (!existing) {
+      map.set(remote.dramaId, remote)
+      continue
+    }
+    const episodes = [...(existing.episodes || [])]
+    for (const item of remote.episodes || []) {
+      const index = episodes.findIndex((row) => row.episodeSid === item.episodeSid)
+      if (index >= 0) {
+        if (item.updatedAt > episodes[index].updatedAt) episodes[index] = item
+      } else {
+        episodes.push(item)
+      }
+    }
+    episodes.sort((a, b) => a.episodeNo - b.episodeNo || a.episodeSid.localeCompare(b.episodeSid))
+    const remoteNewer = remote.updatedAt > existing.updatedAt
+    const base = remoteNewer ? remote : existing
+    const other = remoteNewer ? existing : remote
+    map.set(remote.dramaId, {
+      ...base,
+      title: base.title || other.title,
+      coverUrl: base.coverUrl || other.coverUrl,
+      quality: base.quality || other.quality,
+      positionSec: base.positionSec > 0 ? base.positionSec : other.positionSec,
+      durationSec: base.durationSec > 0 ? base.durationSec : other.durationSec,
+      updatedAt: Math.max(existing.updatedAt, remote.updatedAt),
+      episodes: episodes.slice(-MAX_EPISODES_PER_DRAMA),
+    })
+  }
+  const next = [...map.values()]
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_ITEMS)
+    .map((entry) => normalizeWatchEntry(entry))
+    .filter((entry): entry is WatchEntry => !!entry)
+  await writeWatchHistory(next)
+  return next
+}
+
 export async function removeWatchEntry(dramaId: string): Promise<WatchEntry[]> {
   const next = (await loadWatchHistory()).filter((item) => item.dramaId !== dramaId)
   const vbox = getVbox()

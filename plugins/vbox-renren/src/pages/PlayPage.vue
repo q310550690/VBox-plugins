@@ -21,11 +21,13 @@ import type {
   VideoEpisode,
   VideoEpisodeProgress,
 } from '@vbox/ui-kit'
-import type { Drama, DramaDetail, Playback, Season, Trailer } from '../protocol/types'
+import type { Drama, DramaDetail, Episode, Playback, Season, Trailer } from '../protocol/types'
 import { normalizeImageURL, WEB_REFERER, USER_AGENT } from '../protocol/crypto'
 import { getService } from '../services/singleton'
 import { getVbox, describeHostError } from '../vbox-client'
 import { openDrama } from '../poster'
+import { handleAuthError, isLoggedIn, loginWithHost, subscribeAuth } from '../services/auth'
+import { flushCloudHistorySave, queueCloudHistorySave } from '../services/cloud-history'
 import { formatDuration, formatSpeed, posterSubtitle } from '../format'
 import {
   episodeProgressMap,
@@ -104,6 +106,8 @@ const currentTimeSec = ref(0)
 const durationSec = ref(0)
 const favorited = ref(false)
 const favoriteBusy = ref(false)
+const loggedIn = ref(isLoggedIn())
+const loginBusy = ref(false)
 const loopEnabled = ref(false)
 const danmakuOpacity = ref(0.9)
 const danmakuSpeed = ref(150)
@@ -121,6 +125,8 @@ const activeTrailer = ref<Trailer | null>(null)
 const episodeProgress = ref<Record<string, EpisodeProgress>>({})
 const downloadBusy = ref(false)
 const downloadAllBusy = ref(false)
+const downloadTaskByEpisode = ref<Record<string, string>>({})
+const downloadStatusByTask = ref<Record<string, VBoxDownloadStatus>>({})
 let outroFired = false
 let prefsTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -134,6 +140,8 @@ let unsubState: (() => void) | null = null
 let unsubEnded: (() => void) | null = null
 let unsubError: (() => void) | null = null
 let unsubVisibility: (() => void) | null = null
+let unsubscribeAuth: (() => void) | null = null
+let unsubscribeDownload: (() => void) | null = null
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 let clockTimer: ReturnType<typeof setInterval> | null = null
 let requestSeq = 0
@@ -177,6 +185,13 @@ const descriptionText = computed(() => intro.value || drama.value?.brief || '')
 const episodeKey = computed(
   () => currentEpisode.value?.sid || currentEpisode.value?.id || props.dramaId || '',
 )
+const downloadState = computed<'idle' | 'downloading' | 'paused'>(() => {
+  const taskId = downloadTaskByEpisode.value[episodeKey.value]
+  const status = taskId ? downloadStatusByTask.value[taskId] : ''
+  if (status === 'downloading' || status === 'queued') return 'downloading'
+  if (status === 'paused') return 'paused'
+  return 'idle'
+})
 const commentContext = computed(() => {
   const title = drama.value?.title || ''
   const ep = currentEpisode.value
@@ -184,6 +199,9 @@ const commentContext = computed(() => {
   return ep ? `${title} · 第 ${ep.episodeNo} 集` : title
 })
 const videoOpening = computed(() => loading.value || playState.value === 'opening')
+const videoVisible = computed(
+  () => playState.value === 'playing' || playState.value === 'paused',
+)
 const bufferingLabel = computed(() => {
   if (!detail.value) return '正在加载短剧…'
   if (loading.value) return '正在解析播放地址…'
@@ -362,11 +380,35 @@ function sendDanmakuFromBar(raw?: string): void {
     showToast('请输入弹幕内容', 'warning')
     return
   }
+  if (!loggedIn.value) {
+    showToast('请先登录人人视频账号', 'warning')
+    void loginForPlayback()
+    return
+  }
   showToast('当前版本暂不支持发送弹幕', 'warning')
 }
 
 function onDrawerNeedLogin(): void {
-  showToast('免登录模式下仅支持浏览评论与弹幕', 'info')
+  void loginForPlayback()
+}
+
+async function loginForPlayback(): Promise<void> {
+  if (loginBusy.value) return
+  loginBusy.value = true
+  try {
+    const account = await loginWithHost()
+    if (!account) {
+      showToast('已取消登录', 'info')
+      return
+    }
+    loggedIn.value = true
+    showToast(`欢迎回来，${account.nickname || '人人视频用户'}`, 'success')
+    void refreshFavorite()
+  } catch (err) {
+    showToast(describeHostError(err), 'error')
+  } finally {
+    loginBusy.value = false
+  }
 }
 
 function hostClock(): number {
@@ -418,6 +460,7 @@ async function syncControls(patch: Record<string, unknown> = {}): Promise<void> 
     introSec: controlIntroSec.value,
     outroSec: outroSec.value,
     highlightPoints: highlightPoints.value,
+    downloadState: downloadState.value,
     hidden: !!sheet.value,
     ...patch,
   }
@@ -481,6 +524,10 @@ async function mountHostControls(): Promise<void> {
           void downloadCurrent()
         } else if (action.type === 'download-all') {
           void downloadAllEpisodes()
+        } else if (action.type === 'download-pause') {
+          void controlCurrentDownload(false)
+        } else if (action.type === 'download-resume') {
+          void controlCurrentDownload(true)
         } else if (action.type === 'set-intro') {
           setIntroMarker()
         } else if (action.type === 'clear-intro') {
@@ -631,7 +678,7 @@ async function saveProgress(positionSec: number, durationSecValue: number): Prom
   }
   if (Math.abs(positionSec - lastSavedSec) < 3) return
   lastSavedSec = positionSec
-  await saveWatchProgress({
+  const entry = {
     dramaId: drama.value.id,
     title: drama.value.title,
     coverUrl: drama.value.coverUrl,
@@ -641,7 +688,9 @@ async function saveProgress(positionSec: number, durationSecValue: number): Prom
     durationSec: floorDur,
     quality: activeQuality.value,
     updatedAt: Date.now(),
-  })
+  }
+  await saveWatchProgress(entry)
+  queueCloudHistorySave(entry)
 }
 
 function maybeTriggerOutro(timeSec: number): void {
@@ -668,7 +717,7 @@ async function playSource(source: Playback, startSec = 0): Promise<void> {
   handle = null
   const play: VBoxPlaySource = {
     url: source.url,
-    headers: source.headers,
+    headers: plainHeaders(source.headers),
     referer: WEB_REFERER,
     userAgent: USER_AGENT,
     title: drama.value?.title || '',
@@ -778,6 +827,7 @@ async function startEpisode(index: number, startSec = 0, forceFresh = false): Pr
   lastSavedSec = -1
   await syncControls({ loading: true })
   const sid = ep.sid || ep.id
+  if (drama.value) void hydrateEpisodeDownload(drama.value.title, ep)
   try {
     let source: Playback | null = null
     let fromCache = false
@@ -851,9 +901,55 @@ async function switchQuality(code: string): Promise<void> {
   showToast(`已切换至 ${playableQualities.value.find((q) => q.code === code)?.label || code}`, 'success')
 }
 
+/** 只把普通字符串键值传给宿主：Vue 响应式代理无法被 postMessage 结构化克隆。 */
+function plainHeaders(headers: Record<string, string> | undefined | null): Record<string, string> | undefined {
+  if (!headers) return undefined
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(headers)) {
+    if (typeof value === 'string') out[key] = value
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+function rememberDownloadTask(key: string, task: VBoxDownloadTask): void {
+  if (!key || !task?.id) return
+  downloadTaskByEpisode.value = { ...downloadTaskByEpisode.value, [key]: task.id }
+  downloadStatusByTask.value = { ...downloadStatusByTask.value, [task.id]: task.status }
+  void syncControls()
+}
+
 function danmakuDownloadItems(): VBoxDanmakuItem[] | undefined {
   if (!danmakuItems.value.length) return undefined
   return danmakuItems.value.map((d) => ({ id: d.id, timeMs: d.offsetMs, text: d.text }))
+}
+
+async function hydrateEpisodeDownload(dramaTitle: string, episode: Episode): Promise<void> {
+  const key = episode.sid || episode.id
+  if (!key || downloadTaskByEpisode.value[key] || !vbox?.download?.list) return
+  try {
+    const list = await vbox.download.list()
+    const expected = `${dramaTitle || '人人视频'} 第${episode.episodeNo || 1}集`
+    const match = list.find((task) => task.title === expected)
+    if (match) rememberDownloadTask(key, match)
+  } catch {
+    // download list is optional for resuming UI state
+  }
+}
+
+async function controlCurrentDownload(resume: boolean): Promise<void> {
+  const taskId = downloadTaskByEpisode.value[episodeKey.value]
+  if (!taskId || !vbox?.download) return
+  try {
+    if (resume) await vbox.download.resume(taskId)
+    else await vbox.download.pause(taskId)
+    downloadStatusByTask.value = {
+      ...downloadStatusByTask.value,
+      [taskId]: resume ? 'downloading' : 'paused',
+    }
+    void syncControls()
+  } catch (err) {
+    showToast(describeHostError(err), 'error')
+  }
 }
 
 async function downloadCurrent(): Promise<void> {
@@ -874,7 +970,7 @@ async function downloadCurrent(): Promise<void> {
         url: trailer.url,
         title: `${drama.value?.title || '人人视频'} 预告片`,
         cover: seriesCover.value || undefined,
-        headers: detail.value?.initialPlay?.headers,
+        headers: plainHeaders(detail.value?.initialPlay?.headers),
         referer: WEB_REFERER,
         userAgent: USER_AGENT,
       })
@@ -892,20 +988,22 @@ async function downloadCurrent(): Promise<void> {
   }
   downloadBusy.value = true
   try {
-    const episodeTitle = `第${currentEpisode.value.episodeNo || 1}集${
-      currentEpisode.value.title ? ` · ${currentEpisode.value.title}` : ''
+    const episode = currentEpisode.value
+    const episodeTitle = `第${episode.episodeNo || 1}集${
+      episode.title ? ` · ${episode.title}` : ''
     }`
-    await vbox.download.create({
+    const task = await vbox.download.create({
       url: playback.value.url,
-      title: `${drama.value?.title || '人人视频'} 第${currentEpisode.value.episodeNo || 1}集`,
+      title: `${drama.value?.title || '人人视频'} 第${episode.episodeNo || 1}集`,
       seriesTitle: drama.value?.title || undefined,
       episodeTitle,
       cover: seriesCover.value || undefined,
-      headers: playback.value.headers,
+      headers: plainHeaders(playback.value.headers),
       referer: WEB_REFERER,
       userAgent: USER_AGENT,
       danmaku: danmakuDownloadItems(),
     })
+    rememberDownloadTask(episode.sid || episode.id, task)
     showToast('已加入下载队列', 'success')
   } catch (err) {
     showToast(describeHostError(err), 'error')
@@ -951,7 +1049,7 @@ async function downloadAllEpisodes(): Promise<void> {
       } catch {
         // danmaku is optional for downloads
       }
-      await vbox.download.create({
+      const task = await vbox.download.create({
         url: source.url,
         title: `${title} 第${ep.episodeNo || i + 1}集`,
         seriesTitle: title,
@@ -959,11 +1057,12 @@ async function downloadAllEpisodes(): Promise<void> {
           ? `第${ep.episodeNo || i + 1}集 · ${ep.title}`
           : `第${ep.episodeNo || i + 1}集`,
         cover,
-        headers: source.headers,
+        headers: plainHeaders(source.headers),
         referer: WEB_REFERER,
         userAgent: USER_AGENT,
         danmaku,
       })
+      rememberDownloadTask(sid, task)
       queued += 1
     }
     showToast(queued ? `已加入 ${queued} 集下载队列` : '没有可下载的剧集', queued ? 'success' : 'warning')
@@ -999,7 +1098,7 @@ async function playTrailer(trailer: Trailer): Promise<void> {
   try {
     const play: VBoxPlaySource = {
       url: trailer.url,
-      headers: detail.value?.initialPlay?.headers,
+      headers: plainHeaders(detail.value?.initialPlay?.headers),
       referer: WEB_REFERER,
       userAgent: USER_AGENT,
       title: `${drama.value?.title || '人人视频'} 预告片`,
@@ -1033,8 +1132,23 @@ async function playTrailer(trailer: Trailer): Promise<void> {
 }
 
 async function refreshFavorite(): Promise<void> {
+  if (!props.dramaId) return
+  if (loggedIn.value) {
+    try {
+      const secondary = await service.dramaSecondary(props.dramaId)
+      favorited.value = secondary.favorite
+      return
+    } catch (err) {
+      if (await handleAuthError(err)) {
+        showToast('登录已过期，请重新登录', 'warning')
+        await refreshFavorite()
+        return
+      }
+      // Network failure falls back to the local host favorite state.
+    }
+  }
   const favorites = vbox?.favorites
-  if (!favorites || typeof favorites.check !== 'function' || !props.dramaId) return
+  if (!favorites || typeof favorites.check !== 'function') return
   try {
     favorited.value = !!(await favorites.check(props.dramaId))
   } catch {
@@ -1045,31 +1159,44 @@ async function refreshFavorite(): Promise<void> {
 async function toggleFavorite(): Promise<void> {
   const favorites = vbox?.favorites
   const current = drama.value
-  if (!favorites || favoriteBusy.value) {
-    if (!favorites) showToast('当前宿主不支持收藏', 'warning')
+  if (!current || favoriteBusy.value) return
+  if (!loggedIn.value && !favorites) {
+    showToast('当前宿主不支持收藏', 'warning')
     return
   }
-  if (!current) return
   favoriteBusy.value = true
   try {
-    if (favorited.value) {
-      await favorites.remove(current.id)
-      favorited.value = false
-      showToast('已取消收藏', 'success')
-    } else {
-      await favorites.add({
-        id: current.id,
-        name: current.title,
-        cover: current.coverUrl || undefined,
-        year: current.year || undefined,
-        area: current.area || undefined,
-        remark: current.score ? `评分 ${current.score}` : undefined,
-      })
-      favorited.value = true
-      showToast('已收藏', 'success')
+    const next = !favorited.value
+    if (loggedIn.value) {
+      await service.setFavorite(current.id, next)
     }
+    if (favorites) {
+      try {
+        if (next) {
+          await favorites.add({
+            id: current.id,
+            name: current.title,
+            cover: current.coverUrl || undefined,
+            year: current.year || undefined,
+            area: current.area || undefined,
+            remark: current.score ? `评分 ${current.score}` : undefined,
+          })
+        } else {
+          await favorites.remove(current.id)
+        }
+      } catch (err) {
+        // Signed-in cloud favorite already succeeded; host library mirror is optional.
+        if (!loggedIn.value) throw err
+      }
+    }
+    favorited.value = next
+    showToast(next ? '已收藏' : '已取消收藏', 'success')
   } catch (err) {
-    showToast(describeHostError(err), 'error')
+    if (await handleAuthError(err)) {
+      showToast('登录已过期，请重新登录', 'warning')
+    } else {
+      showToast(describeHostError(err), 'error')
+    }
   } finally {
     favoriteBusy.value = false
   }
@@ -1115,10 +1242,11 @@ async function openRelated(id: string): Promise<void> {
 
 async function hydrateExtras(seq: number, fresh = false): Promise<void> {
   const dramaId = props.dramaId
+  const authScope = loggedIn.value ? 'auth' : 'guest'
   const [introText, secondary, rec] = await Promise.all([
     cachedLoad(`intro:${dramaId}`, 24 * 60 * 60 * 1000, () => service.dramaIntro(dramaId), { fresh }).catch(() => ''),
     cachedLoad(
-      `secondary:${dramaId}`,
+      `secondary:${dramaId}:${authScope}`,
       6 * 60 * 60 * 1000,
       () => service.dramaSecondary(dramaId),
       { fresh },
@@ -1133,6 +1261,7 @@ async function hydrateExtras(seq: number, fresh = false): Promise<void> {
   if (seq !== requestSeq) return
   intro.value = introText
   seasons.value = secondary.seasons
+  if (loggedIn.value) favorited.value = secondary.favorite
   related.value = rec
 }
 
@@ -1304,12 +1433,14 @@ function onKeydown(event: KeyboardEvent): void {
 function onPageHide(): void {
   flushPrefsSave()
   void flushPlaybackCache()
+  void flushCloudHistorySave()
 }
 
 function cleanup(): void {
   requestSeq++
   flushPrefsSave()
   void flushPlaybackCache()
+  void flushCloudHistorySave()
   if (toastTimer) clearTimeout(toastTimer)
   if (clockTimer) clearInterval(clockTimer)
   if (typeof window !== 'undefined') {
@@ -1324,6 +1455,10 @@ function cleanup(): void {
   unsubAction?.()
   unsubVisibility?.()
   unsubProgress = unsubState = unsubEnded = unsubError = unsubControls = unsubAction = unsubVisibility = null
+  unsubscribeAuth?.()
+  unsubscribeAuth = null
+  unsubscribeDownload?.()
+  unsubscribeDownload = null
   void danmakuHandle?.destroy().catch(() => {})
   danmakuHandle = null
   void controlsHandle?.destroy().catch(() => {})
@@ -1346,6 +1481,21 @@ watch(
 
 onMounted(async () => {
   startClock()
+  loggedIn.value = isLoggedIn()
+  unsubscribeAuth = subscribeAuth((snap) => {
+    loggedIn.value = snap.loggedIn
+  })
+  if (vbox?.download && typeof vbox.download.onChange === 'function') {
+    unsubscribeDownload = vbox.download.onChange((task) => {
+      if (!task?.id) return
+      if (downloadStatusByTask.value[task.id] === task.status) return
+      downloadStatusByTask.value = {
+        ...downloadStatusByTask.value,
+        [task.id]: task.status,
+      }
+      void syncControls()
+    })
+  }
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('pagehide', onPageHide)
   await applySavedPrefs()
@@ -1364,6 +1514,8 @@ onBeforeUnmount(cleanup)
       'is-panel-open': !!sheet,
     }"
   >
+    <!-- 视频未出画前用纯黑垫底；出画后移除，避免遮挡 libmpv 透明挖空区 -->
+    <div v-if="!videoVisible" class="vbox-video-blackout" aria-hidden="true" />
     <div ref="surfaceRef" class="rr-play-surface" aria-label="视频播放区域"></div>
     <div class="rr-play-shade vbox-video-scrim" aria-hidden="true"></div>
 
@@ -1662,7 +1814,7 @@ onBeforeUnmount(cleanup)
                     </span>
                     <span class="rr-related-body">
                       <span class="rr-related-title">{{ item.title }}</span>
-                      <span class="rr-related-sub">{{ posterSubtitle(item) || '相关推荐' }}</span>
+                      <span class="rr-related-sub">{{ posterSubtitle(item, { withScore: true }) || '相关推荐' }}</span>
                       <span class="rr-related-desc">{{ item.plotType || item.brief || '点击查看' }}</span>
                     </span>
                   </button>
@@ -1692,7 +1844,7 @@ onBeforeUnmount(cleanup)
     <VideoCommentDrawer
       :open="drawerOpen"
       :context="commentContext"
-      :logged-in="false"
+      :logged-in="loggedIn"
       :comments-require-login="false"
       :current-time-sec="currentTimeSec"
       :reset-key="episodeKey"
@@ -1703,7 +1855,7 @@ onBeforeUnmount(cleanup)
       :submit-danmaku="null"
       :media-referer="WEB_REFERER"
       :media-user-agent="USER_AGENT"
-      login-hint="免登录状态下可浏览评论与弹幕。"
+      login-hint="登录后即可使用评论、点赞与弹幕功能。"
       @close="setSheet('')"
       @need-login="onDrawerNeedLogin"
     />

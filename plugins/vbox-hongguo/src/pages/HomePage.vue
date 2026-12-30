@@ -4186,7 +4186,7 @@ onBeforeUnmount(() => {
               <!-- 详情模式：切集/起播期间宿主会暂时收起视频洞，用纯黑底遮住透明区域，不显示封面也不做过渡 -->
               <div
                 v-else-if="detailMode && index === displayIndex && !videoVisible"
-                class="hg-feed-poster hg-detail-blackout"
+                class="hg-feed-poster hg-detail-blackout vbox-video-blackout"
                 aria-hidden="true"
               ></div>
               <div class="hg-feed-scrim vbox-video-scrim" aria-hidden="true"></div>
