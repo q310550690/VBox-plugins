@@ -35,7 +35,7 @@ VBox-plugins/
 
 ```text
 plugins/<plugin-dir>/
-├─ plugin.json                 # 插件清单（id / version / sdk / permissions / net ...）
+├─ plugin.json                 # 插件清单（id / version / sdk / rating / permissions / net ...）
 ├─ package.json                # dev / build / test / package 脚本
 ├─ package-lock.json
 ├─ src/
@@ -92,6 +92,7 @@ node scripts/update-index.mjs \
 - `download`：`.vboxpkg` 的 HTTPS 地址（GitHub Release 附件）
 - `sha256`：包的 SHA-256（VBox 下载后校验）
 - `size`：包大小（字节）
+- `rating`：插件分级（`G` 全年龄 / `R18`，省略按默认 `G`），由 `plugin.json` 的 `rating` 同步，用于插件市场展示；R18 插件仅在 VBox 开启「显示 R18 插件」后显示，安装后仍以包内 `plugin.json` 为准
 - `permissions` / `net`：列表预览用，安装时仍以包内 `plugin.json` 为准
 - `order`：插件条目可选排序值（升序；缺省 `100`，同值保持索引中的先后顺序）
 - `icon`：插件条目可选图标 HTTPS 地址（建议 256×256 PNG / WebP / JPG），用于设置页插件列表展示

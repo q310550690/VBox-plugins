@@ -11,6 +11,7 @@
 - `src/vbox-api.d.ts` 必须与 `VBox/src/docs/plugins/vbox-api.d.ts` 保持一致，不要臆造 API；使用新能力前先 `vbox.supports()` / 方法存在性检测。
 - 每个插件是独立项目，不跨插件 import；复用组件一律走 `packages/vbox-ui-kit`。
 - 不自行升级 `plugin.json` 版本号或发布；`dist/` 可本地重建，根目录 `.vboxpkg` 仅在用户要求或确认本地验证流程后再重打包。禁止提交 `node_modules/`、`dist/`、`*.vboxpkg`。
+- 含成人/限制级内容的插件必须在 `plugin.json` 声明 `"rating": "R18"`（未声明或 `G` 表示全年龄，默认全年龄）；VBox 插件中心提供单一「显示 R18 插件」开关，默认关闭，关闭时 R18 插件完全隐藏，开启需用户确认协议与法律法规提示；仅 R18 插件醒目标注 `R18`；不要用普通 `G` 逃避分级限制。
 - 修改后至少运行 `npm test`、`npm run build`、`node tests/audit-dist.mjs`；汇报时写明已验证范围与未验证项（例如是否真机进过 VBox 宿主）。
 
 ## 2. UI 统一规范（最重要，违反视为未完成）

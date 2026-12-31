@@ -69,6 +69,16 @@ const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
 if (!manifest.id || !manifest.version) fail('plugin.json 缺少 id 或 version')
 if (!manifest.sdk) fail('plugin.json 缺少 sdk')
 
+const SUPPORTED_RATINGS = new Set(['G', 'R18'])
+function normalizeRating(raw) {
+  const trimmed = String(raw ?? '').trim()
+  const value = trimmed.toUpperCase()
+  if (!value) return 'G'
+  if (value === 'ALL' || trimmed === '全年龄') return 'G'
+  if (SUPPORTED_RATINGS.has(value)) return value
+  fail(`plugin.json 的 rating 不合法: ${raw}（仅支持 G（全年龄）/ R18）`)
+}
+
 let sha256 = args.sha256
 let size = args.size ? Number.parseInt(args.size, 10) : null
 if (args.package) {
@@ -95,6 +105,7 @@ const versionEntry = {
   sha256,
   size,
   publishedAt: new Date().toISOString(),
+  rating: normalizeRating(manifest.rating),
   permissions: Array.isArray(manifest.permissions) ? manifest.permissions : [],
   net: Array.isArray(manifest.net) ? manifest.net : [],
 }
